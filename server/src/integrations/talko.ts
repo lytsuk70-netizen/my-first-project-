@@ -195,7 +195,13 @@ export async function categories(userId: string) {
 /** New category or folder (a folder is just a category that other categories point to). */
 export async function createCategory(userId: string, input: { name: string; type: 'income' | 'expense'; parentId?: string | null }) {
   const r = await talko(userId, 'talko_create_category', { name: input.name, type: input.type, parentId: input.parentId ?? null });
-  return { id: r.id ?? r.categoryId ?? r.category?.id ?? null, result: r };
+  let id = r.id ?? r.categoryId ?? r.category?.id ?? null;
+  if (!id) { // TALKO did not say the id: find the new category by its name
+    const all: Json[] = await categories(userId).catch(() => []);
+    id = all.find((c) => c.name === input.name && c.type === input.type && (c.parentId ?? null) === (input.parentId ?? null))?.id
+      ?? all.find((c) => c.name === input.name && c.type === input.type)?.id ?? null;
+  }
+  return { id, result: r };
 }
 
 /** Move a category into a folder (parentId) and/or rename it: dry run first, then the confirmed write. */

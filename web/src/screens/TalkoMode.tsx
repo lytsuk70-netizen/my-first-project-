@@ -48,6 +48,16 @@ function applyDeltas(accounts: TAccount[], deltas: Array<[string, number]>) {
   for (const [id, d] of deltas) m.set(id, (m.get(id) ?? 0) + d);
   return accounts.map((a) => m.has(a.id) ? { ...a, balance: (Math.round((Number(a.balance) + m.get(a.id)!) * 100) / 100).toFixed(2) } : a);
 }
+/** New folders/categories and moves waiting in the queue are shown at once. */
+function applyCatOps(cats: TCategory[], ops: Op[]): TCategory[] {
+  let out = cats;
+  for (const op of ops) {
+    if (op.kind === 'category' && !out.some((c) => c.id === op.tmpCatId || c.id === SY.realIdOf(op.tmpCatId)))
+      out = [...out, { id: op.tmpCatId, name: op.body.name, type: op.body.type, parentId: op.body.parentId }];
+    if (op.kind === 'catmove') out = out.map((c) => (c.id === op.catId || c.id === SY.realIdOf(op.catId) ? { ...c, parentId: op.parentId } : c));
+  }
+  return out;
+}
 type BaseData = Omit<Ctx, 'version' | 'changed' | 'changedAll' | 'toast' | 'error' | 'outbox' | 'syncErr' | 'enqueue'>;
 const EMPTY: BaseData = { accounts: [], totals: {}, totalBase: null, baseCurrency: 'UAH', categories: [], projects: [] };
 const readCache = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -90,6 +100,12 @@ export function TalkoShell() {
       // the change is in TALKO now: keep it in the shown balances until the next refresh brings TALKO's numbers
       setData((d) => ({ ...d, accounts: applyDeltas(d.accounts, opDeltas(e.op)) }));
     }
+    if (e.type === 'done' && e.op.kind === 'category' && e.realId) {
+      rememberFolder(e.realId);
+      // put the real id in place of the temporary one so nothing jumps
+      setData((d) => ({ ...d, categories: d.categories.some((c) => c.id === e.realId) ? d.categories : [...d.categories, { id: e.realId!, name: (e.op as any).body.name, type: (e.op as any).body.type, parentId: (e.op as any).body.parentId ? SY.realIdOf((e.op as any).body.parentId) : null }] }));
+    }
+    if (e.type === 'done' && e.op.kind === 'catmove') setData((d) => ({ ...d, categories: d.categories.map((c) => (c.id === SY.realIdOf((e.op as any).catId) ? { ...c, parentId: (e.op as any).parentId ? SY.realIdOf((e.op as any).parentId) : null } : c)) }));
     if (e.type === 'failed') toast('TALKO не прийняв зміну: ' + e.message, true);
     if (e.type !== 'change' && !SY.ops().length) {
       window.clearTimeout(refreshTimer.current);
@@ -98,7 +114,7 @@ export function TalkoShell() {
   }), [setData, loadAccounts, toast]);
   const pendingDeltas = outbox.flatMap(opDeltas);
   const ctx: Ctx = {
-    ...data, accounts: applyDeltas(data.accounts, pendingDeltas), version, error, outbox, syncErr,
+    ...data, accounts: applyDeltas(data.accounts, pendingDeltas), categories: applyCatOps(data.categories, outbox), version, error, outbox, syncErr,
     enqueue: (op) => SY.enqueue(op),
     // after a write only balances and lists change; categories/projects are reloaded only when they were edited
     changed: async () => { setVersion((v) => v + 1); await loadAccounts(); },
@@ -527,7 +543,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
 
 /** Group categories into folders: create a folder, move a category into it (TALKO asks to confirm). */
 function FolderManager({ type }: { type: 'income' | 'expense' }) {
-  const { categories, changedAll, toast } = useTalko();
+  const { categories, toast, enqueue } = useTalko();
   const [openMgr, setOpenMgr] = useState(false);
   const [name, setName] = useState('');
   const [pending, setPending] = useState<{ catId: string; parentId: string | null; token: string } | null>(null);
@@ -539,22 +555,17 @@ function FolderManager({ type }: { type: 'income' | 'expense' }) {
   const folderList = own.filter((c) => folders.has(c.id) && c.id !== root?.id);
   const movable = own.filter((c) => !folders.has(c.id) && c.id !== root?.id && (c.parentId === root?.id || folders.has(c.parentId ?? '') || /пв-?\s*\d/i.test(c.name)));
   const nameOf = (id: string | null) => (id ? own.find((c) => c.id === id)?.name : null) ?? 'Без папки';
-  async function create() {
+  // saved in the app at once; the queue makes the same change in TALKO when it can
+  function create() {
     if (!name.trim()) return;
-    setBusy(true); setError(null);
-    try {
-      const r = await post('/talko/categories', { name: name.trim(), type, parentId: root?.id ?? null });
-      if (r.id) rememberFolder(r.id);
-      setName(''); await changedAll(); toast('Папку створено в TALKO');
-    } catch (e: any) { setError(e.message); } finally { setBusy(false); }
+    const tmpCatId = 'tmp-cat-' + SY.uid();
+    rememberFolder(tmpCatId);
+    enqueue({ id: SY.uid(), kind: 'category', tmpCatId, at: new Date().toISOString(), tries: 0, body: { name: name.trim(), type, parentId: root?.id ?? null } });
+    setName(''); toast('Папку створено');
   }
-  async function move(catId: string, parentId: string | null, token?: string) {
-    setBusy(true); setError(null);
-    try {
-      const r = await api('PATCH', '/talko/categories/' + encodeURIComponent(catId), { parentId, confirmationToken: token });
-      if (r.status === 'needs_confirmation') { setPending({ catId, parentId, token: r.confirmationToken }); return; }
-      setPending(null); await changedAll(); toast('Перенесено в TALKO');
-    } catch (e: any) { setError(e.message); } finally { setBusy(false); }
+  function move(catId: string, parentId: string | null) {
+    enqueue({ id: SY.uid(), kind: 'catmove', catId, parentId, at: new Date().toISOString(), tries: 0 });
+    setPending(null); toast('Перенесено');
   }
   if (!openMgr) return <button className="btn small" style={{ marginBottom: 10 }} onClick={() => setOpenMgr(true)}>📁 Папки статей</button>;
   return (
@@ -568,7 +579,7 @@ function FolderManager({ type }: { type: 'income' | 'expense' }) {
           Перенести «{nameOf(pending.catId)}» у «{pending.parentId === root?.id ? 'Без папки' : nameOf(pending.parentId)}»? Зміниться і в TALKO.
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn small" onClick={() => setPending(null)}>Скасувати</button>
-            <button className="btn small primary" disabled={busy} onClick={() => move(pending.catId, pending.parentId, pending.token)}>Підтвердити</button>
+            <button className="btn small primary" disabled={busy} onClick={() => move(pending.catId, pending.parentId)}>Підтвердити</button>
           </div>
         </div>
       )}
@@ -1020,7 +1031,7 @@ function CropEditor({ src, corners, onDone, onCancel, onRetake }: { src: HTMLCan
 }
 
 function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
-  const { accounts, categories, enqueue, toast } = useTalko();
+  const { accounts, categories, enqueue, toast, outbox } = useTalko();
   const [mode, setMode] = useState<null | 'account' | 'category' | 'amount' | 'date' | 'time'>(null);
   const [val, setVal] = useState('');
   const [note, setNote] = useState(() => cleanComment(tx.comment, tx.categoryName, accounts.find((a) => a.id === tx.accountId)?.name));
@@ -1148,10 +1159,10 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
       blobs.current.set(f.id, await r.blob());
     } catch (e: any) { toast('Не вдалося завантажити файл: ' + (e?.message ?? 'помилка'), true); }
   }
-  async function removeSaved(f: TFile) {
+  function removeSaved(f: TFile) {
     setFiles((x) => (x ?? []).filter((y) => y.id !== f.id));
-    try { await del('/talko/transactions/' + encodeURIComponent(SY.realIdOf(tx.id)) + '/files/' + f.id); toast('Файл видалено'); }
-    catch (e: any) { setFiles((x) => [...(x ?? []), f]); toast('Не вдалося видалити: ' + (e?.message ?? 'помилка'), true); }
+    enqueue({ id: SY.uid(), kind: 'filedel', txId: SY.realIdOf(tx.id), fileId: f.id, at: new Date().toISOString(), tries: 0 });
+    toast('Файл видалено');
   }
   async function addFile(f: File | undefined) {
     if (fileRef.current) fileRef.current.value = '';
@@ -1201,7 +1212,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
         </div>
         {pending && <div className="m-day">⟳ Ще записується в TALKO — зміни підуть услід</div>}
         <div className="m-egroup">
-          {(files ?? []).map((f) => (
+          {(files ?? []).filter((f) => !outbox.some((o) => o.kind === 'filedel' && o.fileId === f.id)).map((f) => (
             <SwipeDel key={f.id} onDelete={() => removeSaved(f)}>
             <div className="m-efile">
               <a className="m-efile-open" href={f.url} target="_blank" rel="noreferrer">

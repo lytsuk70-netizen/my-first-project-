@@ -13,7 +13,10 @@ export type Op =
   | { id: string; kind: 'add'; tmpId: string; at: string; tries: number; body: { type: 'income' | 'expense'; amount: string; accountId: string; categoryId: string; projectId: string | null; description: string; date: string }; item: TxItem }
   | { id: string; kind: 'delete'; txId: string; at: string; tries: number; item: TxItem }
   | { id: string; kind: 'edit'; txId: string; at: string; tries: number; body: EditBody; prev?: { amount: string; type: 'income' | 'expense'; accountId: string }; categoryName?: string }
-  | { id: string; kind: 'transfer'; at: string; tries: number; body: { fromAccountId: string; toAccountId: string; amount: string; amountTo?: string; description?: string; date?: string }; fromCurrency: string; toCurrency: string };
+  | { id: string; kind: 'transfer'; at: string; tries: number; body: { fromAccountId: string; toAccountId: string; amount: string; amountTo?: string; description?: string; date?: string }; fromCurrency: string; toCurrency: string }
+  | { id: string; kind: 'category'; tmpCatId: string; at: string; tries: number; body: { name: string; type: 'income' | 'expense'; parentId: string | null } }
+  | { id: string; kind: 'catmove'; catId: string; at: string; tries: number; parentId: string | null }
+  | { id: string; kind: 'filedel'; txId: string; fileId: number; at: string; tries: number };
 export interface EditBody { description?: string; date?: string; categoryId?: string; amount?: string; time?: string; day?: string }
 export type SyncEvent =
   | { type: 'done'; op: Op; realId?: string }
@@ -71,12 +74,23 @@ export function kick(delay = 0) {
 async function send(op: Op): Promise<string | undefined> {
   switch (op.kind) {
     case 'add': {
-      const r = await api('POST', '/talko/transactions', { ...op.body, autoConfirm: true, clientId: op.id, clientTime: op.at });
+      const r = await api('POST', '/talko/transactions', { ...op.body, categoryId: realIdOf(op.body.categoryId), autoConfirm: true, clientId: op.id, clientTime: op.at });
       if (r.status !== 'saved') throw new ApiError(422, 'TALKO не підтвердив запис');
       return r.id ? String(r.id) : undefined;
     }
+    case 'category': {
+      const r = await api('POST', '/talko/categories', { ...op.body, parentId: op.body.parentId ? realIdOf(op.body.parentId) : null, clientId: op.id });
+      if (!r.id) throw new ApiError(422, 'TALKO не повернув нову статтю');
+      return String(r.id);
+    }
+    case 'catmove': {
+      const r = await api('PATCH', '/talko/categories/' + encodeURIComponent(realIdOf(op.catId)), { parentId: op.parentId ? realIdOf(op.parentId) : null, autoConfirm: true, clientId: op.id });
+      if (r.status !== 'saved') throw new ApiError(422, 'TALKO не підтвердив перенесення');
+      return;
+    }
+    case 'filedel': await api('DELETE', '/talko/transactions/' + encodeURIComponent(op.txId) + '/files/' + op.fileId); return;
     case 'delete': await api('DELETE', '/talko/transactions/' + encodeURIComponent(op.txId) + '?clientId=' + op.id); return;
-    case 'edit': await api('PATCH', '/talko/transactions/' + encodeURIComponent(op.txId), op.body); return;
+    case 'edit': await api('PATCH', '/talko/transactions/' + encodeURIComponent(op.txId), op.body.categoryId ? { ...op.body, categoryId: realIdOf(op.body.categoryId) } : op.body); return;
     case 'transfer': {
       const r = await api('POST', '/talko/transfers', { ...op.body, autoConfirm: true, clientId: op.id });
       if (r.status !== 'saved') throw new ApiError(422, 'TALKO не підтвердив переказ');
@@ -101,6 +115,11 @@ async function run() {
       try {
         const realId = await send(op);
         queue = queue.slice(1);
+        if (op.kind === 'category' && realId) {
+          // the new category has its TALKO id now: everything waiting for it uses that id
+          realIds[op.tmpCatId] = realId;
+          try { localStorage.setItem('gok.realIds', JSON.stringify(Object.fromEntries(Object.entries(realIds).slice(-200)))); } catch { /* ignore */ }
+        }
         if (op.kind === 'add' && realId) {
           queue = queue.map((o) => ('txId' in o && o.txId === op.tmpId ? { ...o, txId: realId } : o));
           realIds[op.tmpId] = realId;

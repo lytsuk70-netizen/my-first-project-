@@ -331,12 +331,17 @@ export function createApp() {
   api.get('/talko/accounts', h(async (req, res) => res.json(await TK.accounts(uid(req)))));
   api.get('/talko/categories', h(async (req, res) => res.json(await TK.categories(uid(req)))));
   api.post('/talko/categories', h(async (req, res) => {
-    const b = z.object({ name: text(100).min(1), type: z.enum(['income', 'expense']), parentId: text(200).nullable().optional() }).parse(req.body);
-    res.json(await TK.createCategory(uid(req), b));
+    const b = z.object({ name: text(100).min(1), type: z.enum(['income', 'expense']), parentId: text(200).nullable().optional(), clientId: text(80).optional() }).parse(req.body);
+    res.json(await once(uid(req), b.clientId, () => TK.createCategory(uid(req), b)));
   }));
   api.patch('/talko/categories/:id', h(async (req, res) => {
-    const b = z.object({ parentId: text(200).nullable().optional(), name: text(100).optional(), confirmationToken: text(500).optional() }).parse(req.body);
-    res.json(await TK.updateCategory(uid(req), String(req.params.id), b, b.confirmationToken));
+    const b = z.object({ parentId: text(200).nullable().optional(), name: text(100).optional(), confirmationToken: text(500).optional(), autoConfirm: z.boolean().optional(), clientId: text(80).optional() }).parse(req.body);
+    res.json(await once(uid(req), b.clientId, async () => {
+      let r: any = await TK.updateCategory(uid(req), String(req.params.id), b, b.confirmationToken);
+      // the phone already showed the change: confirm it here (the user's tap was the confirmation)
+      if (b.autoConfirm && r.status === 'needs_confirmation') r = await TK.updateCategory(uid(req), String(req.params.id), b, r.confirmationToken);
+      return r;
+    }));
   }));
   api.get('/talko/projects', h(async (req, res) => res.json(await TK.projects(uid(req)).catch(() => []))));
   api.get('/talko/transactions', h(async (req, res) => {
