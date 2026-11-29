@@ -841,20 +841,20 @@ function TTransferScreen() {
 
 function TTransfer({ onClose, draft }: { onClose: () => void; draft?: { fromAccountId?: string | null; toAccountId?: string | null; amount?: string | null } }) {
   const { t } = useT();
-  const { accounts, changed, toast } = useTalko();
+  const { accounts, toast, enqueue } = useTalko();
   const [f, setF] = useState({ fromAccountId: draft?.fromAccountId ?? '', toAccountId: draft?.toAccountId ?? '', amount: draft?.amount ?? '', amountTo: '', description: '' });
   const [pending, setPending] = useState<{ token: string; preview: any } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const from = accounts.find((a) => a.id === f.fromAccountId); const to = accounts.find((a) => a.id === f.toAccountId);
   const fx = from && to && from.currency !== to.currency;
   const valid = from && to && from.id !== to.id && Number(normalizeAmountInput(f.amount)) > 0 && (!fx || Number(normalizeAmountInput(f.amountTo)) > 0);
-  async function submit(token?: string) {
-    setError(null);
-    try {
-      const r = await post('/talko/transfers', { ...f, amount: normalizeAmountInput(f.amount), amountTo: fx ? normalizeAmountInput(f.amountTo) : undefined, confirmationToken: token });
-      if (r.status === 'needs_confirmation') { setPending({ token: r.confirmationToken, preview: r.preview }); return; }
-      await changed(); toast(t.saved + ' у TALKO'); onClose();
-    } catch (e: any) { setError(e.message); }
+  // saved in the app at once; the queue sends it to TALKO when it can
+  async function submit(_token?: string) {
+    if (!valid) return;
+    const n = normalizeAmountInput(f.amount);
+    enqueue({ id: SY.uid(), kind: 'transfer', at: new Date().toISOString(), tries: 0, fromCurrency: from!.currency, toCurrency: to!.currency,
+      body: { fromAccountId: f.fromAccountId, toAccountId: f.toAccountId, amount: n, amountTo: fx ? normalizeAmountInput(f.amountTo) : undefined, description: f.description.trim() || undefined } });
+    toast(`Переказ: ${from!.name} → ${to!.name} · ${money(n, from!.currency)}`); onClose();
   }
   const rate = fx && Number(normalizeAmountInput(f.amount)) > 0 && Number(normalizeAmountInput(f.amountTo)) > 0
     ? (Math.max(Number(normalizeAmountInput(f.amount)), Number(normalizeAmountInput(f.amountTo))) / Math.min(Number(normalizeAmountInput(f.amount)), Number(normalizeAmountInput(f.amountTo)))).toFixed(4) : null;
