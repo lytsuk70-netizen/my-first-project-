@@ -238,7 +238,7 @@ function TxSheet({ type, amount, accountId, categoryId, comment, onClose, title 
 
 /** Exact category names → icon, mirroring the coloured icons of «Деньги ОК». */
 const CAT_ICONS: Record<string, string> = {
-  "здоров'я": '❤️‍🩹', 'продукти': '🛒', 'кафе-ресторан': '☕', 'г-4/1': '🏠', 'г-2/1а озеро': '🛟', 'відпочинок': '🌴',
+  "здоров'я": '❤️‍🩹', 'продукти': '🛒', 'кафе-ресторан': '☕', 'г-4/1': '🏠', 'г-2/1а озеро': '🐟', 'відпочинок': '🌴',
   'хобі': '🚲', 'вулиця': '🛠️', 'одяг': '👖', 'тварини': '🐕', 'освіта': '📖', 'англійська': '🔤', 'подарунки': '🎁',
   'благо': '🧡', 'комерція 4': '🏭', 'з/к/з': '🏭', 'податки': '🧾', 'боржники': '🔔', 'саєнтологія': '📋', 'паркінг 12': '🅿️',
   'ліф': '🚙', 'ліф ніссан': '🚙', 'транспорт': '🚌', 'zeekr': '🚘', 'фоп працівники': '👷', 'гараж 4/1': '🔑', 'контент-завод': '🏭',
@@ -277,10 +277,17 @@ const CAT_TINT: Record<string, string> = {
 /** Emoji that Apple draws dark grey/brown — shown white or brightened so nothing dark sits on the black screen. */
 const WHITE = 'grayscale(1) brightness(2.4)';
 const EMOJI_TINT: Record<string, string> = {
-  '🛒': WHITE, '🛟': WHITE, '🚘': WHITE, '🔧': WHITE, '🛠️': WHITE, '🔨': WHITE, '🏢': 'brightness(1.5)', '💼': 'brightness(1.7) saturate(1.2)',
+  '🛒': WHITE, '🔧': WHITE, '🛠️': WHITE, '🔨': WHITE, '🏢': 'brightness(1.5)', '💼': 'brightness(1.7) saturate(1.2)',
   '🛋️': 'brightness(1.5)', '🐕': 'brightness(1.3)', '📋': 'brightness(1.4)', '🕌': 'brightness(1.3)', '🚌': 'brightness(1.3)',
 };
+/** Plain white car for «Zeekr» (an emoji car can't be recoloured cleanly). */
+const WhiteCar = () => (
+  <svg viewBox="0 0 24 24" width="1em" height="1em" fill="#fff" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: '-0.12em' }}>
+    <path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" />
+  </svg>
+);
 function CatEmoji({ name }: { name: string }) {
+  if (name.toLowerCase().trim() === 'zeekr') return <WhiteCar />;
   const e = catIcon(name);
   const tint = CAT_TINT[name.toLowerCase().trim()] ?? EMOJI_TINT[e];
   return tint ? <span style={{ filter: tint, display: 'inline-block' }}>{e}</span> : <>{e}</>;
