@@ -277,7 +277,7 @@ const CAT_TINT: Record<string, string> = {
 /** Emoji that Apple draws dark grey/brown — shown white or brightened so nothing dark sits on the black screen. */
 const WHITE = 'grayscale(1) brightness(2.4)';
 const EMOJI_TINT: Record<string, string> = {
-  '🛒': WHITE, '🛟': WHITE, '🔧': WHITE, '🛠️': WHITE, '🔨': WHITE, '🏢': 'brightness(1.5)', '💼': 'brightness(1.7) saturate(1.2)',
+  '🛒': WHITE, '🛟': WHITE, '🚘': WHITE, '🔧': WHITE, '🛠️': WHITE, '🔨': WHITE, '🏢': 'brightness(1.5)', '💼': 'brightness(1.7) saturate(1.2)',
   '🛋️': 'brightness(1.5)', '🐕': 'brightness(1.3)', '📋': 'brightness(1.4)', '🕌': 'brightness(1.3)', '🚌': 'brightness(1.3)',
 };
 function CatEmoji({ name }: { name: string }) {
