@@ -274,9 +274,16 @@ export function catIcon(name: string): string {
 const CAT_TINT: Record<string, string> = {
   'хобі': 'sepia(1) saturate(7) hue-rotate(8deg) brightness(1.15)',
 };
+/** Emoji that Apple draws dark grey/brown — shown white or brightened so nothing dark sits on the black screen. */
+const WHITE = 'grayscale(1) brightness(2.4)';
+const EMOJI_TINT: Record<string, string> = {
+  '🛒': WHITE, '🔧': WHITE, '🛠️': WHITE, '🔨': WHITE, '🏢': 'brightness(1.5)', '💼': 'brightness(1.7) saturate(1.2)',
+  '🛋️': 'brightness(1.5)', '🐕': 'brightness(1.3)', '📋': 'brightness(1.4)', '🕌': 'brightness(1.3)', '🚌': 'brightness(1.3)',
+};
 function CatEmoji({ name }: { name: string }) {
-  const tint = CAT_TINT[name.toLowerCase().trim()];
-  return tint ? <span style={{ filter: tint, display: 'inline-block' }}>{catIcon(name)}</span> : <>{catIcon(name)}</>;
+  const e = catIcon(name);
+  const tint = CAT_TINT[name.toLowerCase().trim()] ?? EMOJI_TINT[e];
+  return tint ? <span style={{ filter: tint, display: 'inline-block' }}>{e}</span> : <>{e}</>;
 }
 
 /** Categories shown as big buttons: the personal ones and construction objects; the rest sit behind «Всі статті». */
