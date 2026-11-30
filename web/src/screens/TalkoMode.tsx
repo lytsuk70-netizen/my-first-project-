@@ -270,6 +270,15 @@ export function catIcon(name: string): string {
   return map.find(([re]) => re.test(n))?.[1] ?? '•';
 }
 
+/** Recolour for icons whose emoji has a fixed colour (e.g. «Хобі» — a yellow bicycle, as in «Деньги ОК»). */
+const CAT_TINT: Record<string, string> = {
+  'хобі': 'sepia(1) saturate(7) hue-rotate(8deg) brightness(1.15)',
+};
+function CatEmoji({ name }: { name: string }) {
+  const tint = CAT_TINT[name.toLowerCase().trim()];
+  return tint ? <span style={{ filter: tint, display: 'inline-block' }}>{catIcon(name)}</span> : <>{catIcon(name)}</>;
+}
+
 /** Categories shown as big buttons: the personal ones and construction objects; the rest sit behind «Всі статті». */
 function mainCategories(cats: TCategory[], type: 'income' | 'expense') {
   const own = cats.filter((c) => c.type === type);
@@ -495,7 +504,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
               : <button className="m-cat" onClick={() => setAll(true)}><span className="ic all">☰</span><span className="lbl">Всі статті</span></button>}
             {cats.map((c) => (
               <button key={c.id} className="m-cat" disabled={busy} onClick={() => pick(c.id)} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onContextMenu={(e) => e.preventDefault()}>
-                <span className={'ic' + (folders.has(c.id) && c.id !== folder ? ' folder' : '')}>{folders.has(c.id) && c.id !== folder ? '📁' : catIcon(c.name)}</span>
+                <span className={'ic' + (folders.has(c.id) && c.id !== folder ? ' folder' : '')}>{folders.has(c.id) && c.id !== folder ? '📁' : <CatEmoji name={c.name} />}</span>
                 <span className="lbl">{c.name.replace(/^Витрати\s+/i, '')}</span>
                 {folderName && <span className="sub">{c.id === folder ? 'уся папка' : folderName}</span>}
               </button>
@@ -534,7 +543,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           <FolderManager type={type} />
           <div className="m-cats">
             {categories.filter((c) => c.type === type).map((c) => (
-              <button key={c.id} className="m-cat" onClick={() => pick(c.id)}><span className="ic">{catIcon(c.name)}</span><span className="lbl">{c.name}</span></button>
+              <button key={c.id} className="m-cat" onClick={() => pick(c.id)}><span className="ic"><CatEmoji name={c.name} /></span><span className="lbl">{c.name}</span></button>
             ))}
           </div>
         </Sheet>
@@ -611,7 +620,7 @@ function FolderManager({ type }: { type: 'income' | 'expense' }) {
       <div className="list">
         {movable.map((c) => (
           <div key={c.id} className="item">
-            <span className="ic">{catIcon(c.name)}</span>
+            <span className="ic"><CatEmoji name={c.name} /></span>
             <div className="main"><div className="t1">{c.name}</div></div>
             <select className="input" style={{ width: 150, minHeight: 36, padding: '6px 8px' }} value={c.parentId && folders.has(c.parentId) && c.parentId !== root?.id ? c.parentId : ''} disabled={busy}
               onChange={(e) => move(c.id, e.target.value || root?.id || null)}>
@@ -720,7 +729,7 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
                 <div className={'item' + (selected === i.id ? ' sel' : '')} {...sw(i)}
                   style={{ transform: x ? `translateX(${x}px)` : undefined, transition: drag?.id === i.id ? 'none' : undefined }}
                   onClick={() => { if (Date.now() < noClickUntil.current) return; if (swiped || swipedR) { close(); return; } onSelect?.(i.id); }}>
-                <span className="ic">{catIcon(i.categoryName ?? '')}</span>
+                <span className="ic"><CatEmoji name={i.categoryName ?? ''} /></span>
                 <div className="main"><div className="t1">{i.categoryName || i.comment}</div><div className="t2">{accounts.find((a) => a.id === i.accountId)?.name}</div>{(() => { const c = cleanComment(i.comment, i.categoryName, accounts.find((a) => a.id === i.accountId)?.name); return c && i.categoryName ? <div className="t3">{c}</div> : null; })()}</div>
                 <div className={'amt num ' + (i.type === 'expense' ? 'c-expense' : 'c-income')}>{money(i.amount, i.currency)}<small>{pending?.has(i.id) && <span className="m-pend" title="Ще не в TALKO">⟳ </span>}{((i.files ?? 0) > 0 || FQ.pendingFor(i.id).length > 0) && <span title="Є фото або документ">📎 </span>}{i.time ?? ''}</small></div>
                 {selected === i.id && actions && <div className="m-actions" onClick={(e) => e.stopPropagation()}>{actions(i)}</div>}
