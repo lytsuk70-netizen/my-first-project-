@@ -485,6 +485,27 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const pressTimer = useRef<number | null>(null);
   const holdStart = () => { longPressed.current = false; pressTimer.current = window.setTimeout(() => { longPressed.current = true; }, 550); };
   const holdEnd = () => { if (pressTimer.current) window.clearTimeout(pressTimer.current); };
+  // the keypad can be pulled down out of the way (only a small tab stays) and pulled back up
+  const [padHidden, setPadHiddenRaw] = useState(() => { try { return localStorage.getItem('gok.padHidden') === '1'; } catch { return false; } });
+  const setPadHidden = (v: boolean) => { setPadHiddenRaw(v); try { localStorage.setItem('gok.padHidden', v ? '1' : '0'); } catch { /* ignore */ } };
+  const [padDy, setPadDy] = useState(0);
+  const padTouch = useRef<{ y0: number; x0: number; lock: 0 | 1 | 2; dy: number } | null>(null);
+  const padNoClick = useRef(0);
+  const padStart = (e: React.TouchEvent) => { padTouch.current = { y0: e.touches[0].clientY, x0: e.touches[0].clientX, lock: 0, dy: 0 }; };
+  const padMove = (e: React.TouchEvent) => {
+    const st = padTouch.current; if (!st) return;
+    const dy = e.touches[0].clientY - st.y0, dx = e.touches[0].clientX - st.x0;
+    if (!st.lock) { if (Math.abs(dy) < 10 && Math.abs(dx) < 10) return; st.lock = Math.abs(dy) > Math.abs(dx) ? 1 : 2; }
+    if (st.lock !== 1) return;
+    st.dy = dy; setPadDy(padHidden ? Math.min(0, dy) : Math.max(0, dy));
+  };
+  const padEnd = () => {
+    const st = padTouch.current; padTouch.current = null; setPadDy(0);
+    if (!st || st.lock !== 1) return;
+    padNoClick.current = Date.now() + 350;
+    if (!padHidden && st.dy > 50) setPadHidden(true);
+    if (padHidden && st.dy < -25) setPadHidden(false);
+  };
   return (
     <div className={'m-entry ' + (exp ? 'exp' : 'inc')}>
       <div className="m-head">
@@ -494,7 +515,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           ? <button className={'m-hbtn m-sync' + (syncErr ? ' err' : '')} onClick={() => { SY.kick(); if (syncErr) toast(syncErr, true); }} aria-label="Синхронізація з TALKO">⟳<small>{outbox.length}</small></button>
           : <span className="m-hbtn m-sync ok" title="Усе в TALKO">✓</span>}
       </div>
-      <div className={'m-amount' + (expr ? '' : ' ph')}>
+      <div className={'m-amount' + (expr ? '' : ' ph')} onClick={() => setPadHidden(false)}>
         <span className="m-amount-txt num">{expr ? expr : t.enterAmount}</span>
         {expr && /[+\-×÷]/.test(expr) && amount && <span className="m-amount-res num">= {amount}</span>}
         {expr && <button className="m-clear" onClick={() => { setExpr(''); voiceComment.current = ''; }} aria-label="Очистити">✕</button>}
@@ -542,7 +563,16 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           </div>
         )}
       </div>
-      <div className="m-pad">
+      {padHidden ? (
+        <div className="m-padtab-wrap" onTouchStart={padStart} onTouchMove={padMove} onTouchEnd={padEnd}
+          style={{ transform: padDy ? `translateY(${padDy}px)` : undefined }}>
+          <button className="m-padtab" onClick={() => { if (Date.now() < padNoClick.current) return; setPadHidden(false); }} aria-label="Показати калькулятор"><span /></button>
+        </div>
+      ) : (
+      <div className="m-pad" onTouchStart={padStart} onTouchMove={padMove} onTouchEnd={padEnd}
+        onClickCapture={(e) => { if (Date.now() < padNoClick.current) { e.preventDefault(); e.stopPropagation(); } }}
+        style={{ transform: padDy ? `translateY(${padDy}px)` : undefined, transition: padDy ? 'none' : undefined }}>
+        <button className="m-padgrip" onClick={() => setPadHidden(true)} aria-label="Сховати калькулятор"><span /></button>
         <div className="m-ops">{['÷', '×', '-', '+', '='].map((k) => <button key={k} onClick={() => press(k)}>{k === '-' ? '−' : k}</button>)}</div>
         <div className="m-keys">
           {[['1', ''], ['2', 'АБВГ'], ['3', 'ДЕЖЗ'], ['4', 'ИЙКЛ'], ['5', 'МНОП'], ['6', 'РСТУ'], ['7', 'ФХЦЧ'], ['8', 'ШЩЬЫ'], ['9', 'ЭЮЯ'], [',', ''], ['0', ''], ['⌫', '']].map(([k, sub]) => (
@@ -552,6 +582,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           ))}
         </div>
       </div>
+      )}
       {all && (
         <Sheet title="Всі статті" onClose={() => setAll(false)}>
           <FolderManager type={type} />

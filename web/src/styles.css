@@ -338,3 +338,9 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-efile-err { color: #ff9f0a; font-size: 12px; line-height: 1.25; white-space: normal; }
 .m-sw > .m-swrow { position: relative; z-index: 1; background: var(--surface, #1c1c1e); touch-action: pan-y; transition: transform .2s; }
 .m-egroup .m-sw + .m-sw { border-top: 0; }
+/* keypad that can be pulled down; a small tab stays to pull it back up */
+.m-pad { transition: transform .2s; touch-action: pan-x; }
+.m-padgrip { display: block; width: 100%; height: 18px; border: 0; background: none; padding: 0; margin-bottom: 2px; }
+.m-padgrip span, .m-padtab span { display: block; width: 40px; height: 5px; border-radius: 3px; background: #5a5a5e; margin: 0 auto; }
+.m-padtab-wrap { flex: none; display: flex; justify-content: center; padding: 4px 0 6px; transition: transform .2s; touch-action: none; }
+.m-padtab { border: 0; background: var(--surface-3, #2c2c2e); border-radius: 12px 12px 6px 6px; width: 84px; height: 26px; display: grid; place-items: center; padding: 0; }
