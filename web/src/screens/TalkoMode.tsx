@@ -357,6 +357,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   // the typed amount stays when switching between «Витрати» and «Доходи»
   const [expr, setExpr] = useState(() => sharedExpr);
   useEffect(() => { sharedExpr = expr; }, [expr]);
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const [accountId, setAccountId] = useState(() => { try { return localStorage.getItem('gok.talko.acc.' + type) ?? ''; } catch { return ''; } });
   const [page, setPage] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
@@ -531,7 +532,18 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           ? <button className={'m-hbtn m-sync' + (syncErr ? ' err' : '')} onClick={() => { SY.kick(); if (syncErr) toast(syncErr, true); }} aria-label="Синхронізація з TALKO">⟳<small>{outbox.length}</small></button>
           : <span className="m-hbtn m-sync ok" title="Усе в TALKO">✓</span>}
       </div>
-      <div className={'m-amount' + (expr ? '' : ' ph')} onClick={() => setPadHidden(false)}>
+      <div className={'m-amount' + (expr ? '' : ' ph')} onClick={() => setPadHidden(false)}
+        onTouchStart={(e) => { const t0 = e.touches[0]; swipeStart.current = { x: t0.clientX, y: t0.clientY }; }}
+        onTouchEnd={(e) => {
+          const s0 = swipeStart.current; swipeStart.current = null;
+          if (!s0) return;
+          const t1 = e.changedTouches[0];
+          const dx = t1.clientX - s0.x, dy = t1.clientY - s0.y;
+          if (Math.abs(dx) > 30 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+            setExpr((v) => v.slice(0, -1));
+            try { navigator.vibrate?.(10); } catch { /* ignore */ }
+          }
+        }}>
         <span className="m-amount-txt num">{expr ? expr : t.enterAmount}</span>
         {expr && /[+\-×÷]/.test(expr) && amount && <span className="m-amount-res num">= {amount}</span>}
         {expr && <button className="m-clear" onClick={() => { setExpr(''); voiceComment.current = ''; }} aria-label="Очистити">✕</button>}
