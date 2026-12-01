@@ -1031,6 +1031,9 @@ async function fileToUpload(f: File): Promise<{ name: string; contentType: strin
 
 interface TFile { id: number; name: string; url: string; contentType: string }
 
+/** Photos, files and scans one operation can hold. */
+const MAX_FILES = 10;
+
 /** One row that slides left under the finger like an iPhone list: «Видалити» behind it, a long swipe deletes at once. */
 function SwipeDel({ onDelete, children }: { onDelete: () => void; children: React.ReactNode }) {
   const OPEN = 96;
@@ -1272,11 +1275,24 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
     enqueue({ id: SY.uid(), kind: 'filedel', txId: SY.realIdOf(tx.id), fileId: f.id, at: new Date().toISOString(), tries: 0 });
     toast('Файл видалено');
   }
-  async function addFile(f: File | undefined) {
+  /** Up to MAX_FILES photos, files and scans per operation; several can be picked at once. */
+  const attached = (files?.length ?? 0) + queued.length;
+  const room = Math.max(0, MAX_FILES - attached);
+  async function addFiles(list: FileList | null) {
+    const picked = Array.from(list ?? []);
     if (fileRef.current) fileRef.current.value = '';
-    if (!f) return;
-    try { await keep(await fileToUpload(f)); }
-    catch (e: any) { toast('Файл не додано: ' + (e?.message ?? 'помилка'), true); }
+    if (!picked.length) return;
+    const take = picked.slice(0, room);
+    if (picked.length > take.length) toast(`Можна до ${MAX_FILES} файлів — додаю ${take.length}`, true);
+    if (!take.length) return;
+    setUploading(true);
+    let ok = 0;
+    for (const f of take) {
+      try { await FQ.add(tx.id, await fileToUpload(f)); ok++; }
+      catch (e: any) { toast(`${f.name || 'Файл'} не додано: ` + (e?.message ?? 'помилка'), true); }
+    }
+    setUploading(false);
+    if (ok) toast((ok > 1 ? `Додано ${ok} файлів` : 'Збережено') + (navigator.onLine ? ' — надсилаю в TALKO' : ' в телефоні — надішлю, коли з’явиться зв’язок'));
   }
   const cats = categories.filter((c) => c.type === tx.type);
   const mine = mainCategories(categories, tx.type);
@@ -1345,9 +1361,11 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
             </div>
             </SwipeDel>
           ))}
-          <button className="m-erow m-eadd" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? 'Завантажую…' : '📷 Додати фото або файл'}</button>
-          <button className="m-erow m-eadd" disabled={uploading} onClick={() => { setScan([]); setTimeout(() => camRef.current?.click(), 50); }}>📄 Сканувати документ</button>
-          <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf,.heic,.doc,.docx,.xls,.xlsx" hidden onChange={(e) => addFile(e.target.files?.[0])} />
+          {room > 0 ? <>
+            <button className="m-erow m-eadd" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? 'Завантажую…' : `📷 Додати фото або файли (ще ${room} з ${MAX_FILES})`}</button>
+            <button className="m-erow m-eadd" disabled={uploading} onClick={() => { setScan([]); setTimeout(() => camRef.current?.click(), 50); }}>📄 Сканувати документ</button>
+          </> : <div className="m-erow m-eadd" style={{ opacity: 0.7 }}>Додано {MAX_FILES} з {MAX_FILES} — більше не можна</div>}
+          <input ref={fileRef} type="file" multiple accept="image/*,application/pdf,.pdf,.heic,.doc,.docx,.xls,.xlsx" hidden onChange={(e) => addFiles(e.target.files)} />
         </div>
         <div className="m-egroup">
           {askDelete
