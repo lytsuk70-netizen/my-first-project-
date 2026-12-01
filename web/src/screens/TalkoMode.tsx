@@ -347,10 +347,13 @@ function sumByCurrency(list: TTx[]) {
   return Object.entries(m).map(([c, v]) => money(v.toFixed(2), c)).join(' + ');
 }
 
+let sharedExpr = '';
 function TEntry({ type }: { type: 'income' | 'expense' }) {
   const { t } = useT();
   const { accounts, categories, version, toast, outbox, syncErr, enqueue } = useTalko();
-  const [expr, setExpr] = useState('');
+  // the typed amount stays when switching between «Витрати» and «Доходи»
+  const [expr, setExpr] = useState(() => sharedExpr);
+  useEffect(() => { sharedExpr = expr; }, [expr]);
   const [accountId, setAccountId] = useState(() => { try { return localStorage.getItem('gok.talko.acc.' + type) ?? ''; } catch { return ''; } });
   const [page, setPage] = useState(0);
   const [open, setOpen] = useState<string | null>(null);
