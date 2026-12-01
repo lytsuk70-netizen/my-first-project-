@@ -3,6 +3,7 @@ import { migrate } from './migrate.js';
 import { pool } from './db.js';
 import { startAllTelegram } from './integrations/telegram.js';
 import { startMonobankScheduler } from './integrations/monobank.js';
+import { startAll as startBankTelegram } from './integrations/bankTelegram.js';
 
 const port = Number(process.env.PORT ?? 3000);
 
@@ -10,6 +11,7 @@ await migrate();
 if (process.env.DISABLE_INTEGRATIONS !== 'true') {
   startAllTelegram().catch((e) => console.error('telegram start failed', e));
   startMonobankScheduler();
+  startBankTelegram().catch((e) => console.error('bank telegram start failed', e));
 }
 const server = createApp().listen(port, () => console.log(`Гроші ОК: http://localhost:${port}`));
 

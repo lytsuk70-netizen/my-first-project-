@@ -344,3 +344,4 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-padgrip span, .m-padtab span { display: block; width: 40px; height: 5px; border-radius: 3px; background: #5a5a5e; margin: 0 auto; }
 .m-padtab-wrap { flex: none; display: flex; justify-content: center; padding: 4px 0 6px; transition: transform .2s; touch-action: none; }
 .m-padtab { border: 0; background: var(--surface-3, #2c2c2e); border-radius: 12px 12px 6px 6px; width: 84px; height: 26px; display: grid; place-items: center; padding: 0; }
+.m-bankbar { display: block; width: 100%; margin-top: 8px; border: 1px solid var(--tone); background: var(--tone-soft, #3a2a10); color: var(--text); border-radius: 8px; padding: 7px 10px; font-size: 14px; font-weight: 600; }

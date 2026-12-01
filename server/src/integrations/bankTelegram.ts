@@ -1,0 +1,249 @@
+/**
+ * Bank notifications from the user's own Telegram (PrivatBank sends payments to its bot chat).
+ * The user signs in to Telegram once from the app (the code is typed by the user); the server then
+ * listens ONLY to the bank's chat and writes each payment to TALKO:
+ *  - known payee (rule) → written at once, comment «Payee (HH:MM)»;
+ *  - new payee / income / unclear → waits in the app («На яку статтю?»); the choice becomes a rule.
+ * Nothing else from the account is read or stored.
+ */
+import { pool } from '../db.js';
+import { decrypt, encrypt } from '../secrets.js';
+import { parseSms } from '../engine/parser.js';
+import { IntegrationError } from './http.js';
+import * as TK from './talko.js';
+
+// GramJS is loaded at run time (keeps the rest of the server independent of it)
+const mod = async (name: string): Promise<any> => { const m: any = await import(name); return { ...(m.default ?? {}), ...m }; };
+async function gram() {
+  const [t, s, e] = await Promise.all([mod('telegram'), mod('telegram/sessions/index.js'), mod('telegram/events/index.js')]);
+  return { TelegramClient: t.TelegramClient, Api: t.Api, StringSession: s.StringSession, NewMessage: e.NewMessage };
+}
+
+interface Live { client: any; chatId: string | null; entity: any; queue: Promise<void> }
+const live = new Map<string, Live>();
+const login = new Map<string, { client: any; phone: string; apiId: number; apiHash: string; hash: string; at: number }>();
+
+const BANK_RE = /privat|приват/i;
+
+// ---------- sign-in ----------
+
+export async function status(userId: string) {
+  const { rows } = await pool.query('SELECT phone, status, bank_chat_name, last_error, updated_at FROM tg_user_sessions WHERE user_id = $1', [userId]);
+  const { rows: c } = await pool.query("SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND status = 'pending'", [userId]);
+  const r = rows[0];
+  return r
+    ? { status: r.status as string, phone: String(r.phone).replace(/^(\+?\d{3})\d+(\d{2})$/, '$1•••$2'), bankChat: r.bank_chat_name, lastError: r.last_error, pending: c[0].n, running: live.has(userId) }
+    : { status: 'off', phone: null, bankChat: null, lastError: null, pending: c[0].n, running: false };
+}
+
+export async function startLogin(userId: string, input: { apiId: number; apiHash: string; phone: string }) {
+  const phone = input.phone.replace(/[^\d+]/g, '');
+  const { TelegramClient, StringSession } = await gram();
+  login.get(userId)?.client.disconnect().catch(() => {});
+  const client = new TelegramClient(new StringSession(''), input.apiId, input.apiHash, { connectionRetries: 3 });
+  client.setLogLevel?.('error');
+  await client.connect();
+  let sent: any;
+  try { sent = await client.sendCode({ apiId: input.apiId, apiHash: input.apiHash }, phone); }
+  catch (e: any) { await client.disconnect().catch(() => {}); throw new IntegrationError('Telegram: ' + (e?.errorMessage ?? e?.message ?? 'не вдалося надіслати код'), 400); }
+  login.set(userId, { client, phone, apiId: input.apiId, apiHash: input.apiHash, hash: sent.phoneCodeHash, at: Date.now() });
+  await pool.query(`INSERT INTO tg_user_sessions (user_id, api_id, api_hash_enc, phone, status, last_error, updated_at) VALUES ($1,$2,$3,$4,'code',NULL,now())
+    ON CONFLICT (user_id) DO UPDATE SET api_id = $2, api_hash_enc = $3, phone = $4, status = 'code', last_error = NULL, updated_at = now()`,
+    [userId, input.apiId, encrypt(input.apiHash), phone]);
+  return { ok: true, viaApp: !!sent.isCodeViaApp };
+}
+
+export async function finishLogin(userId: string, input: { code?: string; password?: string }) {
+  const l = login.get(userId);
+  if (!l) throw new IntegrationError('Почніть спочатку: введіть номер і отримайте код', 400);
+  const { Api } = await gram();
+  if (input.code) {
+    try {
+      await l.client.invoke(new Api.auth.SignIn({ phoneNumber: l.phone, phoneCodeHash: l.hash, phoneCode: input.code.replace(/\D/g, '') }));
+    } catch (e: any) {
+      if (e?.errorMessage === 'SESSION_PASSWORD_NEEDED') {
+        await pool.query("UPDATE tg_user_sessions SET status = 'password', updated_at = now() WHERE user_id = $1", [userId]);
+        return { needPassword: true };
+      }
+      throw new IntegrationError('Telegram: ' + (e?.errorMessage === 'PHONE_CODE_INVALID' ? 'невірний код' : e?.errorMessage ?? e?.message), 400);
+    }
+  } else if (input.password) {
+    let err: any = null;
+    await l.client.signInWithPassword({ apiId: l.apiId, apiHash: l.apiHash }, { password: async () => input.password!, onError: async (e: any) => { err = e; return true; } }).catch((e: any) => { err = e; });
+    if (err) throw new IntegrationError('Telegram: ' + (err?.errorMessage === 'PASSWORD_HASH_INVALID' ? 'невірний пароль' : err?.errorMessage ?? err?.message), 400);
+  } else throw new IntegrationError('Введіть код', 400);
+  const session = l.client.session.save() as string;
+  await l.client.disconnect().catch(() => {});
+  login.delete(userId);
+  await pool.query("UPDATE tg_user_sessions SET session_enc = $2, status = 'ok', last_error = NULL, updated_at = now() WHERE user_id = $1", [userId, encrypt(session)]);
+  await run(userId);
+  return { ok: true, ...(await status(userId)) };
+}
+
+export async function logout(userId: string) {
+  const l = live.get(userId); live.delete(userId);
+  if (l) { await l.client.invoke(new (await gram()).Api.auth.LogOut()).catch(() => {}); await l.client.disconnect().catch(() => {}); }
+  await pool.query('DELETE FROM tg_user_sessions WHERE user_id = $1', [userId]);
+}
+
+// ---------- listening ----------
+
+export async function startAll() {
+  const { rows } = await pool.query("SELECT user_id FROM tg_user_sessions WHERE status = 'ok' AND session_enc IS NOT NULL");
+  for (const r of rows) run(r.user_id).catch((e) => console.error('[bank-tg] start', e?.message ?? e));
+  // safety net: every 10 minutes read the bank chat again (a dropped connection must not lose a payment)
+  setInterval(() => { for (const uid of live.keys()) catchUp(uid).catch(() => {}); }, 10 * 60_000).unref();
+}
+
+async function run(userId: string) {
+  const { rows } = await pool.query('SELECT api_id, api_hash_enc, session_enc FROM tg_user_sessions WHERE user_id = $1', [userId]);
+  if (!rows[0]?.session_enc) return;
+  const { TelegramClient, StringSession, NewMessage } = await gram();
+  live.get(userId)?.client.disconnect().catch(() => {});
+  const client = new TelegramClient(new StringSession(decrypt(rows[0].session_enc)), rows[0].api_id, decrypt(rows[0].api_hash_enc), { connectionRetries: 1000, autoReconnect: true });
+  client.setLogLevel?.('error');
+  await client.connect();
+  const l: Live = { client, chatId: null, entity: null, queue: Promise.resolve() };
+  live.set(userId, l);
+  try {
+    await findBankChat(userId, l);
+    client.addEventHandler((ev: any) => {
+      const m = ev.message; if (!m || m.out) return;
+      const chat = String(m.chatId ?? m.peerId?.userId ?? '');
+      if (!l.chatId || chat !== l.chatId) return;
+      l.queue = l.queue.then(() => handle(userId, chat, m)).catch((e) => console.error('[bank-tg] message', e?.message ?? e));
+    }, new NewMessage({}));
+    await catchUp(userId);
+  } catch (e: any) {
+    const msg = e?.errorMessage ?? e?.message ?? String(e);
+    await pool.query('UPDATE tg_user_sessions SET last_error = $2, status = $3, updated_at = now() WHERE user_id = $1',
+      [userId, msg.slice(0, 300), /AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(msg) ? 'expired' : 'ok']);
+    throw e;
+  }
+}
+
+async function findBankChat(userId: string, l: Live) {
+  const dialogs = await l.client.getDialogs({ limit: 300 });
+  const pick = dialogs.find((d: any) => d.entity?.bot && BANK_RE.test(`${d.title ?? ''} ${d.entity?.username ?? ''}`))
+    ?? dialogs.find((d: any) => d.isUser && BANK_RE.test(`${d.title ?? ''} ${d.entity?.username ?? ''}`));
+  l.chatId = pick ? String(pick.id) : null;
+  l.entity = pick?.entity ?? null;
+  await pool.query('UPDATE tg_user_sessions SET bank_chat_id = $2, bank_chat_name = $3, last_error = $4, updated_at = now() WHERE user_id = $1',
+    [userId, l.chatId, pick ? (pick.title ?? pick.entity?.username ?? 'ПриватБанк') : null, pick ? null : 'Не знайдено чат ПриватБанку в Telegram']);
+  return pick;
+}
+
+async function catchUp(userId: string) {
+  const l = live.get(userId); if (!l) return;
+  if (!l.entity) { if (!(await findBankChat(userId, l))) return; }
+  const { rows } = await pool.query('SELECT last_msg_id FROM tg_user_sessions WHERE user_id = $1', [userId]);
+  const last = Number(rows[0]?.last_msg_id ?? 0);
+  // first start: only the last day of messages, older payments were already entered by hand
+  const msgs: any[] = await l.client.getMessages(l.entity, { limit: 60, ...(last ? { minId: last } : {}) });
+  const fresh = msgs.filter((m) => !m.out && (last || Date.now() / 1000 - m.date < 24 * 3600)).sort((a, b) => a.id - b.id);
+  for (const m of fresh) l.queue = l.queue.then(() => handle(userId, l.chatId!, m)).catch((e) => console.error('[bank-tg] catch-up', e?.message ?? e));
+  await l.queue;
+}
+
+// ---------- one notification ----------
+
+/** Payee → category from the user's rules (project «Гроші Окей»). */
+const RULES: Array<[RegExp, string, string?]> = [
+  [/кондитерськ|kaviarnia|doppio|jolly|hochu kavy|red moon|wog/i, 'Кафе-ресторан'],
+  [/таврія|tavria|атб|atb|metro|сільпо|silpo|сухофрукт|най-най|продмаркет|nebesn|migdal|myhdal/i, 'Продукти'],
+  [/mastak|мастак|budmahazyn|novapay/i, 'Г-4/1'],
+  [/аптек|apteka|сілмед|silmed|терми|мій лікар|oxfmed|inspira|діагностикум/i, "Здоров'я"],
+  [/жасмін|zhasmin|щодня|shchodnia/i, 'Побутова хімія'],
+  [/zeekr|автомийк|мий сам/i, 'Zeekr'],
+  [/portmone.*transport|transport.*portmone/i, 'Транспорт'],
+  [/padel|kooperator/i, 'Хобі'],
+  [/дніпро-м|dnipro-m/i, 'МебТех'],
+  [/l'?sao/i, 'Анжеліка'],
+  [/chatgpt|openai|gemini|talko/i, 'Витрати ПВ-5', 'ПВ-5'],
+];
+const keyOf = (merchant: string) => merchant.toLowerCase().replace(/[’'`ʼ]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\b\d+\b/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
+const same = (a: string, b: string) => a.toLowerCase().replace(/[’`ʼ]/g, "'").trim() === b.toLowerCase().replace(/[’`ʼ]/g, "'").trim();
+const kyivTime = (d: Date) => new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' }).format(d);
+const kyivDay = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Kyiv' }).format(d);
+const num = (s: unknown) => Number(String(s ?? '').replace(/\s/g, '').replace(',', '.').replace(/[^\d.\-]/g, ''));
+
+async function handle(userId: string, chatId: string, m: any) {
+  const text = String(m.message ?? '').trim();
+  const at = new Date(Number(m.date) * 1000);
+  const ins = await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at) VALUES ($1,$2,$3,$4,$5)
+    ON CONFLICT (user_id, chat_id, msg_id) DO NOTHING RETURNING id`, [userId, chatId, m.id, text || '—', at]);
+  await pool.query('UPDATE tg_user_sessions SET last_msg_id = GREATEST(last_msg_id, $2) WHERE user_id = $1', [userId, m.id]);
+  if (!ins.rows.length || !text) return; // seen before
+  const id = ins.rows[0].id as number;
+  try { await processItem(userId, id, text, at); }
+  catch (e: any) { await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]); }
+}
+
+async function processItem(userId: string, id: number, text: string, at: Date) {
+  const [acc, cats] = await Promise.all([TK.accounts(userId), TK.categories(userId)]);
+  const accounts = acc.accounts.map((a: any) => ({ id: String(a.id), name: String(a.name), currency: String(a.currency) }));
+  const p = parseSms(text, accounts, cats.map((c: any) => ({ id: c.id, name: c.name, type: c.type })), { now: at });
+  if (!p.amount) { await pool.query("UPDATE bank_inbox SET status = 'skip' WHERE id = $1", [id]); return; } // not a payment (codes, news…)
+  const currency = p.currency ?? 'UAH';
+  const privat = accounts.filter((a) => /^приват$/i.test(a.name.trim()) && a.currency === currency);
+  const accountId = p.accountId && accounts.some((a) => a.id === p.accountId && BANK_RE.test(a.name)) ? p.accountId : privat[0]?.id ?? null;
+  const merchant = (p.merchant || '').replace(/\s+/g, ' ').trim();
+  const type = p.type;
+  let categoryId: string | null = null; let projectName: string | undefined;
+  if (type) {
+    const rule = await pool.query('SELECT category_id FROM payee_rules WHERE user_id = $1 AND key = $2 AND type = $3', [userId, keyOf(merchant), type]);
+    categoryId = rule.rows[0]?.category_id ?? null;
+    if (!categoryId) {
+      const hit = type === 'expense' ? RULES.find(([re]) => re.test(merchant) || re.test(text)) : /кешбек|cashback|кешбэк/i.test(text) ? [/./, 'Дивіденди'] as [RegExp, string] : undefined;
+      if (hit) { categoryId = cats.find((c: any) => c.type === type && same(c.name, hit[1]))?.id ?? null; projectName = hit[2]; }
+    }
+  }
+  await pool.query('UPDATE bank_inbox SET type = $2, amount = $3, currency = $4, merchant = $5, account_id = $6, category_id = $7 WHERE id = $1',
+    [id, type, p.amount, currency, merchant, accountId, categoryId]);
+  if (type && accountId && categoryId) await save(userId, id, { categoryId, projectName });
+}
+
+/** Writes an inbox item to TALKO (unless the same payment is already there). */
+export async function save(userId: string, id: number, choice: { categoryId: string; accountId?: string; type?: 'income' | 'expense'; projectName?: string; remember?: boolean }) {
+  const { rows } = await pool.query('SELECT * FROM bank_inbox WHERE id = $1 AND user_id = $2', [id, userId]);
+  const it = rows[0]; if (!it) throw new IntegrationError('Не знайдено', 404);
+  if (it.status === 'saved') return { status: 'saved', talkoId: it.talko_id };
+  const type = (choice.type ?? it.type) as 'income' | 'expense';
+  const accountId = choice.accountId ?? it.account_id;
+  if (!type || !accountId) throw new IntegrationError('Оберіть рахунок і тип', 400);
+  const amount = String(Math.floor(num(it.amount))); // копійки відкидаємо
+  const at = new Date(it.occurred_at); const day = kyivDay(at);
+  if (choice.remember !== false && it.merchant) {
+    await pool.query(`INSERT INTO payee_rules (user_id, key, type, category_id) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, key, type) DO UPDATE SET category_id = $4`,
+      [userId, keyOf(it.merchant), type, choice.categoryId]);
+  }
+  // duplicate: the same amount already on that day and account (e.g. entered by hand) — more than the bank sent
+  const list = await TK.transactions(userId, { from: day, to: day, accountId, type, max: 200 });
+  const there = list.items.filter((x: any) => Math.floor(num(x.amount)) === Number(amount)).length;
+  const { rows: mine } = await pool.query(`SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status = ANY($3)
+    AND account_id = $4 AND type = $5 AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $6 AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = $7::date`,
+    [userId, id, ['saved', 'dup'], accountId, type, Number(amount), day]);
+  if (there > mine[0].n) {
+    await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
+    return { status: 'dup' };
+  }
+  let projectId: string | null = null;
+  if (choice.projectName) projectId = (await TK.projects(userId).catch(() => [])).find((p: any) => same(String(p.name), choice.projectName!))?.id ?? null;
+  const input: TK.TalkoTxInput = { type, amount, accountId, categoryId: choice.categoryId, projectId, date: day, description: `${it.merchant ? it.merchant + ' ' : ''}(${kyivTime(at)})` };
+  let r: any = await TK.addTransaction(userId, input);
+  if (r.status === 'needs_confirmation') r = await TK.addTransaction(userId, input, r.confirmationToken);
+  await pool.query("UPDATE bank_inbox SET status = 'saved', talko_id = $2, category_id = $3, type = $4, account_id = $5, error = NULL WHERE id = $1",
+    [id, r.id ?? null, choice.categoryId, type, accountId]);
+  if (r.id) await pool.query('INSERT INTO talko_tx_time (user_id, talko_id, at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [userId, String(r.id), at]).catch(() => {});
+  return { status: 'saved', talkoId: r.id ?? null };
+}
+
+export async function inbox(userId: string) {
+  const { rows } = await pool.query(`SELECT id, raw, type, amount, currency, merchant, occurred_at AS "occurredAt", account_id AS "accountId", category_id AS "categoryId", status, error
+    FROM bank_inbox WHERE user_id = $1 AND (status = 'pending' OR (status IN ('saved','dup') AND created_at > now() - interval '3 days')) ORDER BY occurred_at DESC LIMIT 100`, [userId]);
+  return rows;
+}
+
+export async function ignore(userId: string, id: number) {
+  await pool.query("UPDATE bank_inbox SET status = 'ignored' WHERE id = $1 AND user_id = $2", [id, userId]);
+}

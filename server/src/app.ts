@@ -20,6 +20,7 @@ import * as HOOK from './integrations/webhook.js';
 import { deleteIntegration } from './integrations/store.js';
 import * as MCP from './integrations/mcp.js';
 import * as TK from './integrations/talko.js';
+import * as BTG from './integrations/bankTelegram.js';
 import { IntegrationError } from './integrations/http.js';
 
 type H = (req: Request, res: Response) => Promise<unknown>;
@@ -329,6 +330,23 @@ export function createApp() {
   }));
   api.delete('/talko', h(async (req, res) => { await TK.disconnectTalko(uid(req)); res.json({ ok: true }); }));
   api.get('/talko/accounts', h(async (req, res) => res.json(await TK.accounts(uid(req)))));
+  // bank notifications from the user's own Telegram (PrivatBank)
+  api.get('/bank-tg', h(async (req, res) => res.json(await BTG.status(uid(req)))));
+  api.post('/bank-tg/start', h(async (req, res) => {
+    const b = z.object({ apiId: z.coerce.number().int().positive(), apiHash: z.string().regex(/^[0-9a-f]{32}$/i, 'api_hash — 32 символи з my.telegram.org'), phone: text(30).min(8) }).parse(req.body);
+    res.json(await BTG.startLogin(uid(req), b));
+  }));
+  api.post('/bank-tg/code', h(async (req, res) => {
+    const b = z.object({ code: text(12).optional(), password: z.string().max(200).optional() }).parse(req.body);
+    res.json(await BTG.finishLogin(uid(req), b));
+  }));
+  api.delete('/bank-tg', h(async (req, res) => { await BTG.logout(uid(req)); res.json({ ok: true }); }));
+  api.get('/bank-inbox', h(async (req, res) => res.json(await BTG.inbox(uid(req)))));
+  api.post('/bank-inbox/:id', h(async (req, res) => {
+    const b = z.object({ categoryId: text(200).min(1), accountId: text(200).optional(), type: z.enum(['income', 'expense']).optional(), remember: z.boolean().optional() }).parse(req.body);
+    res.json(await BTG.save(uid(req), Number(req.params.id), b));
+  }));
+  api.post('/bank-inbox/:id/ignore', h(async (req, res) => { await BTG.ignore(uid(req), Number(req.params.id)); res.json({ ok: true }); }));
   api.get('/talko/categories', h(async (req, res) => res.json(await TK.categories(uid(req)))));
   api.post('/talko/categories', h(async (req, res) => {
     const b = z.object({ name: text(100).min(1), type: z.enum(['income', 'expense']), parentId: text(200).nullable().optional(), clientId: text(80).optional() }).parse(req.body);

@@ -495,6 +495,16 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const [padHidden, setPadHiddenRaw] = useState(() => { try { return localStorage.getItem('gok.padHidden') === '1'; } catch { return false; } });
   const setPadHidden = (v: boolean) => { setPadHiddenRaw(v); try { localStorage.setItem('gok.padHidden', v ? '1' : '0'); } catch { /* ignore */ } };
   const [padDy, setPadDy] = useState(0);
+  // payments from PrivatBank (Telegram) that wait for a category
+  const [bankPending, setBankPending] = useState(0);
+  const [bankOpen, setBankOpen] = useState(false);
+  const [bankTick, setBankTick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const f = () => get('/bank-tg').then((r) => alive && setBankPending(r.pending ?? 0)).catch(() => {});
+    f(); const t = window.setInterval(f, 60_000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [bankTick, version]);
   const padTouch = useRef<{ y0: number; x0: number; lock: 0 | 1 | 2; dy: number } | null>(null);
   const padNoClick = useRef(0);
   const padStart = (e: React.TouchEvent) => { padTouch.current = { y0: e.touches[0].clientY, x0: e.touches[0].clientX, lock: 0, dy: 0 }; };
@@ -536,6 +546,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
         </div>
         {accounts.length > PAGE && <button className="m-acc-next" onClick={() => setAccPick(true)} aria-label="Усі рахунки">›</button>}
       </div>
+      {bankPending > 0 && <button className="m-bankbar" onClick={() => setBankOpen(true)}>🔔 З Привату: {bankPending} — на яку статтю?</button>}
       <div className="m-strip">{exp ? 'Витрачено сьогодні' : 'Отримано сьогодні'}: <b className="num">{totalTxt}</b></div>
       <div className="m-mid">
         {hasAmount ? (
@@ -589,6 +600,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
         </div>
       </div>
       )}
+      {bankOpen && <TBankInbox onClose={() => setBankOpen(false)} onDone={() => setBankTick((x) => x + 1)} />}
       {all && (
         <Sheet title="Всі статті" onClose={() => setAll(false)}>
           <FolderManager type={type} />
@@ -1636,14 +1648,14 @@ function TVoice({ defaultType, onClose, onDraft }: { defaultType: 'income' | 'ex
 
 function TMenu() {
   const { t } = useT();
-  const [screen, setScreen] = useState<null | 'reports' | 'talko'>(null);
+  const [screen, setScreen] = useState<null | 'reports' | 'talko' | 'bank'>(null);
   const [companyName, setCompanyName] = useState('');
   useEffect(() => { get('/talko/status').then((s) => setCompanyName(s.companyName ?? '')).catch(() => {}); }, []);
   return (
     <>
       <div className="topbar">
         {screen && <button className="icon-btn" onClick={() => setScreen(null)} aria-label="back">{Icons.back}</button>}
-        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : t.menu}</h1>
+        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват у Telegram' : t.menu}</h1>
       </div>
       {!screen && (
         <>
@@ -1654,13 +1666,120 @@ function TMenu() {
           <div className="list">
             <button className="item" onClick={() => setScreen('reports')}><span className="ic">📊</span><div className="main"><div className="t1">{t.reports}</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('talko')}><span className="ic">🔗</span><div className="main"><div className="t1">Підключення TALKO</div></div>{Icons.chevR}</button>
+            <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Сповіщення Привату з Telegram</div></div>{Icons.chevR}</button>
           </div>
           <button className="btn danger block" style={{ marginTop: 16 }} onClick={async () => { await post('/auth/logout'); try { localStorage.removeItem('gok.me'); } catch { /* ignore */ } location.reload(); }}>{t.logout}</button>
         </>
       )}
       {screen === 'reports' && <TReports />}
       {screen === 'talko' && <TalkoConnect />}
+      {screen === 'bank' && <TBankTg />}
     </>
+  );
+}
+
+/** Sign in to the user's own Telegram once, so payments from the PrivatBank chat are written by themselves. */
+function TBankTg() {
+  const [st, setSt] = useState<any>(null);
+  const [f, setF] = useState({ apiId: '', apiHash: '', phone: '+380', code: '', password: '' });
+  const [step, setStep] = useState<'form' | 'code' | 'password'>('form');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => get('/bank-tg').then((r) => { setSt(r); if (r.status === 'code') setStep('code'); if (r.status === 'password') setStep('password'); }).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, []);
+  const go = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e: any) { setError(e.message); } finally { setBusy(false); } };
+  if (!st) return <div className="empty">{error ?? 'Завантаження…'}</div>;
+  if (st.status === 'ok') return (
+    <div className="card">
+      <div>✅ Підключено: {st.phone}</div>
+      <div className="faint" style={{ marginTop: 6 }}>{st.bankChat ? `Слухаю лише чат «${st.bankChat}». Відомі отримувачі записуються самі, нові — чекають у «Витратах» («На яку статтю?»).` : (st.lastError ?? 'Чат ПриватБанку ще не знайдено')}</div>
+      {st.lastError && st.bankChat && <div className="error" style={{ marginTop: 6 }}>{st.lastError}</div>}
+      <button className="btn danger block" style={{ marginTop: 14 }} disabled={busy} onClick={() => go(async () => { await del('/bank-tg'); setStep('form'); await load(); })}>Відключити Telegram</button>
+    </div>
+  );
+  return (
+    <div className="card">
+      {step === 'form' && (<>
+        <div className="faint" style={{ marginBottom: 10 }}>
+          Один раз: відкрийте <b>my.telegram.org</b> → увійдіть своїм номером → «API development tools» → створіть застосунок (будь-яка назва) → скопіюйте <b>api_id</b> і <b>api_hash</b> сюди.
+          Сервер читатиме лише чат ПриватБанку.
+        </div>
+        <input className="input" inputMode="numeric" placeholder="api_id (цифри)" value={f.apiId} onChange={(e) => setF({ ...f, apiId: e.target.value })} />
+        <input className="input" style={{ marginTop: 8 }} placeholder="api_hash" autoCapitalize="off" autoCorrect="off" value={f.apiHash} onChange={(e) => setF({ ...f, apiHash: e.target.value.trim() })} />
+        <input className="input" style={{ marginTop: 8 }} inputMode="tel" placeholder="Номер телефону Telegram" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+        <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || !f.apiId || !f.apiHash || f.phone.length < 10}
+          onClick={() => go(async () => { await post('/bank-tg/start', { apiId: f.apiId, apiHash: f.apiHash, phone: f.phone }); setStep('code'); })}>Отримати код</button>
+      </>)}
+      {step === 'code' && (<>
+        <div className="faint" style={{ marginBottom: 10 }}>Telegram надіслав код у сам Telegram (чат «Telegram»). Введіть його тут.</div>
+        <input className="input" inputMode="numeric" autoComplete="one-time-code" placeholder="Код" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />
+        <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || f.code.length < 4}
+          onClick={() => go(async () => { const r = await post('/bank-tg/code', { code: f.code }); if (r.needPassword) setStep('password'); else await load(); })}>Увійти</button>
+        <button className="btn block" style={{ marginTop: 8 }} onClick={() => setStep('form')}>Назад</button>
+      </>)}
+      {step === 'password' && (<>
+        <div className="faint" style={{ marginBottom: 10 }}>У вас увімкнена двоетапна перевірка. Введіть свій хмарний пароль Telegram.</div>
+        <input className="input" type="password" placeholder="Пароль Telegram" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+        <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || !f.password}
+          onClick={() => go(async () => { await post('/bank-tg/code', { password: f.password }); setF({ ...f, password: '' }); await load(); })}>Увійти</button>
+      </>)}
+      {busy && <div className="faint" style={{ marginTop: 8 }}>Зачекайте…</div>}
+      {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}
+    </div>
+  );
+}
+
+/** Payments from PrivatBank that wait for a category («На яку статтю?»); the choice is remembered for the payee. */
+function TBankInbox({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const { categories, accounts, toast, changed } = useTalko();
+  const [items, setItems] = useState<any[] | null>(null);
+  const [cur, setCur] = useState<any>(null);
+  const load = () => get('/bank-inbox').then((r) => setItems(r.filter((x: any) => x.status === 'pending'))).catch(() => setItems([]));
+  useEffect(() => { load(); }, []);
+  async function choose(categoryId: string) {
+    const it = cur; setCur(null);
+    setItems((x) => (x ?? []).filter((y) => y.id !== it.id));
+    try {
+      const r = await post('/bank-inbox/' + it.id, { categoryId, type: it.type ?? (categories.find((c) => c.id === categoryId)?.type), accountId: it.accountId ?? undefined });
+      toast(r.status === 'dup' ? 'Вже є в TALKO — дубль не заношу' : 'Записано'); await changed(); onDone();
+    } catch (e: any) { toast('Не записано: ' + e.message, true); load(); }
+  }
+  const type = cur?.type ?? 'expense';
+  return (
+    <div className="m-hist">
+      <div className="m-picker-top"><button onClick={cur ? () => setCur(null) : onClose} aria-label="Назад">‹</button><b>{cur ? 'На яку статтю?' : 'З Привату'}</b><span /></div>
+      {!cur && (
+        <div className="list">
+          {items === null && <div className="empty">Завантаження…</div>}
+          {items?.length === 0 && <div className="empty">Нових платежів немає</div>}
+          {items?.map((it) => (
+            <div key={it.id} className="item" style={{ alignItems: 'center' }}>
+              <div className="main" onClick={() => setCur(it)}>
+                <div className="t1">{it.merchant || it.raw.slice(0, 60)}</div>
+                <div className="t2">{accounts.find((a) => a.id === it.accountId)?.name ?? 'Приват'} · {new Date(it.occurredAt).toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{it.type === 'income' ? ' · дохід' : ''}</div>
+              </div>
+              <b className="num" style={{ color: it.type === 'income' ? 'var(--income)' : 'var(--expense)' }}>{it.amount ? Math.floor(Number(String(it.amount).replace(',', '.'))) + ' ₴' : '?'}</b>
+              <button className="btn small" style={{ marginLeft: 8 }} onClick={async () => { setItems((x) => (x ?? []).filter((y) => y.id !== it.id)); await post('/bank-inbox/' + it.id + '/ignore').catch(() => {}); onDone(); }}>Пропустити</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {cur && (
+        <div style={{ padding: 12, overflowY: 'auto' }}>
+          <div className="faint" style={{ marginBottom: 8 }}>{cur.raw}</div>
+          <div className="row" style={{ marginBottom: 10 }}>
+            <button className={'btn small' + (type === 'expense' ? ' primary' : '')} onClick={() => setCur({ ...cur, type: 'expense' })}>Витрата</button>
+            <button className={'btn small' + (type === 'income' ? ' primary' : '')} onClick={() => setCur({ ...cur, type: 'income' })}>Дохід</button>
+          </div>
+          <div className="m-cats">
+            {categories.filter((c) => c.type === type && !/^(exp|inc)_/.test(c.id)).map((c) => (
+              <button key={c.id} className="m-cat" onClick={() => choose(c.id)}><span className="ic"><CatEmoji name={c.name} /></span><span className="lbl">{c.name}</span></button>
+            ))}
+          </div>
+          <div className="faint" style={{ marginTop: 10 }}>Вибір запам'ятаю: наступні платежі цьому отримувачу запишуться самі.</div>
+        </div>
+      )}
+    </div>
   );
 }
 
