@@ -273,6 +273,9 @@ export function catIcon(name: string): string {
 /** Recolour for icons whose emoji has a fixed colour (e.g. «Хобі» — a yellow bicycle, as in «Деньги ОК»). */
 const CAT_TINT: Record<string, string> = {
   'хобі': 'sepia(1) saturate(7) hue-rotate(8deg) brightness(1.15)',
+  // бордовий кран
+  'кран убпр': 'grayscale(1) sepia(1) saturate(8) hue-rotate(-45deg) brightness(0.8) contrast(1.2)',
+  'кран-1 убпр': 'grayscale(1) sepia(1) saturate(8) hue-rotate(-45deg) brightness(0.8) contrast(1.2)',
 };
 /** Emoji that Apple draws dark grey/brown — shown white or brightened so nothing dark sits on the black screen. */
 const WHITE = 'grayscale(1) brightness(2.4)';
