@@ -595,7 +595,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
       {padHidden ? (
         <div className="m-padtab-wrap" onTouchStart={padStart} onTouchMove={padMove} onTouchEnd={padEnd}
           style={{ transform: padDy ? `translateY(${padDy}px)` : undefined }}>
-          <button className="m-padtab" onClick={() => { if (Date.now() < padNoClick.current) return; setPadHidden(false); }} aria-label="Показати калькулятор"><span /></button>
+          <button className="m-padtab" onClick={() => { if (Date.now() < padNoClick.current) return; setPadHidden(false); }} aria-label="Показати калькулятор">123</button>
         </div>
       ) : (
       <div className="m-pad" onTouchStart={padStart} onTouchMove={padMove} onTouchEnd={padEnd}
