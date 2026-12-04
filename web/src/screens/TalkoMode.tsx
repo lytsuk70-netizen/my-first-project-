@@ -11,6 +11,7 @@ import { useT } from '../i18n';
 import { money, normalizeAmountInput, todayISO } from '../money';
 import * as FQ from '../fileQueue';
 import * as SY from '../talkoSync';
+import * as US from '../usage';
 import { loadPhoto, detectCorners, cropToPage, pagesToPdf, bytesToBase64, type ScanPage, type Pt } from '../scan';
 import type { Op } from '../talkoSync';
 // the same voice parser as the server, run on the phone: no waiting for the server or TALKO
@@ -47,6 +48,17 @@ function applyDeltas(accounts: TAccount[], deltas: Array<[string, number]>) {
   const m = new Map<string, number>();
   for (const [id, d] of deltas) m.set(id, (m.get(id) ?? 0) + d);
   return accounts.map((a) => m.has(a.id) ? { ...a, balance: (Math.round((Number(a.balance) + m.get(a.id)!) * 100) / 100).toFixed(2) } : a);
+}
+/** Puts the list in the given id order; anything new goes to the end in its own order. */
+function byOrder<T extends { id: string }>(list: T[], ids: string[]): T[] {
+  const pos = new Map(ids.map((id, i) => [id, i]));
+  return list.map((x, i) => ({ x, k: pos.get(x.id) ?? ids.length + i })).sort((p, q) => p.k - q.k).map((p) => p.x);
+}
+/** Counts what an operation uses, for the «most used first» order. */
+function countUse(op: Op) {
+  if (op.kind === 'add') { US.bump('account', op.body.accountId); US.bump('category', op.body.categoryId); }
+  if (op.kind === 'transfer') { US.bump('account', op.body.fromAccountId); US.bump('account', op.body.toAccountId); }
+  if (op.kind === 'edit' && op.body.categoryId) US.bump('category', op.body.categoryId);
 }
 /** New folders/categories and moves waiting in the queue are shown at once. */
 function applyCatOps(cats: TCategory[], ops: Op[]): TCategory[] {
@@ -94,6 +106,14 @@ export function TalkoShell() {
     } catch { /* keep the cached balances */ }
   }, [setData]);
   useEffect(() => { load(); }, [load]);
+  // most used accounts and categories go first; the order is taken when the app opens and on each tab switch,
+  // so tiles do not jump under the finger while entering several expenses in a row
+  const [usageVer, setUsageVer] = useState(0);
+  useEffect(() => { US.refresh().then((ch) => ch && setUsageVer((v) => v + 1)).catch(() => { /* offline: keep the last counts */ }); }, []);
+  const accKey = data.accounts.map((a) => a.id).join(',');
+  const catKey = data.categories.map((c) => c.id + ':' + (c.parentId ?? '')).join(',');
+  const order = useMemo(() => ({ a: US.sortAccounts(data.accounts).map((a) => a.id), c: US.sortCategories(data.categories).map((c) => c.id) }),
+    [usageVer, accKey, catKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => SY.subscribe((e) => {
     setOutbox([...SY.ops()]); setSyncErr(SY.syncError());
     if (e.type === 'done') {
@@ -114,8 +134,8 @@ export function TalkoShell() {
   }), [setData, loadAccounts, toast]);
   const pendingDeltas = outbox.flatMap(opDeltas);
   const ctx: Ctx = {
-    ...data, accounts: applyDeltas(data.accounts, pendingDeltas), categories: applyCatOps(data.categories, outbox), version, error, outbox, syncErr,
-    enqueue: (op) => SY.enqueue(op),
+    ...data, accounts: byOrder(applyDeltas(data.accounts, pendingDeltas), order.a), categories: byOrder(applyCatOps(data.categories, outbox), order.c), version, error, outbox, syncErr,
+    enqueue: (op) => { countUse(op); SY.enqueue(op); },
     // after a write only balances and lists change; categories/projects are reloaded only when they were edited
     changed: async () => { setVersion((v) => v + 1); await loadAccounts(); },
     changedAll: async () => { await load(); setVersion((v) => v + 1); },
@@ -136,7 +156,7 @@ export function TalkoShell() {
       </main>
       <nav className="nav">
         {nav.map(([key, label, icon, cls]) => (
-          <button key={key} className={(tab === key ? 'active ' : '') + cls} onClick={() => setTab(key)}>{icon}<span>{label}</span></button>
+          <button key={key} className={(tab === key ? 'active ' : '') + cls} onClick={() => { setTab(key); setUsageVer((v) => v + 1); }}>{icon}<span>{label}</span></button>
         ))}
       </nav>
       {toastMsg && <div className={'toast' + (toastMsg.err ? ' err' : '')} role="status">{toastMsg.m}</div>}
