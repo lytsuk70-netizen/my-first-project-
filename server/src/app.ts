@@ -341,6 +341,9 @@ export function createApp() {
     res.json(await BTG.finishLogin(uid(req), b));
   }));
   api.post('/bank-tg/resend', h(async (req, res) => res.json(await BTG.resendCode(uid(req)))));
+  api.get('/bank-bot', h(async (req, res) => res.json(await BTG.botStatus(uid(req)))));
+  api.post('/bank-bot', h(async (req, res) => res.json(await BTG.setBot(uid(req), z.object({ token: text(200).min(20) }).parse(req.body).token))));
+  api.delete('/bank-bot', h(async (req, res) => { await BTG.removeBot(uid(req)); res.json({ ok: true }); }));
   api.delete('/bank-tg', h(async (req, res) => { await BTG.logout(uid(req)); res.json({ ok: true }); }));
   api.get('/bank-inbox', h(async (req, res) => res.json(await BTG.inbox(uid(req)))));
   api.post('/bank-inbox/:id', h(async (req, res) => {

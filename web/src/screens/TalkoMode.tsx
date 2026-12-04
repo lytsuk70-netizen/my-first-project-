@@ -1703,8 +1703,46 @@ function TMenu() {
       )}
       {screen === 'reports' && <TReports />}
       {screen === 'talko' && <TalkoConnect />}
-      {screen === 'bank' && <TBankTg />}
+      {screen === 'bank' && <><TBankBot /><details style={{ marginTop: 4 }}><summary className="faint" style={{ padding: '8px 4px' }}>Інший спосіб: вхід у свій Telegram (автоматично, але Telegram може не надіслати код)</summary><TBankTg /></details></>}
     </>
+  );
+}
+
+/** PrivatBank notifications forwarded to the user's own bot — no sign-in to the Telegram account. */
+function TBankBot() {
+  const [st, setSt] = useState<any>(null);
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => get('/bank-bot').then(setSt).catch((e) => setError(e.message));
+  useEffect(() => { load(); const t = window.setInterval(load, 5000); return () => window.clearInterval(t); }, []);
+  const go = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e: any) { setError(e.message); } finally { setBusy(false); } };
+  if (!st) return <div className="card"><div className="faint">{error ?? 'Завантаження…'}</div></div>;
+  if (st.connected) return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <b>Бот @{st.username}</b>
+      {st.linked
+        ? <div style={{ marginTop: 6 }}>✅ Працює. Пересилайте йому сповіщення ПриватБанку (утримати повідомлення → «Переслати» → бот). Відомі отримувачі записуються самі, для нових бот покаже кнопки статей.</div>
+        : <>
+            <div className="faint" style={{ marginTop: 6 }}>Останній крок: відкрийте бота і натисніть «Start» — так він знатиме, що це ви.</div>
+            <a className="btn primary block" style={{ marginTop: 10, textAlign: 'center' }} href={`https://t.me/${st.username}?start=${st.linkCode}`} target="_blank" rel="noreferrer">Відкрити бота в Telegram</a>
+          </>}
+      {st.lastError && <div className="error" style={{ marginTop: 6 }}>{st.lastError}</div>}
+      <button className="btn block" style={{ marginTop: 10 }} disabled={busy} onClick={() => go(async () => { await del('/bank-bot'); await load(); })}>Відключити бота</button>
+    </div>
+  );
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      <b>Через свого бота (рекомендовано)</b>
+      <ol className="faint" style={{ margin: '8px 0 10px 18px', padding: 0, lineHeight: 1.5 }}>
+        <li>У Telegram відкрийте <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a> → «Start» → надішліть <b>/newbot</b>.</li>
+        <li>Назва: <b>Гроші ОК</b>; ім'я бота: будь-яке латиницею, що закінчується на <b>bot</b> (напр. <b>groshiok_yurii_bot</b>).</li>
+        <li>BotFather надішле токен (довгий рядок з двокрапкою) — скопіюйте його сюди.</li>
+      </ol>
+      <input className="input" placeholder="Токен бота від @BotFather" autoCapitalize="off" autoCorrect="off" value={token} onChange={(e) => setToken(e.target.value.trim())} />
+      <button className="btn primary block" style={{ marginTop: 10 }} disabled={busy || token.length < 30} onClick={() => go(async () => { await post('/bank-bot', { token }); setToken(''); await load(); })}>Підключити бота</button>
+      {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}
+    </div>
   );
 }
 

@@ -214,7 +214,7 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   const [acc, cats] = await Promise.all([TK.accounts(userId), TK.categories(userId)]);
   const accounts = acc.accounts.map((a: any) => ({ id: String(a.id), name: String(a.name), currency: String(a.currency) }));
   const p = parseSms(text, accounts, cats.map((c: any) => ({ id: c.id, name: c.name, type: c.type })), { now: at });
-  if (!p.amount) { await pool.query("UPDATE bank_inbox SET status = 'skip' WHERE id = $1", [id]); return; } // not a payment (codes, news…)
+  if (!p.amount) { await pool.query("UPDATE bank_inbox SET status = 'skip' WHERE id = $1", [id]); return { status: 'skip' as const }; } // not a payment (codes, news…)
   const currency = p.currency ?? 'UAH';
   const privat = accounts.filter((a) => /^приват$/i.test(a.name.trim()) && a.currency === currency);
   const accountId = p.accountId && accounts.some((a) => a.id === p.accountId && BANK_RE.test(a.name)) ? p.accountId : privat[0]?.id ?? null;
@@ -233,7 +233,11 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   }
   await pool.query('UPDATE bank_inbox SET type = $2, amount = $3, currency = $4, merchant = $5, account_id = $6, category_id = $7 WHERE id = $1',
     [id, type, p.amount, currency, merchant, accountId, categoryId]);
-  if (type && accountId && categoryId) await save(userId, id, { categoryId, projectName });
+  if (type && accountId && categoryId) {
+    const r = await save(userId, id, { categoryId, projectName });
+    return { status: r.status as string, amount: p.amount, merchant, type, categoryName: cats.find((c: any) => c.id === categoryId)?.name as string | undefined };
+  }
+  return { status: 'pending', amount: p.amount, merchant, type, categoryName: undefined as string | undefined, cats: cats.filter((c: any) => c.type === (type ?? 'expense')) };
 }
 
 /** Writes an inbox item to TALKO (unless the same payment is already there). */
@@ -280,3 +284,132 @@ export async function inbox(userId: string) {
 export async function ignore(userId: string, id: number) {
   await pool.query("UPDATE bank_inbox SET status = 'ignored' WHERE id = $1 AND user_id = $2", [id, userId]);
 }
+
+// ---------- the user's own bot: forward PrivatBank notifications to it ----------
+
+const API = 'https://api.telegram.org';
+async function botCall(token: string, method: string, params: object = {}, signal?: AbortSignal): Promise<any> {
+  const res = await fetch(`${API}/bot${token}/${method}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params), signal });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new IntegrationError(data.description ?? `Telegram HTTP ${res.status}`, res.status);
+  return data.result;
+}
+const pollers = new Map<string, AbortController>();
+
+export async function botStatus(userId: string) {
+  const { rows } = await pool.query('SELECT username, chat_id, link_code, last_error FROM bank_bots WHERE user_id = $1', [userId]);
+  const r = rows[0];
+  return r ? { connected: true, username: r.username, linked: !!r.chat_id, linkCode: r.link_code, lastError: r.last_error } : { connected: false };
+}
+
+export async function setBot(userId: string, token: string) {
+  token = token.trim();
+  if (!/^\d+:[A-Za-z0-9_-]{30,}$/.test(token)) throw new IntegrationError('Невірний формат токена. Скопіюйте його з @BotFather повністю.', 400);
+  const me = await botCall(token, 'getMe');
+  await botCall(token, 'deleteWebhook').catch(() => {});
+  const code = Math.random().toString(36).slice(2, 8);
+  await pool.query(`INSERT INTO bank_bots (user_id, token_enc, username, link_code, chat_id, update_offset, last_error, updated_at) VALUES ($1,$2,$3,$4,NULL,0,NULL,now())
+    ON CONFLICT (user_id) DO UPDATE SET token_enc = $2, username = $3, link_code = $4, chat_id = NULL, update_offset = 0, last_error = NULL, updated_at = now()`,
+    [userId, encrypt(token), me.username, code]);
+  startBot(userId);
+  return botStatus(userId);
+}
+
+export async function removeBot(userId: string) {
+  pollers.get(userId)?.abort(); pollers.delete(userId);
+  await pool.query('DELETE FROM bank_bots WHERE user_id = $1', [userId]);
+}
+
+export async function startAllBots() {
+  const { rows } = await pool.query('SELECT user_id FROM bank_bots');
+  for (const r of rows) startBot(r.user_id);
+}
+
+function startBot(userId: string) {
+  pollers.get(userId)?.abort();
+  const ctrl = new AbortController(); pollers.set(userId, ctrl);
+  (async () => {
+    let backoff = 5000;
+    while (!ctrl.signal.aborted) {
+      const { rows } = await pool.query('SELECT * FROM bank_bots WHERE user_id = $1', [userId]).catch(() => ({ rows: [] as any[] }));
+      const b = rows[0]; if (!b) return;
+      const token = decrypt(b.token_enc);
+      try {
+        const ups: any[] = await botCall(token, 'getUpdates', { offset: Number(b.update_offset), timeout: 25, allowed_updates: ['message', 'callback_query'] }, ctrl.signal);
+        for (const u of ups) {
+          await onUpdate(userId, token, b, u).catch((e) => console.error('[bank-bot] update', e?.message ?? e));
+          await pool.query('UPDATE bank_bots SET update_offset = $2 WHERE user_id = $1', [userId, u.update_id + 1]);
+          if (u.message?.text?.startsWith('/start')) b.chat_id = (await pool.query('SELECT chat_id FROM bank_bots WHERE user_id = $1', [userId])).rows[0]?.chat_id;
+        }
+        if (b.last_error) await pool.query('UPDATE bank_bots SET last_error = NULL WHERE user_id = $1', [userId]);
+        backoff = 5000;
+      } catch (e: any) {
+        if (ctrl.signal.aborted) return;
+        await pool.query('UPDATE bank_bots SET last_error = $2 WHERE user_id = $1', [userId, String(e?.message ?? e).slice(0, 300)]).catch(() => {});
+        if (e instanceof IntegrationError && (e.status === 401 || e.status === 404)) return;
+        await new Promise((r) => setTimeout(r, backoff)); backoff = Math.min(backoff * 2, 300_000);
+      }
+    }
+  })();
+}
+
+const money0 = (a: unknown) => `${Math.floor(num(a)).toLocaleString('uk-UA')} ₴`;
+
+async function onUpdate(userId: string, token: string, b: any, u: any) {
+  if (u.callback_query) {
+    const q = u.callback_query; const chat = String(q.message?.chat?.id ?? '');
+    if (!b.chat_id || chat !== String(b.chat_id)) return;
+    const [, id, cat] = String(q.data ?? '').split(':');
+    let text = '';
+    try {
+      const cats = await TK.categories(userId);
+      const catId = cats.find((c: any) => String(c.id).startsWith(cat))?.id ?? cat;
+      const r = await save(userId, Number(id), { categoryId: catId });
+      const name = cats.find((c: any) => c.id === catId)?.name ?? '';
+      text = r.status === 'dup' ? 'Вже є в TALKO — дубль не заношу' : `✅ Записано: ${name}. Наступні платежі цьому отримувачу підуть сюди самі.`;
+    } catch (e: any) { text = '⚠️ Не записано: ' + (e?.message ?? e); }
+    await botCall(token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
+    await botCall(token, 'editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+    await botCall(token, 'sendMessage', { chat_id: chat, text });
+    return;
+  }
+  const m = u.message; if (!m) return;
+  const chat = String(m.chat.id);
+  const text = String(m.text ?? m.caption ?? '').trim();
+  if (text.startsWith('/start')) {
+    const code = text.split(/\s+/)[1];
+    if (!b.chat_id && code === b.link_code) {
+      await pool.query('UPDATE bank_bots SET chat_id = $2 WHERE user_id = $1', [userId, chat]);
+      await botCall(token, 'sendMessage', { chat_id: chat, text: '✅ Бот підключено до «Гроші ОК». Пересилайте сюди сповіщення ПриватБанку — я запишу витрати в TALKO.' });
+    } else if (String(b.chat_id) !== chat) await botCall(token, 'sendMessage', { chat_id: chat, text: 'Відкрийте бота кнопкою з застосунку «Гроші ОК» (Меню → Сповіщення Привату).' });
+    return;
+  }
+  if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
+  if (!text) return;
+  const at = new Date(Number(m.forward_origin?.date ?? m.forward_date ?? m.date) * 1000); // time of the bank's message
+  const results: string[] = []; let keyboardFor: { id: number; cats: any[] } | null = null;
+  // several notifications pasted/forwarded together are split by line
+  const parts = text.split(/\n(?=\s*[-+]?\d[\d\s.,]*\s*(?:₴|грн|uah|\$|€))/iu).map((x) => x.trim()).filter(Boolean);
+  for (const [i, part] of parts.entries()) {
+    const ins = await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (user_id, chat_id, msg_id) DO NOTHING RETURNING id`, [userId, 'bot:' + chat, Number(m.message_id) * 100 + i, part, at]);
+    if (!ins.rows.length) continue;
+    const id = ins.rows[0].id as number;
+    try {
+      const r: any = await processItem(userId, id, part, at);
+      if (r.status === 'skip') results.push('Не схоже на платіж — пропускаю.');
+      else if (r.status === 'saved') results.push(`✅ ${money0(r.amount)} — ${r.categoryName ?? ''}${r.merchant ? ` (${r.merchant})` : ''}`);
+      else if (r.status === 'dup') results.push(`↩︎ ${money0(r.amount)} вже є в TALKO — дубль не заношу`);
+      else { results.push(`🔔 ${money0(r.amount)}${r.merchant ? ` — ${r.merchant}` : ''}: на яку статтю?`); keyboardFor = { id, cats: r.cats ?? [] }; }
+    } catch (e: any) {
+      await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]);
+      results.push('⚠️ Не вдалося обробити: ' + (e?.message ?? e) + '. Платіж чекає в застосунку.');
+    }
+  }
+  if (!results.length) return;
+  const markup = keyboardFor && parts.length === 1 ? {
+    inline_keyboard: chunk(keyboardFor.cats.filter((c: any) => !/^(exp|inc)_/.test(c.id)).slice(0, 30).map((c: any) => ({ text: c.name, callback_data: `c:${keyboardFor!.id}:${String(c.id).slice(0, 40)}` })), 3),
+  } : undefined;
+  await botCall(token, 'sendMessage', { chat_id: chat, text: results.join('\n'), ...(markup ? { reply_markup: markup } : {}) });
+}
+const chunk = <T,>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
