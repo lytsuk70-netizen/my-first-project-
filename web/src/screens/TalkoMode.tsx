@@ -1713,6 +1713,7 @@ function TBankTg() {
   const [st, setSt] = useState<any>(null);
   const [f, setF] = useState({ apiId: '', apiHash: '', phone: '+380', code: '', password: '' });
   const [step, setStep] = useState<'form' | 'code' | 'password'>('form');
+  const [sent, setSent] = useState<{ sentTo: string; next: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const load = () => get('/bank-tg').then((r) => { setSt(r); if (r.status === 'code') setStep('code'); if (r.status === 'password') setStep('password'); }).catch((e) => setError(e.message));
@@ -1738,13 +1739,14 @@ function TBankTg() {
         <input className="input" style={{ marginTop: 8 }} placeholder="api_hash" autoCapitalize="off" autoCorrect="off" value={f.apiHash} onChange={(e) => setF({ ...f, apiHash: e.target.value.trim() })} />
         <input className="input" style={{ marginTop: 8 }} inputMode="tel" placeholder="Номер телефону Telegram" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
         <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || !f.apiId || !f.apiHash || f.phone.length < 10}
-          onClick={() => go(async () => { await post('/bank-tg/start', { apiId: f.apiId, apiHash: f.apiHash, phone: f.phone }); setStep('code'); })}>Отримати код</button>
+          onClick={() => go(async () => { const r = await post('/bank-tg/start', { apiId: f.apiId, apiHash: f.apiHash, phone: f.phone }); setSent(r); setF((x) => ({ ...x, code: '' })); setStep('code'); })}>Отримати код</button>
       </>)}
       {step === 'code' && (<>
-        <div className="faint" style={{ marginBottom: 10 }}>Telegram надіслав код у сам Telegram (чат «Telegram»). Введіть його тут.</div>
+        <div className="faint" style={{ marginBottom: 10 }}>{sent ? <>Telegram надіслав код <b>{sent.sentTo}</b>. Введіть саме новий код (не той, що був для сайту my.telegram.org).</> : 'Введіть код від Telegram.'}</div>
         <input className="input" inputMode="numeric" autoComplete="one-time-code" placeholder="Код" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />
         <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || f.code.length < 4}
           onClick={() => go(async () => { const r = await post('/bank-tg/code', { code: f.code }); if (r.needPassword) setStep('password'); else await load(); })}>Увійти</button>
+        {sent?.next && <button className="btn block" style={{ marginTop: 8 }} disabled={busy} onClick={() => go(async () => { const r = await post('/bank-tg/resend'); setSent(r); })}>Код не прийшов — надіслати {sent.next.startsWith('SMS') ? 'SMS' : 'інакше'}</button>}
         <button className="btn block" style={{ marginTop: 8 }} onClick={() => setStep('form')}>Назад</button>
       </>)}
       {step === 'password' && (<>

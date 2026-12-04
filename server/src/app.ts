@@ -340,6 +340,7 @@ export function createApp() {
     const b = z.object({ code: text(12).optional(), password: z.string().max(200).optional() }).parse(req.body);
     res.json(await BTG.finishLogin(uid(req), b));
   }));
+  api.post('/bank-tg/resend', h(async (req, res) => res.json(await BTG.resendCode(uid(req)))));
   api.delete('/bank-tg', h(async (req, res) => { await BTG.logout(uid(req)); res.json({ ok: true }); }));
   api.get('/bank-inbox', h(async (req, res) => res.json(await BTG.inbox(uid(req)))));
   api.post('/bank-inbox/:id', h(async (req, res) => {

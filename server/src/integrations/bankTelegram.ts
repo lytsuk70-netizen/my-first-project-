@@ -43,14 +43,45 @@ export async function startLogin(userId: string, input: { apiId: number; apiHash
   const client = new TelegramClient(new StringSession(''), input.apiId, input.apiHash, { connectionRetries: 3 });
   client.setLogLevel?.('error');
   await client.connect();
+  const { Api } = await gram();
   let sent: any;
-  try { sent = await client.sendCode({ apiId: input.apiId, apiHash: input.apiHash }, phone); }
+  try { sent = await client.invoke(new Api.auth.SendCode({ phoneNumber: phone, apiId: input.apiId, apiHash: input.apiHash, settings: new Api.CodeSettings({}) })); }
   catch (e: any) { await client.disconnect().catch(() => {}); throw new IntegrationError('Telegram: ' + (e?.errorMessage ?? e?.message ?? 'не вдалося надіслати код'), 400); }
+  if (!sent.phoneCodeHash) { await client.disconnect().catch(() => {}); throw new IntegrationError('Telegram: цей номер уже увійшов або код не потрібен', 400); }
   login.set(userId, { client, phone, apiId: input.apiId, apiHash: input.apiHash, hash: sent.phoneCodeHash, at: Date.now() });
   await pool.query(`INSERT INTO tg_user_sessions (user_id, api_id, api_hash_enc, phone, status, last_error, updated_at) VALUES ($1,$2,$3,$4,'code',NULL,now())
     ON CONFLICT (user_id) DO UPDATE SET api_id = $2, api_hash_enc = $3, phone = $4, status = 'code', last_error = NULL, updated_at = now()`,
     [userId, input.apiId, encrypt(input.apiHash), phone]);
-  return { ok: true, viaApp: !!sent.isCodeViaApp };
+  return { ok: true, ...describeSent(sent) };
+}
+
+/** Where Telegram sent the code, in words for the user. */
+function describeSent(sent: any) {
+  const kind = (t: any) => String(t?.className ?? '');
+  const where = (t: any): string => {
+    const k = kind(t);
+    if (k.includes('App')) return 'у застосунок Telegram — чат «Telegram» (синя галочка) на будь-якому пристрої, де ви вже увійшли';
+    if (k.includes('FragmentSms')) return 'через Fragment (fragment.com)';
+    if (k.includes('Sms')) return 'SMS на ваш номер';
+    if (k.includes('FlashCall') || k.includes('MissedCall')) return 'дзвінком: код — останні цифри номера, з якого подзвонять';
+    if (k.includes('Call')) return 'голосовим дзвінком';
+    if (k.includes('SetUpEmailRequired')) return 'потрібна пошта для входу: Telegram просить спершу додати email у Налаштування → Конфіденційність → Пошта для входу';
+    if (k.includes('Email')) return `на пошту ${t?.emailPattern ?? ''}`.trim();
+    return k || 'невідомо';
+  };
+  return { sentTo: where(sent.type), next: sent.nextType ? where(sent.nextType) : null, codeLength: sent.type?.length ?? null };
+}
+
+/** Ask Telegram to send the code another way (SMS / call) — the «next» way it offered. */
+export async function resendCode(userId: string) {
+  const l = login.get(userId);
+  if (!l) throw new IntegrationError('Почніть спочатку: введіть номер і отримайте код', 400);
+  const { Api } = await gram();
+  let sent: any;
+  try { sent = await l.client.invoke(new Api.auth.ResendCode({ phoneNumber: l.phone, phoneCodeHash: l.hash })); }
+  catch (e: any) { throw new IntegrationError('Telegram: ' + (e?.errorMessage === 'SEND_CODE_UNAVAILABLE' ? 'інших способів надіслати код немає' : e?.errorMessage ?? e?.message), 400); }
+  l.hash = sent.phoneCodeHash ?? l.hash;
+  return { ok: true, ...describeSent(sent) };
 }
 
 export async function finishLogin(userId: string, input: { code?: string; password?: string }) {
