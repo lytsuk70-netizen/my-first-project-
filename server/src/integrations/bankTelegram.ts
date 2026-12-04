@@ -328,11 +328,18 @@ export async function save(userId: string, id: number, choice: { categoryId: str
       [userId, keyOf(it.merchant), type, choice.categoryId]);
   }
   // duplicate: the same amount already on that day and account (e.g. entered by hand) — more than the bank sent
+  // the very same notification already handled (e.g. forwarded to the bot and also seen in the bank chat)
+  const { rows: twin } = await pool.query(`SELECT 1 FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status IN ('saved','dup')
+    AND regexp_replace(raw, '\\s+', ' ', 'g') = regexp_replace($3, '\\s+', ' ', 'g') LIMIT 1`, [userId, id, it.raw]);
+  if (twin.length) {
+    await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
+    return { status: 'dup' };
+  }
   const list = await TK.transactions(userId, { from: day, to: day, accountId, type, max: 200 });
   const there = list.items.filter((x: any) => Math.floor(num(x.amount)) === Number(amount)).length;
   const { rows: mine } = await pool.query(`SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status = ANY($3)
     AND account_id = $4 AND type = $5 AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $6 AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = $7::date`,
-    [userId, id, ['saved', 'dup'], accountId, type, Number(amount), day]);
+    [userId, id, ['saved'], accountId, type, Number(amount), day]);
   if (there > mine[0].n) {
     await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
     return { status: 'dup' };
