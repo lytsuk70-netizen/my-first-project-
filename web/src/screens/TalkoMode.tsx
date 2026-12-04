@@ -1703,7 +1703,12 @@ function TMenu() {
       )}
       {screen === 'reports' && <TReports />}
       {screen === 'talko' && <TalkoConnect />}
-      {screen === 'bank' && <><TBankBot /><details style={{ marginTop: 4 }}><summary className="faint" style={{ padding: '8px 4px' }}>Інший спосіб: вхід у свій Telegram (автоматично, але Telegram може не надіслати код)</summary><TBankTg /></details></>}
+      {screen === 'bank' && <>
+        <div className="faint" style={{ margin: '0 4px 8px' }}><b>1. Автоматично:</b> сервер бачить нові сповіщення Привату й сам записує витрати.</div>
+        <TBankTg />
+        <div className="faint" style={{ margin: '16px 4px 8px' }}><b>2. Бот «Гроші ОК»:</b> пише вам, що записано, і дає кнопки статей для нових отримувачів. Йому також можна пересилати сповіщення вручну.</div>
+        <TBankBot />
+      </>}
     </>
   );
 }
@@ -1752,6 +1757,12 @@ function TBankTg() {
   const [f, setF] = useState({ apiId: '', apiHash: '', phone: '+380', code: '', password: '' });
   const [step, setStep] = useState<'form' | 'code' | 'password'>('form');
   const [sent, setSent] = useState<{ sentTo: string; next: string | null } | null>(null);
+  const [qr, setQr] = useState<any>(null);
+  useEffect(() => {
+    if (!qr || qr.state === 'done' || qr.state === 'error' || qr.state === 'none') return;
+    const t = window.setTimeout(() => get('/bank-tg/qr').then((r) => { setQr(r); if (r.state === 'done') load(); }).catch(() => {}), 2000);
+    return () => window.clearTimeout(t);
+  }, [qr]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const load = () => get('/bank-tg').then((r) => { setSt(r); if (r.status === 'code') setStep('code'); if (r.status === 'password') setStep('password'); }).catch((e) => setError(e.message));
@@ -1768,15 +1779,37 @@ function TBankTg() {
   );
   return (
     <div className="card">
-      {step === 'form' && (<>
+      {step === 'form' && qr && qr.state !== 'none' && (<>
+        {qr.state === 'wait' && qr.image && <>
+          <div style={{ background: '#fff', padding: 10, borderRadius: 12, width: 'fit-content', margin: '0 auto' }}><img src={qr.image} alt="QR" style={{ width: 240, height: 240, display: 'block' }} /></div>
+          <ol className="faint" style={{ margin: '10px 0 0 18px', padding: 0, lineHeight: 1.5 }}>
+            <li>На <b>телефоні</b> відкрийте Telegram → <b>Налаштування</b> → <b>Пристрої</b>.</li>
+            <li>Натисніть <b>«Підключити пристрій»</b> (Link Desktop Device).</li>
+            <li>Наведіть камеру на цей QR-код. Код оновлюється сам кожні ~30 с.</li>
+          </ol>
+        </>}
+        {qr.state === 'wait' && !qr.image && <div className="faint">Готую QR-код…</div>}
+        {qr.state === 'password' && <>
+          <div className="faint" style={{ marginBottom: 8 }}>У вас увімкнений хмарний пароль Telegram{qr.hint ? ` (підказка: ${qr.hint})` : ''}. Введіть його.</div>
+          {qr.error && <div className="error" style={{ marginBottom: 8 }}>Невірний пароль, спробуйте ще раз.</div>}
+          <input className="input" type="password" placeholder="Пароль Telegram" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+          <button className="btn primary block" style={{ marginTop: 10 }} disabled={busy || !f.password} onClick={() => go(async () => { const r = await post('/bank-tg/qr/password', { password: f.password }); setF({ ...f, password: '' }); setQr(r); if (r.state === 'done') await load(); })}>Увійти</button>
+        </>}
+        {qr.state === 'error' && <div className="error">Telegram: {qr.error}</div>}
+        <button className="btn block" style={{ marginTop: 10 }} onClick={() => setQr(null)}>Назад</button>
+      </>)}
+      {step === 'form' && !(qr && qr.state !== 'none') && (<>
         <div className="faint" style={{ marginBottom: 10 }}>
           Один раз: відкрийте <b>my.telegram.org</b> → увійдіть своїм номером → «API development tools» → створіть застосунок (будь-яка назва) → скопіюйте <b>api_id</b> і <b>api_hash</b> сюди.
           Сервер читатиме лише чат ПриватБанку.
         </div>
         <input className="input" inputMode="numeric" placeholder="api_id (цифри)" value={f.apiId} onChange={(e) => setF({ ...f, apiId: e.target.value })} />
         <input className="input" style={{ marginTop: 8 }} placeholder="api_hash" autoCapitalize="off" autoCorrect="off" value={f.apiHash} onChange={(e) => setF({ ...f, apiHash: e.target.value.trim() })} />
-        <input className="input" style={{ marginTop: 8 }} inputMode="tel" placeholder="Номер телефону Telegram" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
-        <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || !f.apiId || !f.apiHash || f.phone.length < 10}
+        <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || !f.apiId || !f.apiHash}
+          onClick={() => go(async () => setQr(await post('/bank-tg/qr', { apiId: f.apiId, apiHash: f.apiHash })))}>Увійти через QR-код (рекомендовано)</button>
+        <div className="faint" style={{ margin: '14px 0 6px' }}>Або за кодом у Telegram (код іноді не приходить):</div>
+        <input className="input" inputMode="tel" placeholder="Номер телефону Telegram" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+        <button className="btn block" style={{ marginTop: 8 }} disabled={busy || !f.apiId || !f.apiHash || f.phone.length < 10}
           onClick={() => go(async () => { const r = await post('/bank-tg/start', { apiId: f.apiId, apiHash: f.apiHash, phone: f.phone }); setSent(r); setF((x) => ({ ...x, code: '' })); setStep('code'); })}>Отримати код</button>
       </>)}
       {step === 'code' && (<>

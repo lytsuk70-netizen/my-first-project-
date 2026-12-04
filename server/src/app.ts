@@ -340,6 +340,12 @@ export function createApp() {
     const b = z.object({ code: text(12).optional(), password: z.string().max(200).optional() }).parse(req.body);
     res.json(await BTG.finishLogin(uid(req), b));
   }));
+  api.post('/bank-tg/qr', h(async (req, res) => {
+    const b = z.object({ apiId: z.coerce.number().int().positive(), apiHash: z.string().regex(/^[0-9a-f]{32}$/i, 'api_hash — 32 символи з my.telegram.org') }).parse(req.body);
+    res.json(await BTG.startQr(uid(req), b));
+  }));
+  api.get('/bank-tg/qr', h(async (req, res) => res.json(await BTG.qrStatus(uid(req)))));
+  api.post('/bank-tg/qr/password', h(async (req, res) => res.json(await BTG.qrPassword(uid(req), z.object({ password: z.string().min(1).max(200) }).parse(req.body).password))));
   api.post('/bank-tg/resend', h(async (req, res) => res.json(await BTG.resendCode(uid(req)))));
   api.get('/bank-bot', h(async (req, res) => res.json(await BTG.botStatus(uid(req)))));
   api.post('/bank-bot', h(async (req, res) => res.json(await BTG.setBot(uid(req), z.object({ token: text(200).min(20) }).parse(req.body).token))));

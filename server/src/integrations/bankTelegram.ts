@@ -84,6 +84,57 @@ export async function resendCode(userId: string) {
   return { ok: true, ...describeSent(sent) };
 }
 
+// ---------- QR sign-in (no code needed: scan with the phone's Telegram) ----------
+
+const qr = new Map<string, { client: any; url: string | null; state: 'wait' | 'password' | 'done' | 'error'; error?: string; hint?: string; pw?: (p: string) => void; at: number }>();
+
+export async function startQr(userId: string, input: { apiId: number; apiHash: string }) {
+  const { TelegramClient, StringSession } = await gram();
+  const old = qr.get(userId); old?.client.disconnect().catch(() => {});
+  const client = new TelegramClient(new StringSession(''), input.apiId, input.apiHash, { connectionRetries: 3 });
+  client.setLogLevel?.('error');
+  await client.connect();
+  const st = { client, url: null as string | null, state: 'wait' as const, at: Date.now() } as any;
+  qr.set(userId, st);
+  await pool.query(`INSERT INTO tg_user_sessions (user_id, api_id, api_hash_enc, phone, status, last_error, updated_at) VALUES ($1,$2,$3,'qr','qr',NULL,now())
+    ON CONFLICT (user_id) DO UPDATE SET api_id = $2, api_hash_enc = $3, status = 'qr', last_error = NULL, updated_at = now()`, [userId, input.apiId, encrypt(input.apiHash)]);
+  client.signInUserWithQrCode({ apiId: input.apiId, apiHash: input.apiHash }, {
+    qrCode: async (code: any) => { st.url = 'tg://login?token=' + Buffer.from(code.token).toString('base64url'); },
+    password: async (hint?: string) => { st.state = 'password'; st.hint = hint; return new Promise<string>((ok) => { st.pw = ok; }); },
+    onError: async (e: any) => { st.error = e?.errorMessage ?? e?.message ?? String(e); if (/PASSWORD_HASH_INVALID/.test(st.error)) { st.state = 'password'; return false; } st.state = 'error'; return true; },
+  }).then(async () => {
+    const me = await client.getMe().catch(() => null);
+    const session = client.session.save() as string;
+    await client.disconnect().catch(() => {});
+    await pool.query("UPDATE tg_user_sessions SET session_enc = $2, phone = $3, status = 'ok', last_error = NULL, updated_at = now() WHERE user_id = $1",
+      [userId, encrypt(session), me?.phone ? '+' + me.phone : 'Telegram']);
+    st.state = 'done';
+    await run(userId).catch((e) => console.error('[bank-tg] run after qr', e?.message ?? e));
+  }).catch((e: any) => { if (st.state !== 'done') { st.state = 'error'; st.error = e?.errorMessage ?? e?.message ?? String(e); } });
+  // the first QR appears within a second or two
+  for (let i = 0; i < 30 && !st.url && st.state === 'wait'; i++) await new Promise((r) => setTimeout(r, 200));
+  return qrStatus(userId);
+}
+
+export async function qrStatus(userId: string) {
+  const st = qr.get(userId);
+  if (!st) return { state: 'none' as const };
+  let image: string | null = null;
+  if (st.url && st.state === 'wait') {
+    const Q = await mod('qrcode');
+    image = await Q.toDataURL(st.url, { margin: 1, width: 320 });
+  }
+  return { state: st.state, image, error: st.error ?? null, hint: st.hint ?? null };
+}
+
+export async function qrPassword(userId: string, password: string) {
+  const st = qr.get(userId);
+  if (!st?.pw) throw new IntegrationError('Почніть спочатку', 400);
+  st.state = 'wait'; st.error = undefined; const f = st.pw; st.pw = undefined; f(password);
+  for (let i = 0; i < 40 && st.state === 'wait'; i++) await new Promise((r) => setTimeout(r, 250));
+  return qrStatus(userId);
+}
+
 export async function finishLogin(userId: string, input: { code?: string; password?: string }) {
   const l = login.get(userId);
   if (!l) throw new IntegrationError('Почніть спочатку: введіть номер і отримайте код', 400);
@@ -206,8 +257,30 @@ async function handle(userId: string, chatId: string, m: any) {
   await pool.query('UPDATE tg_user_sessions SET last_msg_id = GREATEST(last_msg_id, $2) WHERE user_id = $1', [userId, m.id]);
   if (!ins.rows.length || !text) return; // seen before
   const id = ins.rows[0].id as number;
-  try { await processItem(userId, id, text, at); }
-  catch (e: any) { await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]); }
+  let r: any;
+  try { r = await processItem(userId, id, text, at); }
+  catch (e: any) { await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]); r = { status: 'error', error: e?.message ?? String(e) }; }
+  await notifyBot(userId, id, r).catch((e) => console.error('[bank-tg] notify', e?.message ?? e));
+}
+
+/** Tells the user in their «Гроші ОК» bot what happened to a payment (with category buttons for a new payee). */
+async function notifyBot(userId: string, id: number, r: any) {
+  if (!r || r.status === 'skip') return;
+  const { rows } = await pool.query('SELECT token_enc, chat_id FROM bank_bots WHERE user_id = $1', [userId]);
+  if (!rows[0]?.chat_id) return;
+  const token = decrypt(rows[0].token_enc);
+  const line = resultLine(r);
+  const markup = r.status === 'pending' ? catKeyboard(id, r.cats ?? []) : undefined;
+  await botCall(token, 'sendMessage', { chat_id: rows[0].chat_id, text: line, ...(markup ? { reply_markup: markup } : {}) });
+}
+function resultLine(r: any) {
+  if (r.status === 'saved') return `✅ ${money0(r.amount)} — ${r.categoryName ?? ''}${r.merchant ? ` (${r.merchant})` : ''}`;
+  if (r.status === 'dup') return `↩︎ ${money0(r.amount)} вже є в TALKO — дубль не заношу`;
+  if (r.status === 'error') return '⚠️ Не вдалося обробити: ' + r.error + '. Платіж чекає в застосунку.';
+  return `🔔 ${money0(r.amount)}${r.merchant ? ` — ${r.merchant}` : ''}: на яку статтю?`;
+}
+function catKeyboard(id: number, cats: any[]) {
+  return { inline_keyboard: chunk(cats.filter((c: any) => !/^(exp|inc)_/.test(c.id)).slice(0, 30).map((c: any) => ({ text: c.name, callback_data: `c:${id}:${String(c.id).slice(0, 40)}` })), 3) };
 }
 
 async function processItem(userId: string, id: number, text: string, at: Date) {
@@ -353,7 +426,7 @@ function startBot(userId: string) {
   })();
 }
 
-const money0 = (a: unknown) => `${Math.floor(num(a)).toLocaleString('uk-UA')} ₴`;
+function money0(a: unknown) { return `${Math.floor(num(a)).toLocaleString('uk-UA')} ₴`; }
 
 async function onUpdate(userId: string, token: string, b: any, u: any) {
   if (u.callback_query) {
@@ -423,4 +496,4 @@ function timeFromNotice(text: string, sent: Date): Date {
   if (at.getTime() > sent.getTime() + 60_000) at = new Date(at.getTime() - 24 * 3600_000); // later than now → it was yesterday
   return at;
 }
-const chunk = <T,>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
+function chunk<T>(a: T[], n: number): T[][] { return Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n)); }
