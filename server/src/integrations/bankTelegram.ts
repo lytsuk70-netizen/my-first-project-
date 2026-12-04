@@ -285,7 +285,7 @@ function resultLine(r: any) {
  * Telegram allows up to 100 buttons.
  */
 async function catKeyboard(userId: string, id: number, cats: any[]) {
-  const own = cats.filter((c: any) => !/^(exp|inc)_/.test(String(c.id)));
+  const own = cats.filter((c: any) => !/^(exp|inc)_/.test(String(c.id)) && !/^відрядження$/i.test(String(c.name).trim()));
   const parents = new Set(own.map((c: any) => c.parentId).filter(Boolean));
   const list = own.filter((c: any) => !parents.has(c.id) || /пв-?\s*\d/i.test(c.name));
   const use = await usage(userId).catch(() => new Map<string, number>());

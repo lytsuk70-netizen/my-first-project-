@@ -12,6 +12,7 @@ import { money, normalizeAmountInput, todayISO } from '../money';
 import * as FQ from '../fileQueue';
 import * as SY from '../talkoSync';
 import * as US from '../usage';
+import { CatIcon } from '../catIcons';
 import { loadPhoto, detectCorners, cropToPage, pagesToPdf, bytesToBase64, type ScanPage, type Pt } from '../scan';
 import type { Op } from '../talkoSync';
 // the same voice parser as the server, run on the phone: no waiting for the server or TALKO
@@ -187,7 +188,7 @@ function TxSheet({ type, amount, accountId, categoryId, comment, onClose, title 
   const cats = categories.filter((c) => c.type === f.type);
   // personal categories (and ПВ) first, like the entry screen; «Усі статті» shows the business ones too
   const [allCats, setAllCats] = useState(false);
-  const mine = mainCategories(categories, f.type);
+  const mine = mainCategories(categories, f.type).filter(shownCat);
   const mineIds = new Set(mine.map((c) => c.id));
   const ordered = allCats
     ? cats.filter((c) => !c.parentId || !cats.some((p) => p.id === c.parentId)).flatMap((p) => [p, ...cats.filter((c) => c.parentId === p.id)])
@@ -256,65 +257,13 @@ function TxSheet({ type, amount, accountId, categoryId, comment, onClose, title 
 
 // ---------- expense / income entry ----------
 
-/** Exact category names → icon, mirroring the coloured icons of «Деньги ОК». */
-const CAT_ICONS: Record<string, string> = {
-  "здоров'я": '❤️‍🩹', 'продукти': '🛒', 'кафе-ресторан': '☕', 'г-4/1': '🏠', 'г-2/1а озеро': '🐟', 'відпочинок': '🌴',
-  'хобі': '🚲', 'вулиця': '🛠️', 'одяг': '👖', 'тварини': '🐕', 'освіта': '📖', 'англійська': '🔤', 'подарунки': '🎁',
-  'благо': '🧡', 'комерція 4': '🏭', 'з/к/з': '🏭', 'податки': '🧾', 'боржники': '🔔', 'саєнтологія': '📋', 'паркінг 12': '🅿️',
-  'ліф': '🚙', 'ліф ніссан': '🚙', 'транспорт': '🚌', 'zeekr': '🚘', 'фоп працівники': '👷', 'гараж 4/1': '🔑', 'контент-завод': '🏭',
-  // Дім
-  'дім': '🏡', 'обслуговування': '🏡', 'мебтех': '🛋️', 'комунальні': '💡', 'документи': '📄', 'ландшафт': '🌸', 'побутова хімія': '🧴', 'ремонт': '🔨',
-  // Сім'я
-  "сім'я": '👨‍👩‍👧', 'анжеліка': '👩', 'макс': '🧑', 'нік': '👶', 'родичі': '👨‍👩‍👧‍👦',
-  // Авто
-  'авто': '🚗', 'сервіс': '🔧', 'документ': '📜', 'паливо': '⛽',
-  // Інвестиції
-  'інвестиції': '🏢', 'кр. камінь': '🏢', 'благодатний': '🕌', 'мп': '🏢', 'пв': '🏢', 'кран-1 убпр': '🏗️', 'кран-2 мп': '🏗️',
-  'фура': '🚚', 'інвестиції інші': '💰', 'житомир': '🏢', 'дп хмельницький': '📊', 'теплиці': '🌱', 'злагода': '🏢',
-  // доходи
-  'зарплата': '💰', 'бізнес': '💼', 'дивіденди': '🐷', 'підробіток': '🛠️', 'кв макс': '🏠', 'бу': '🪙', 'кран мп': '🏗️', 'кран убпр': '🏗️',
-  'фоп': '👷', 'убпр': '✍️', 'оф': '🤲', 'ювілейний': '🏢', 'кредит абанк': '⏳', 'червоний камінь': '🏢', 'пв-5': '🏛️', 'пв-3 дніпро': '🏢',
-  'витрати пв-5': '🏛️', 'витрати пв-3': '🏢',
-};
-
-/** Emoji icon for a TALKO category name (Деньги ОК style colored icons). */
-export function catIcon(name: string): string {
-  const n = name.toLowerCase().replace(/[’ʼ`]/g, "'").trim();
-  if (CAT_ICONS[n]) return CAT_ICONS[n];
-  const map: Array<[RegExp, string]> = [
-    [/пв-?\s*\d|будів|об.?єкт/, '🏗️'], [/продукт|їж/, '🛒'], [/кафе|ресторан/, '☕'], [/авто/, '🚗'], [/транспорт|таксі/, '🚌'],
-    [/житл|дім|оренд|комунал/, '🏠'], [/здоров|аптек|ліки|лікар/, '❤️‍🩹'], [/сім/, '👨‍👩‍👧'], [/хімі/, '🧴'], [/тварин/, '🐕'],
-    [/відряд/, '🧳'], [/zeekr|зікр|мийк/, '🚘'], [/меб|техн/, '🛋️'], [/хобі|хобб/, '🚲'], [/одяг|взут/, '👖'], [/ремонт/, '🔨'], [/світл|газ|вод/, '💡'], [/діт|дит/, '👶'], [/спорт/, '⚽'], [/зв.?яз|телефон|інтернет/, '📱'], [/відпоч|подорож/, '🌴'], [/дивід/, '🐷'], [/дохід|доход|надходж|виручк/, '💵'], [/камінь/, '🏢'], [/подар/, '🎁'], [/податк/, '🧾'],
-    [/зарплат/, '💰'], [/реклам|маркет/, '📣'], [/навчан|освіт/, '📖'], [/банк|комісі|еквайр/, '🏦'], [/інвест/, '🏢'], [/повернен|списан/, '↩️'],
-  ];
-  return map.find(([re]) => re.test(n))?.[1] ?? '•';
+/** Category icon in the «Деньги ОК» style (flat coloured glyph); inside text it takes the text's size. */
+function CatEmoji({ name, type, folder, size = '1em' }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
+  return <CatIcon name={name} type={type} folder={folder} size={size} />;
 }
-
-/** Recolour for icons whose emoji has a fixed colour (e.g. «Хобі» — a yellow bicycle, as in «Деньги ОК»). */
-const CAT_TINT: Record<string, string> = {
-  'хобі': 'sepia(1) saturate(7) hue-rotate(8deg) brightness(1.15)',
-  // бордовий кран
-  'кран убпр': 'grayscale(1) sepia(1) saturate(8) hue-rotate(-45deg) brightness(0.8) contrast(1.2)',
-  'кран-1 убпр': 'grayscale(1) sepia(1) saturate(8) hue-rotate(-45deg) brightness(0.8) contrast(1.2)',
-};
-/** Emoji that Apple draws dark grey/brown — shown white or brightened so nothing dark sits on the black screen. */
-const WHITE = 'grayscale(1) brightness(2.4)';
-const EMOJI_TINT: Record<string, string> = {
-  '🛒': WHITE, '🔧': WHITE, '🛠️': WHITE, '🔨': WHITE, '🏢': 'brightness(1.5)', '💼': 'brightness(1.7) saturate(1.2)',
-  '🛋️': 'brightness(1.5)', '🐕': 'brightness(1.3)', '📋': 'brightness(1.4)', '🕌': 'brightness(1.3)', '🚌': 'brightness(1.3)',
-};
-/** Plain white car for «Zeekr» (an emoji car can't be recoloured cleanly). */
-const WhiteCar = () => (
-  <svg viewBox="0 0 24 24" width="1em" height="1em" fill="#fff" aria-hidden="true" style={{ display: 'inline-block', verticalAlign: '-0.12em' }}>
-    <path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" />
-  </svg>
-);
-function CatEmoji({ name }: { name: string }) {
-  if (name.toLowerCase().trim() === 'zeekr') return <WhiteCar />;
-  const e = catIcon(name);
-  const tint = CAT_TINT[name.toLowerCase().trim()] ?? EMOJI_TINT[e];
-  return tint ? <span style={{ filter: tint, display: 'inline-block' }}>{e}</span> : <>{e}</>;
-}
+/** Categories kept in TALKO but not shown as buttons (not in Юрій's list). */
+const HIDDEN_CATS = new Set(['відрядження']);
+const shownCat = (c: { name: string }) => !HIDDEN_CATS.has(c.name.toLowerCase().trim());
 
 /** Categories shown as big buttons: the personal ones and construction objects; the rest sit behind «Всі статті». */
 function mainCategories(cats: TCategory[], type: 'income' | 'expense') {
@@ -443,13 +392,13 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const chosen = accounts.find((a) => a.id === accountId);
   const shown = chosen && !first.some((a) => a.id === chosen.id) ? [...first.slice(0, PAGE - 1), chosen] : first;
   void page; void setPage;
-  const folders = folderIds(categories);
+  const folders = folderIds(categories.filter(shownCat));
   const cats = folder ? [...categories.filter((c) => c.id === folder), ...categories.filter((c) => c.parentId === folder)] : mainCategories(categories, type).filter((c) => !c.parentId || !folders.has(c.parentId) || !mainCategories(categories, type).some((m) => m.id === c.parentId));
   const folderName = folder ? categories.find((c) => c.id === folder)?.name : null;
   const todayTotal = items.filter((x) => x.localDate === todayISO()).reduce((s: Record<string, number>, x: TTx) => ({ ...s, [x.currency]: Math.round(((s[x.currency] ?? 0) + Number(x.amount)) * 100) / 100 }), {});
   const totalTxt = Object.entries(todayTotal).map(([c, v]) => money((v as number).toFixed(2), c)).join(' + ') || money('0', 'UAH');
   const pick = (id: string) => {
-    if (id !== folder && folders.has(id) && categories.some((c) => c.parentId === id)) { setAll(false); setFolder(id); return; }
+    if (id !== folder && folders.has(id) && categories.some((c) => c.parentId === id && shownCat(c))) { setAll(false); setFolder(id); return; }
     if (!hasAmount || busy) return; setAll(false);
     if (longPressed.current) { longPressed.current = false; setOpen(id); return; }
     void quickSave(id);
@@ -583,12 +532,10 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
       <div className="m-mid">
         {hasAmount ? (
           <div className="m-cats">
-            {folder
-              ? <button className="m-cat" onClick={() => setFolder(null)}><span className="ic all">‹</span><span className="lbl">Назад</span></button>
-              : <button className="m-cat" onClick={() => setAll(true)}><span className="ic all">☰</span><span className="lbl">Всі статті</span></button>}
-            {cats.map((c) => (
+            {folder && <button className="m-cat" onClick={() => setFolder(null)}><span className="ic all">‹</span><span className="lbl">Назад</span></button>}
+            {cats.filter(shownCat).map((c) => (
               <button key={c.id} className="m-cat" disabled={busy} onClick={() => pick(c.id)} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onContextMenu={(e) => e.preventDefault()}>
-                <span className={'ic' + (folders.has(c.id) && c.id !== folder ? ' folder' : '')}>{folders.has(c.id) && c.id !== folder ? '📁' : <CatEmoji name={c.name} />}</span>
+                <span className="ic"><CatEmoji name={c.name} type={type} folder={folders.has(c.id) && c.id !== folder && !/пв-?\s*\d/i.test(c.name)} size={44} /></span>
                 <span className="lbl">{c.name.replace(/^Витрати\s+/i, '')}</span>
                 {folderName && <span className="sub">{c.id === folder ? 'уся папка' : folderName}</span>}
               </button>
@@ -1895,7 +1842,7 @@ function TBankInbox({ onClose, onDone }: { onClose: () => void; onDone: () => vo
             <button className={'btn small' + (type === 'income' ? ' primary' : '')} onClick={() => setCur({ ...cur, type: 'income' })}>Дохід</button>
           </div>
           <div className="m-cats">
-            {categories.filter((c) => c.type === type && !/^(exp|inc)_/.test(c.id)).map((c) => (
+            {categories.filter((c) => c.type === type && !/^(exp|inc)_/.test(c.id) && shownCat(c) && (!categories.some((x) => x.parentId === c.id && shownCat(x)) || /пв-?\s*\d/i.test(c.name))).map((c) => (
               <button key={c.id} className="m-cat" onClick={() => choose(c.id)}><span className="ic"><CatEmoji name={c.name} /></span><span className="lbl">{c.name}</span></button>
             ))}
           </div>

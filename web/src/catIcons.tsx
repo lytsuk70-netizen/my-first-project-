@@ -1,0 +1,83 @@
+/**
+ * Category icons in the «Деньги ОК» style: one flat coloured glyph per category, no background;
+ * a folder is a coloured folder shape with a white glyph inside.
+ * Glyphs: Font Awesome Free (CC BY 4.0, https://fontawesome.com/license/free).
+ */
+import {
+  faAppleWhole, faBaby, faBell, faBicycle, faBookOpen, faBriefcase, faBuilding, faBuildingUser, faBus, faCalendarDays, faCar, faCarSide,
+  faChartPie, faChild, faClipboardCheck, faCoins, faDog, faFileLines, faGasPump, faGift, faHammer, faHandHoldingDollar, faHeart, faHeartPulse,
+  faHelmetSafety, faHourglassHalf, faHouse, faHouseChimney, faIndustry, faLandmarkDome, faLifeRing, faMosque, faMugSaucer, faOilWell,
+  faPaintRoller, faPenToSquare, faPeopleGroup, faPerson, faPersonDress, faPiggyBank, faPlug, faPumpSoap, faRadiation, faSackDollar,
+  faScrewdriverWrench, faScroll, faSeedling, faShirt, faSpa, faSquareParking, faSuitcase, faTrowel, faTruck, faTv, faUmbrellaBeach, faWarehouse,
+  faCircleQuestion,
+} from '@fortawesome/free-solid-svg-icons';
+import type { IconDefinition } from '@fortawesome/free-solid-svg-icons';
+
+// the colours of «Деньги ОК»
+const OLIVE = '#b8bd4b', ORANGE = '#c27d3e', BLUE = '#4a72b8', MAGENTA = '#a3437f', GREEN = '#6fb04b', PURPLE = '#8e45b5', TEAL = '#3f93b5', RED = '#b8475e';
+type Ic = [IconDefinition, string];
+
+const ICONS: Record<string, Ic> = {
+  // витрати
+  "здоров'я": [faHeartPulse, OLIVE], 'продукти': [faAppleWhole, OLIVE], 'кафе-ресторан': [faMugSaucer, ORANGE], 'г-4/1': [faHouse, BLUE],
+  'г-2/1а озеро': [faLifeRing, MAGENTA], 'відпочинок': [faUmbrellaBeach, OLIVE], 'хобі': [faBicycle, PURPLE], 'вулиця': [faTrowel, TEAL],
+  'одяг': [faShirt, TEAL], 'тварини': [faDog, PURPLE], 'освіта': [faBookOpen, OLIVE], 'англійська': [faCalendarDays, ORANGE],
+  'подарунки': [faGift, MAGENTA], 'благо': [faHeart, ORANGE], 'комерція 4': [faIndustry, OLIVE], 'з/к/з': [faIndustry, ORANGE],
+  'податки': [faScroll, OLIVE], 'боржники': [faBell, GREEN], 'саєнтологія': [faClipboardCheck, TEAL], 'паркінг 12': [faSquareParking, BLUE],
+  'ліф': [faCarSide, TEAL], 'транспорт': [faBus, GREEN], 'zeekr': [faCarSide, OLIVE], 'фоп працівники': [faHelmetSafety, OLIVE],
+  'витрати пв-3': [faBuilding, OLIVE], 'витрати пв-5': [faLandmarkDome, GREEN], 'гараж 4/1': [faWarehouse, BLUE], 'контент-завод': [faIndustry, GREEN],
+  'відрядження': [faSuitcase, TEAL],
+  // Дім
+  'дім': [faHouse, MAGENTA], 'обслуговування': [faHouseChimney, OLIVE], 'мебтех': [faTv, TEAL], 'комунальні': [faPlug, BLUE],
+  'документи': [faFileLines, BLUE], 'ландшафт': [faSpa, GREEN], 'побутова хімія': [faPumpSoap, ORANGE], 'ремонт': [faHammer, ORANGE],
+  // Сім'я
+  "сім'я": [faChild, MAGENTA], 'анжеліка': [faPersonDress, RED], 'макс': [faPerson, GREEN], 'нік': [faBaby, OLIVE], 'родичі': [faPeopleGroup, ORANGE],
+  // Авто
+  'авто': [faCar, MAGENTA], 'сервіс': [faScrewdriverWrench, GREEN], 'документ': [faScroll, ORANGE], 'паливо': [faGasPump, OLIVE],
+  // Інвестиції
+  'інвестиції': [faBuilding, MAGENTA], 'кр. камінь': [faBuilding, RED], 'благодатний': [faMosque, ORANGE], 'мп': [faBuildingUser, OLIVE],
+  'пв': [faBuilding, ORANGE], 'кран-1 убпр': [faOilWell, GREEN], 'кран-2 мп': [faOilWell, BLUE], 'фура': [faTruck, OLIVE],
+  'інвестиції інші': [faHandHoldingDollar, OLIVE], 'житомир': [faBuilding, GREEN], 'дп хмельницький': [faChartPie, OLIVE],
+  'теплиці': [faSeedling, OLIVE], 'злагода': [faBuilding, BLUE],
+};
+// доходи (same names as some expenses can have their own look)
+const INCOME: Record<string, Ic> = {
+  'зарплата': [faSackDollar, ORANGE], 'бізнес': [faBriefcase, MAGENTA], 'дивіденди': [faPiggyBank, GREEN], 'підробіток': [faPaintRoller, OLIVE],
+  'пв': [faBuilding, ORANGE], 'комерція 4': [faIndustry, OLIVE], 'пв-5': [faLandmarkDome, GREEN], 'мп': [faIndustry, GREEN],
+  'пв-3 дніпро': [faBuilding, OLIVE], 'бу': [faCoins, ORANGE], 'кран мп': [faOilWell, BLUE], 'фоп': [faHelmetSafety, OLIVE],
+  'кв макс': [faHouse, GREEN], 'убпр': [faPenToSquare, ORANGE], 'благодатний': [faMosque, ORANGE], 'оф': [faHandHoldingDollar, ORANGE],
+  'житомир': [faBuilding, GREEN], 'ювілейний': [faRadiation, ORANGE], 'злагода': [faBuilding, BLUE], 'кредит абанк': [faHourglassHalf, PURPLE],
+  'паркінг 12': [faSquareParking, OLIVE], 'подарунки': [faGift, PURPLE], 'ліф ніссан': [faCar, OLIVE], 'кран убпр': [faOilWell, OLIVE],
+  'дп хмельницький': [faChartPie, OLIVE], 'червоний камінь': [faBuilding, MAGENTA], 'вулиця': [faTrowel, OLIVE],
+};
+
+const norm = (n: string) => n.toLowerCase().replace(/[’ʼ`]/g, "'").trim();
+function pick(name: string, type?: 'income' | 'expense'): Ic {
+  const n = norm(name);
+  return (type === 'income' && INCOME[n]) || ICONS[n] || INCOME[n] || [faCircleQuestion, TEAL];
+}
+
+function Glyph({ icon, color, size }: { icon: IconDefinition; color: string; size: number | string }) {
+  const [w, h, , , path] = icon.icon;
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} width={size} height={size} fill={color} aria-hidden="true" style={{ display: 'block' }}>
+      {(Array.isArray(path) ? path : [path]).map((d, i) => <path key={i} d={d} />)}
+    </svg>
+  );
+}
+
+/** Category icon; `folder` draws it inside a coloured folder like the groups of «Деньги ОК». */
+export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
+  const [icon, color] = pick(name, type);
+  if (!folder) return <Glyph icon={icon} color={color} size={size} />;
+  return (
+    <span style={{ position: 'relative', width: size, height: size, display: 'block' }}>
+      <svg viewBox="0 0 40 40" width={size} height={size} aria-hidden="true" style={{ display: 'block' }}>
+        <path d="M3 8a3 3 0 0 1 3-3h10l3 3.5h15a3 3 0 0 1 3 3V34a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" fill={MAGENTA} />
+      </svg>
+      <span style={{ position: 'absolute', left: '50%', top: '58%', transform: 'translate(-50%,-50%)' }}>
+        <Glyph icon={icon} color="#fff" size={typeof size === 'number' ? Math.round(size * 0.56) : '0.56em'} />
+      </span>
+    </span>
+  );
+}

@@ -208,12 +208,12 @@ code.url { display: block; word-break: break-all; background: var(--surface-2); 
 .m-mid .list { background: none; }
 .m-mid .item { padding: 8px 2px; }
 .item .t3 { font-size: 12px; color: var(--balance); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.m-cats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 4px; padding-top: 4px; }
+.m-cats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 4px; padding-top: 4px; }
 .m-cat { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 2px; min-width: 0; }
-.m-cat .ic { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 26px; background: var(--surface); }
+.m-cat .ic { width: 48px; height: 48px; display: grid; place-items: center; font-size: 30px; }
 .m-cat .ic.all { color: var(--accent); font-size: 22px; }
-.m-cat .lbl { font-size: 11px; color: var(--text-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-cat:active .ic { background: var(--tone-soft); }
+.m-cat .lbl { font-size: 13px; color: var(--text); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-cat:active .ic { opacity: .6; }
 .m-pad { flex: none; padding-bottom: 6px; }
 .m-ops { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 6px; }
 .m-ops button { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; height: 30px; color: var(--accent); font-size: 18px; padding: 0; }
@@ -228,7 +228,6 @@ code.url { display: block; word-break: break-all; background: var(--surface-2); 
 /* accounts list like «Деньги ОК» */
 .acc-list .item .amt { color: var(--balance); font-weight: 600; }
 .acc-list .item .ic { display: none; }
-.m-cat .ic.folder { background: rgba(255, 214, 10, .12); }
 .m-cat .sub { font-size: 10px; color: var(--text-3); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-cat { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .m-cat:disabled { opacity: .5; }
