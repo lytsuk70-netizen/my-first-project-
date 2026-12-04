@@ -386,7 +386,9 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   }
   if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
   if (!text) return;
-  const at = new Date(Number(m.forward_origin?.date ?? m.forward_date ?? m.date) * 1000); // time of the bank's message
+  const fwd = m.forward_origin?.date ?? m.forward_date;
+  // forwarded → time of the bank's message; pasted text → the time written in it (20:14), today or the day before
+  const at = fwd ? new Date(Number(fwd) * 1000) : timeFromNotice(text, new Date(Number(m.date) * 1000));
   const results: string[] = []; let keyboardFor: { id: number; cats: any[] } | null = null;
   // several notifications pasted/forwarded together are split by line
   const parts = text.split(/\n(?=\s*[-+]?\d[\d\s.,]*\s*(?:₴|грн|uah|\$|€))/iu).map((x) => x.trim()).filter(Boolean);
@@ -411,5 +413,14 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
     inline_keyboard: chunk(keyboardFor.cats.filter((c: any) => !/^(exp|inc)_/.test(c.id)).slice(0, 30).map((c: any) => ({ text: c.name, callback_data: `c:${keyboardFor!.id}:${String(c.id).slice(0, 40)}` })), 3),
   } : undefined;
   await botCall(token, 'sendMessage', { chat_id: chat, text: results.join('\n'), ...(markup ? { reply_markup: markup } : {}) });
+}
+function timeFromNotice(text: string, sent: Date): Date {
+  const t = text.match(/(?:^|\s)(\d{1,2}):(\d{2})(?:\s|$)/m);
+  if (!t) return sent;
+  const day = kyivDay(sent);
+  const offset = (d: Date) => { const k = new Date(d.toLocaleString('en-US', { timeZone: 'Europe/Kyiv' })); return k.getTime() - new Date(d.toLocaleString('en-US', { timeZone: 'UTC' })).getTime(); };
+  let at = new Date(Date.parse(`${day}T${t[1].padStart(2, '0')}:${t[2]}:00Z`) - offset(sent));
+  if (at.getTime() > sent.getTime() + 60_000) at = new Date(at.getTime() - 24 * 3600_000); // later than now → it was yesterday
+  return at;
 }
 const chunk = <T,>(a: T[], n: number) => Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n));
