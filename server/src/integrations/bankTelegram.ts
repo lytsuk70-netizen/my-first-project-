@@ -218,7 +218,9 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   const currency = p.currency ?? 'UAH';
   const privat = accounts.filter((a) => /^приват$/i.test(a.name.trim()) && a.currency === currency);
   const accountId = p.accountId && accounts.some((a) => a.id === p.accountId && BANK_RE.test(a.name)) ? p.accountId : privat[0]?.id ?? null;
-  const merchant = (p.merchant || '').replace(/\s+/g, ' ').trim();
+  // PrivatBank: «-279.89₴ Дім та ремонт. Щодня 4*55 20:14 Бал. 15 122.11₴» → bank category «Дім та ремонт», payee «Щодня»
+  const pb = text.match(/^\s*[-+]?[\d\s.,]+\s*(?:₴|грн|uah|\$|usd|€|eur)\s+([^.\n]+)\.\s*(.+?)\s+\d\*\d{2}\b/iu);
+  const merchant = (pb ? pb[2] : (p.merchant || '')).replace(/\s+/g, ' ').trim();
   const type = p.type;
   let categoryId: string | null = null; let projectName: string | undefined;
   if (type) {
