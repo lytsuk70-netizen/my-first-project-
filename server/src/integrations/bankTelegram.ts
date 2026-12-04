@@ -308,6 +308,8 @@ function countUse(userId: string, categoryId: string) {
   const m = useCache.get(userId)?.m; if (m) m.set(categoryId, (m.get(categoryId) ?? 0) + 1);
 }
 
+const ASK_ALWAYS = /кондитерськ/i;
+
 async function processItem(userId: string, id: number, text: string, at: Date) {
   const [acc, cats] = await Promise.all([TK.accounts(userId), TK.categories(userId)]);
   const accounts = acc.accounts.map((a: any) => ({ id: String(a.id), name: String(a.name), currency: String(a.currency) }));
@@ -321,7 +323,8 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   const merchant = (pb ? pb[2] : (p.merchant || '')).replace(/\s+/g, ' ').trim();
   const type = p.type;
   let categoryId: string | null = null; let projectName: string | undefined;
-  if (type) {
+  // payees where the category depends on what was bought: always ask (Юрій, 04.12.2026)
+  if (type && !ASK_ALWAYS.test(merchant)) {
     const rule = await pool.query('SELECT category_id FROM payee_rules WHERE user_id = $1 AND key = $2 AND type = $3', [userId, keyOf(merchant), type]);
     categoryId = rule.rows[0]?.category_id ?? null;
     if (!categoryId) {
@@ -350,7 +353,7 @@ export async function save(userId: string, id: number, choice: { categoryId: str
   const amount = (Math.round(num(it.amount) * 100) / 100).toFixed(2);
   const whole = Math.floor(num(it.amount));
   const at = new Date(it.occurred_at); const day = kyivDay(at);
-  if (choice.remember !== false && it.merchant) {
+  if (choice.remember !== false && it.merchant && !ASK_ALWAYS.test(it.merchant)) {
     await pool.query(`INSERT INTO payee_rules (user_id, key, type, category_id) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, key, type) DO UPDATE SET category_id = $4`,
       [userId, keyOf(it.merchant), type, choice.categoryId]);
   }
