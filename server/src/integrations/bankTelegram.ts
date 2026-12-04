@@ -346,7 +346,9 @@ export async function save(userId: string, id: number, choice: { categoryId: str
   const type = (choice.type ?? it.type) as 'income' | 'expense';
   const accountId = choice.accountId ?? it.account_id;
   if (!type || !accountId) throw new IntegrationError('Оберіть рахунок і тип', 400);
-  const amount = String(Math.floor(num(it.amount))); // копійки відкидаємо
+  // TALKO keeps the exact amount with kopecks; the app and the bot show whole hryvnias
+  const amount = (Math.round(num(it.amount) * 100) / 100).toFixed(2);
+  const whole = Math.floor(num(it.amount));
   const at = new Date(it.occurred_at); const day = kyivDay(at);
   if (choice.remember !== false && it.merchant) {
     await pool.query(`INSERT INTO payee_rules (user_id, key, type, category_id) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, key, type) DO UPDATE SET category_id = $4`,
@@ -361,10 +363,10 @@ export async function save(userId: string, id: number, choice: { categoryId: str
     return { status: 'dup' };
   }
   const list = await TK.transactions(userId, { from: day, to: day, accountId, type, max: 200 });
-  const there = list.items.filter((x: any) => Math.floor(num(x.amount)) === Number(amount)).length;
+  const there = list.items.filter((x: any) => Math.floor(num(x.amount)) === whole).length;
   const { rows: mine } = await pool.query(`SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status = ANY($3)
     AND account_id = $4 AND type = $5 AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $6 AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = $7::date`,
-    [userId, id, ['saved'], accountId, type, Number(amount), day]);
+    [userId, id, ['saved'], accountId, type, whole, day]);
   if (there > mine[0].n) {
     await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
     return { status: 'dup' };

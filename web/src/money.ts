@@ -2,6 +2,9 @@
 
 export function fmtAmount(value: string | null | undefined, currency?: string, opts: { sign?: boolean; symbol?: Record<string, string> } = {}) {
   if (value === null || value === undefined) return '—';
+  // amounts are kept to the kopeck but shown in whole units (Юрій: «рахуй копійки, але не показуй»)
+  const n = Number(String(value).replace(',', '.'));
+  if (Number.isFinite(n)) value = String(Math.round(n) || 0);
   const neg = value.startsWith('-');
   const [i, f] = value.replace('-', '').split('.');
   const int = i.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
