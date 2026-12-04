@@ -346,3 +346,35 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-padtab-wrap { margin-top: -50px; position: relative; z-index: 2; pointer-events: none; }
 .m-padtab-wrap .m-padtab { pointer-events: auto; }
 .m-bankbar { display: block; width: 100%; margin-top: 8px; border: 1px solid var(--tone); background: var(--tone-soft, #3a2a10); color: var(--text); border-radius: 8px; padding: 7px 10px; font-size: 14px; font-weight: 600; }
+
+/* ---- Entry screen sized like «Деньги ОК» (04.12.2026) ---- */
+.m-entry .m-head { padding: 6px 0 8px; }
+.m-entry .m-title { font-size: 20px; }
+.m-entry .m-hbtn { width: 44px; height: 44px; }
+.m-entry .m-hbtn svg { width: 26px; height: 26px; }
+.m-entry .m-amount { min-height: 52px; border-radius: 12px; }
+.m-entry .m-amount-txt { font-size: 34px; }
+.m-entry .m-amount.ph .m-amount-txt { font-size: 28px; font-weight: 500; }
+.m-entry .m-amount-res { font-size: 18px; }
+.m-entry .m-accs { margin-top: 10px; padding-right: 30px; }
+.m-entry .m-acc-grid { gap: 8px; }
+.m-entry .m-acc { border-radius: 12px; padding: 6px 8px; min-height: 56px; justify-content: center; background: #4a4d55; }
+.m-entry .m-acc .n { font-size: 20px; color: var(--text); line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-entry .m-acc .b { font-size: 20px; font-weight: 600; line-height: 1.15; }
+.m-entry .m-acc.on { background: var(--tone); }
+.m-entry .m-acc-next { width: 30px; height: 56px; border-radius: 10px; font-size: 26px; background: #4a4d55; }
+.m-entry .m-strip { font-size: 16px; padding: 6px 8px; margin: 10px 0 2px; border-radius: 0; background: #2c2c30; color: var(--text-2); }
+.m-entry .m-strip b { color: var(--text); }
+.m-entry .m-mid .item { padding: 10px 2px; gap: 14px; }
+.m-entry .m-mid .item + .item { border-top: 0; }
+.m-entry .m-mid .item .main { position: relative; }
+.m-entry .m-mid .item .ic { width: 36px; height: 36px; font-size: 32px; background: none; border-radius: 0; }
+.m-entry .m-mid .item .t1 { font-size: 21px; font-weight: 600; }
+.m-entry .m-mid .item .t2 { font-size: 17px; color: var(--text); }
+.m-entry .m-mid .item .t3 { font-size: 17px; color: #e070b0; }
+.m-entry .m-mid .item .amt { font-size: 21px; align-self: flex-start; }
+.m-entry .m-mid .item .amt small { font-size: 17px; margin-top: 2px; color: var(--text-2); }
+.m-entry .m-mid .m-sw { position: relative; }
+.m-entry .m-mid .m-sw + .m-sw::before { content: ''; position: absolute; left: 52px; right: 0; top: 0; border-top: 1px solid #3a3a3e; z-index: 3; pointer-events: none; }
+.m-entry .m-padtab { min-width: 64px; height: 42px; font-size: 24px; border-radius: 12px; }
+.m-entry .m-mid .m-sw + .m-sw { border-top: 0; }
