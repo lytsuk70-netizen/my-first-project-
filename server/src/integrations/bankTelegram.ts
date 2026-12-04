@@ -270,7 +270,7 @@ async function notifyBot(userId: string, id: number, r: any) {
   if (!rows[0]?.chat_id) return;
   const token = decrypt(rows[0].token_enc);
   const line = resultLine(r);
-  const markup = r.status === 'pending' ? catKeyboard(id, r.cats ?? []) : undefined;
+  const markup = r.status === 'pending' ? await catKeyboard(userId, id, r.cats ?? []) : undefined;
   await botCall(token, 'sendMessage', { chat_id: rows[0].chat_id, text: line, ...(markup ? { reply_markup: markup } : {}) });
 }
 function resultLine(r: any) {
@@ -279,8 +279,33 @@ function resultLine(r: any) {
   if (r.status === 'error') return '⚠️ Не вдалося обробити: ' + r.error + '. Платіж чекає в застосунку.';
   return `🔔 ${money0(r.amount)}${r.merchant ? ` — ${r.merchant}` : ''}: на яку статтю?`;
 }
-function catKeyboard(id: number, cats: any[]) {
-  return { inline_keyboard: chunk(cats.filter((c: any) => !/^(exp|inc)_/.test(c.id)).slice(0, 30).map((c: any) => ({ text: c.name, callback_data: `c:${id}:${String(c.id).slice(0, 40)}` })), 3) };
+/**
+ * Category buttons: all of the user's own categories (not TALKO's built-in business ones), most used first.
+ * Folders that only hold other categories (Особисті витрати, Дім, Сім'я…) are left out; ПВ objects stay.
+ * Telegram allows up to 100 buttons.
+ */
+async function catKeyboard(userId: string, id: number, cats: any[]) {
+  const own = cats.filter((c: any) => !/^(exp|inc)_/.test(String(c.id)));
+  const parents = new Set(own.map((c: any) => c.parentId).filter(Boolean));
+  const list = own.filter((c: any) => !parents.has(c.id) || /пв-?\s*\d/i.test(c.name));
+  const use = await usage(userId).catch(() => new Map<string, number>());
+  const sorted = list.map((c: any, i: number) => ({ c, i, s: use.get(String(c.id)) ?? 0 })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.c);
+  return { inline_keyboard: chunk(sorted.slice(0, 99).map((c: any) => ({ text: c.name, callback_data: `c:${id}:${String(c.id).slice(0, 40)}` })), 3) };
+}
+/** How many times each category was used in TALKO in the last 90 days (also the bot's own entries); kept for 6 hours. */
+const useCache = new Map<string, { at: number; m: Map<string, number> }>();
+async function usage(userId: string): Promise<Map<string, number>> {
+  const hit = useCache.get(userId);
+  if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.m;
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const r: any = await TK.transactions(userId, { from: day(new Date(Date.now() - 90 * 86400_000)), to: day(new Date()), max: 5000 });
+  const m = new Map<string, number>();
+  for (const t of r.items ?? []) if (t.categoryId) m.set(String(t.categoryId), (m.get(String(t.categoryId)) ?? 0) + 1);
+  useCache.set(userId, { at: Date.now(), m });
+  return m;
+}
+function countUse(userId: string, categoryId: string) {
+  const m = useCache.get(userId)?.m; if (m) m.set(categoryId, (m.get(categoryId) ?? 0) + 1);
 }
 
 async function processItem(userId: string, id: number, text: string, at: Date) {
@@ -445,6 +470,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
       const cats = await TK.categories(userId);
       const catId = cats.find((c: any) => String(c.id).startsWith(cat))?.id ?? cat;
       const r = await save(userId, Number(id), { categoryId: catId });
+      if (r.status !== 'dup') countUse(userId, String(catId));
       const name = cats.find((c: any) => c.id === catId)?.name ?? '';
       text = r.status === 'dup' ? 'Вже є в TALKO — дубль не заношу' : `✅ Записано: ${name}. Наступні платежі цьому отримувачу підуть сюди самі.`;
     } catch (e: any) { text = '⚠️ Не записано: ' + (e?.message ?? e); }
@@ -489,9 +515,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
     }
   }
   if (!results.length) return;
-  const markup = keyboardFor && parts.length === 1 ? {
-    inline_keyboard: chunk(keyboardFor.cats.filter((c: any) => !/^(exp|inc)_/.test(c.id)).slice(0, 30).map((c: any) => ({ text: c.name, callback_data: `c:${keyboardFor!.id}:${String(c.id).slice(0, 40)}` })), 3),
-  } : undefined;
+  const markup = keyboardFor && parts.length === 1 ? await catKeyboard(userId, keyboardFor.id, keyboardFor.cats) : undefined;
   await botCall(token, 'sendMessage', { chat_id: chat, text: results.join('\n'), ...(markup ? { reply_markup: markup } : {}) });
 }
 function timeFromNotice(text: string, sent: Date): Date {
