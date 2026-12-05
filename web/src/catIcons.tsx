@@ -71,7 +71,7 @@ function Glyph({ icon, color, size }: { icon: IconDefinition; color: string; siz
 const IMAGES: Record<string, string> = { zeekr: '/cat/zeekr.png', 'авто': '/cat/audi.png', 'ауді': '/cat/audi.png', 'ауди': '/cat/audi.png', 'тварини': '/cat/tvaryny.png', 'продукти': '/cat/produkty.svg', 'витрати пв-3': '/cat/pv3.png', 'пв-3': '/cat/pv3.png', 'пв-3 дніпро': '/cat/pv3.png', 'кафе-ресторан': '/cat/kafe.png', 'г-4/1': '/cat/g41.png' };
 
 /** Extra zoom for pictures (Юрій asked +20% for the cars, 05.12). */
-const IMG_SCALE: Record<string, number> = { '/cat/zeekr.png': 1.2, '/cat/audi.png': 1.2, '/cat/pv3.png': 1.2, '/cat/kafe.png': 1.2 };
+const IMG_SCALE: Record<string, number> = { '/cat/zeekr.png': 1.2, '/cat/audi.png': 1.2, '/cat/pv3.png': 1.2, '/cat/kafe.png': 1.2, '/cat/g41.png': 1.5 };
 
 export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
   const img = IMAGES[norm(name)];
