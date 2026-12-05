@@ -4,7 +4,8 @@ export function fmtAmount(value: string | null | undefined, currency?: string, o
   if (value === null || value === undefined) return '—';
   // amounts are kept to the kopeck but shown in whole units (Юрій: «рахуй копійки, але не показуй»)
   const n = Number(String(value).replace(',', '.'));
-  if (Number.isFinite(n)) value = String(Math.round(n) || 0);
+  // kopecks/cents are dropped, never rounded up: 264 125,56 $ shows as 264 125 $ (Юрій, 05.12)
+  if (Number.isFinite(n)) value = String(Math.trunc(n + (n >= 0 ? 1e-6 : -1e-6)) || 0);
   const neg = value.startsWith('-');
   const [i, f] = value.replace('-', '').split('.');
   const int = i.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
