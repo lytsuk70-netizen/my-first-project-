@@ -67,7 +67,12 @@ function Glyph({ icon, color, size }: { icon: IconDefinition; color: string; siz
 }
 
 /** Category icon; `folder` draws it inside a coloured folder like the groups of «Деньги ОК». */
+/** Picture icons the owner supplied (public/cat/*.png). */
+const IMAGES: Record<string, string> = { zeekr: '/cat/zeekr.png' };
+
 export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
+  const img = IMAGES[norm(name)];
+  if (img) return <img src={img} alt="" width={size} height={size} style={{ display: 'block', objectFit: 'contain', width: size, height: size }} />;
   const [icon, color] = pick(name, type);
   if (!folder) return <Glyph icon={icon} color={color} size={size} />;
   return (
