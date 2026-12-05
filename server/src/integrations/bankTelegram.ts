@@ -497,6 +497,11 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   }
   if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
   if (!text) return;
+  // a short text without a sum while a payment waits for its category = the answer («Кафе», «кафе-ресторан»)
+  if (text.length <= 60 && !/\d[\d\s]*[.,]?\d*\s*(₴|грн|uah|\$|€)/iu.test(text) && !m.forward_origin && !m.forward_date) {
+    const answered = await answerByText(userId, token, chat, text);
+    if (answered) return;
+  }
   const fwd = m.forward_origin?.date ?? m.forward_date;
   // forwarded → time of the bank's message; pasted text → the time written in it (20:14), today or the day before
   const at = fwd ? new Date(Number(fwd) * 1000) : timeFromNotice(text, new Date(Number(m.date) * 1000));
@@ -522,6 +527,50 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   if (!results.length) return;
   const markup = keyboardFor && parts.length === 1 ? await catKeyboard(userId, keyboardFor.id, keyboardFor.cats) : undefined;
   await botCall(token, 'sendMessage', { chat_id: chat, text: results.join('\n'), ...(markup ? { reply_markup: markup } : {}) });
+}
+/** The latest payment still waiting for a category (last 3 days). */
+async function lastPending(userId: string) {
+  const { rows } = await pool.query(`SELECT id, amount, merchant, type FROM bank_inbox WHERE user_id = $1 AND status = 'pending' AND error IS NULL
+    AND created_at > now() - interval '3 days' ORDER BY created_at DESC LIMIT 1`, [userId]);
+  return rows[0] as { id: number; amount: string; merchant: string | null; type: string | null } | undefined;
+}
+const normCat = (s: string) => s.toLowerCase().replace(/[’ʼ`']/g, '').replace(/ё/g, 'е').replace(/[^0-9a-zа-яіїєґ]+/giu, ' ').trim();
+const FILLER = new Set(['я', 'це', 'на', 'в', 'у', 'до', 'стаття', 'статтю', 'статті', 'запиши', 'занеси', 'туди', 'будь', 'ласка']);
+/** Category named in free text: exact name, then a name that starts with / contains the words (Кафе → Кафе-ресторан). */
+export function matchCategory(text: string, cats: Array<{ id: string; name: string }>) {
+  const words = normCat(text).split(' ').filter((w) => w && !FILLER.has(w));
+  if (!words.length) return undefined;
+  const q = words.join(' ');
+  const named = cats.map((c) => ({ c, n: normCat(c.name) }));
+  const exact = named.filter((x) => x.n === q);
+  if (exact.length === 1) return exact[0].c;
+  const pref = named.filter((x) => x.n.startsWith(q) || words.every((w) => x.n.split(' ').some((nw) => nw.startsWith(w))));
+  if (pref.length === 1) return pref[0].c;
+  const inside = named.filter((x) => q.includes(x.n) && x.n.length >= 3).sort((a, b) => b.n.length - a.n.length);
+  if (inside.length && (inside.length === 1 || inside[0].n.length > inside[1].n.length)) return inside[0].c;
+  return undefined;
+}
+/** Text answer to «на яку статтю?»: records the waiting payment, or asks again with the buttons. */
+async function answerByText(userId: string, token: string, chat: string, text: string): Promise<boolean> {
+  const it = await lastPending(userId);
+  if (!it) return false;
+  const all = await TK.categories(userId);
+  const type = it.type === 'income' ? 'income' : 'expense';
+  const own = all.filter((c: any) => c.type === type && !/^(exp|inc)_/.test(String(c.id)) && !/^відрядження$/i.test(String(c.name).trim()));
+  const parents = new Set(own.map((c: any) => c.parentId).filter(Boolean));
+  const pickable = own.filter((c: any) => !parents.has(c.id) || /пв-?\s*\d/i.test(c.name));
+  const cat = matchCategory(text, pickable.map((c: any) => ({ id: String(c.id), name: String(c.name) })));
+  const what = `${money0(it.amount)}${it.merchant ? ` — ${it.merchant}` : ''}`;
+  if (!cat) {
+    await botCall(token, 'sendMessage', { chat_id: chat, text: `Не знайшов статтю «${text}». ${what}: на яку статтю? Натисніть кнопку або напишіть назву.`, reply_markup: await catKeyboard(userId, it.id, own) });
+    return true;
+  }
+  try {
+    const r = await save(userId, it.id, { categoryId: cat.id });
+    if (r.status !== 'dup') countUse(userId, cat.id);
+    await botCall(token, 'sendMessage', { chat_id: chat, text: r.status === 'dup' ? `↩︎ ${what} вже є в TALKO — дубль не заношу` : `✅ ${what} — ${cat.name}` });
+  } catch (e: any) { await botCall(token, 'sendMessage', { chat_id: chat, text: '⚠️ Не записано: ' + (e?.message ?? e) }); }
+  return true;
 }
 function timeFromNotice(text: string, sent: Date): Date {
   const t = text.match(/(?:^|\s)(\d{1,2}):(\d{2})(?:\s|$)/m);
