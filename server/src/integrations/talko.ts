@@ -441,3 +441,23 @@ export async function editTransfer(userId: string, id: string, input: { date?: s
   if (stillNeedsConfirmation(r)) throw new IntegrationError('TALKO не підтвердив зміну переказу');
   return r;
 }
+
+/** Transfers in TALKO touching the app's accounts (TALKO lists them per account; merged, newest first). */
+const trCache = new Map<string, { at: number; list: Json[] }>();
+export function forgetTransfers(userId: string) { trCache.delete(userId); }
+export async function listTransfers(userId: string): Promise<Json[]> {
+  const c = trCache.get(userId);
+  if (c && Date.now() - c.at < 60_000) return c.list;
+  const { list: accs } = await rawAccounts(userId);
+  const seen = new Map<string, Json>();
+  const ids = accs.filter((a: Json) => !a.hidden).map((a: Json) => String(a.id));
+  for (let i = 0; i < ids.length; i += 6) {
+    await Promise.all(ids.slice(i, i + 6).map(async (id) => {
+      const r = await talko(userId, 'talko_get_cash_workspace', { view: 'transfers', accountId: id, limit: 100 }).catch(() => null);
+      for (const t of r?.transfers ?? []) if (t?.id && !seen.has(String(t.id))) seen.set(String(t.id), t);
+    }));
+  }
+  const list = [...seen.values()].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  trCache.set(userId, { at: Date.now(), list });
+  return list;
+}

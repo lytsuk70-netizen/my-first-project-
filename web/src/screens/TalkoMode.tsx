@@ -826,7 +826,7 @@ function TAccounts() {
   );
 }
 
-interface TTr { id: number; talkoId?: string | null; fromAccountId: string; toAccountId: string; amount: string; amountTo: string | null; description: string; date: string }
+interface TTr { id: string; talkoId?: string | null; fromAccountId: string; toAccountId: string; amount: string; amountTo: string | null; description: string; date: string }
 
 function AccountPicker({ title, value, onPick, onClose }: { title: string; value: string; onPick: (id: string) => void; onClose: () => void }) {
   const { accounts } = useTalko();
@@ -848,15 +848,15 @@ function AccountPicker({ title, value, onPick, onClose }: { title: string; value
 function TTransferList({ days }: { days?: number }) {
   const { t, lang } = useT();
   const { accounts, version, outbox, toast, changed } = useTalko();
-  const [cached, setCached] = useState<TTr[]>(() => readCache('gok.transfers', [] as TTr[]));
+  const [cached, setCached] = useState<TTr[]>(() => readCache('gok.transfers2', [] as TTr[]));
   const [tick, setTick] = useState(0);
-  const [hidden, setHidden] = useState<Set<number>>(new Set());
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<TTr | null>(null);
-  const list = useAsyncT<TTr[]>(() => get('/talko/transfers').then((r: TTr[]) => { writeCache('gok.transfers', r); setCached(r); return r; }), [version, tick]);
+  const list = useAsyncT<TTr[]>(() => get('/talko/transfers').then((r: TTr[]) => { writeCache('gok.transfers2', r); setCached(r); return r; }), [version, tick]);
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
   const cur = (id: string) => accounts.find((a) => a.id === id)?.currency ?? 'UAH';
   // queued transfers (not in TALKO yet) on top, marked ⟳
-  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: -1 - k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: '⟳ ' + (o.body.description ?? 'ще не в TALKO'), date: o.body.date ?? todayISO() }] : []);
+  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: '⟳ ' + (o.body.description ?? 'ще не в TALKO'), date: o.body.date ?? todayISO() }] : []);
   const items = [...queued, ...(list.data ?? cached)].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
   const groups: Array<[string, TTr[]]> = [];
   // like «Деньги ОК»: «Сьогодні» is always there, even without transfers
@@ -864,9 +864,11 @@ function TTransferList({ days }: { days?: number }) {
   for (const x of items) { const g = groups.find((q) => q[0] === x.date); if (g) g[1].push(x); else groups.push([x.date, [x]]); }
   if (list.loading && !list.data && !cached.length && !queued.length && days) return <div className="faint" style={{ padding: 12 }}>Завантаження…</div>;
   if (days && !items.length) return <div className="faint" style={{ padding: 12 }}>Переказів, зроблених у застосунку, ще немає.</div>;
-  async function remove(x: TTr) {
+  const [nonce, setNonce] = useState(0);
+  async function remove(x: TTr, asked = false) {
+    if (!asked && !confirm(`Видалити переказ ${name(x.fromAccountId)} → ${name(x.toAccountId)} на ${money(x.amount, cur(x.fromAccountId))}?`)) { setNonce((v) => v + 1); return; }
     setHidden((h) => new Set(h).add(x.id));
-    try { await del(`/talko/transfers/${x.id}`); toast(`Переказ видалено: ${name(x.fromAccountId)} → ${name(x.toAccountId)}`); await changed(); setTick((v) => v + 1); }
+    try { await del(`/talko/transfers/${encodeURIComponent(x.id)}`); toast(`Переказ видалено: ${name(x.fromAccountId)} → ${name(x.toAccountId)}`); await changed(); setTick((v) => v + 1); }
     catch (e: any) { setHidden((h) => { const n = new Set(h); n.delete(x.id); return n; }); toast('Не видалено: ' + (e?.message ?? e), true); }
   }
   return (
@@ -878,16 +880,16 @@ function TTransferList({ days }: { days?: number }) {
           {xs.map((x) => {
             const fx = x.amountTo && cur(x.fromAccountId) !== cur(x.toAccountId);
             const row = (
-              <div className="m-tr" onClick={() => x.id > 0 && setOpen(x)}>
+              <div className="m-tr" onClick={() => !x.id.startsWith('q:') && setOpen(x)}>
                 <div><div>{name(x.fromAccountId)} → {name(x.toAccountId)}</div><small>{fx ? fxRateText(Number(x.amount), cur(x.fromAccountId), Number(x.amountTo), cur(x.toAccountId)) + (x.description ? ' · ' + x.description : '') : (x.description || fmtDay(d, lang, t))}</small></div>
                 <div className="num c-expense">{money(x.amount, cur(x.fromAccountId))}{fx && ` (${money(x.amountTo!, cur(x.toAccountId))})`}</div>
               </div>
             );
-            return x.id > 0 ? <SwipeDel key={x.id} onDelete={() => remove(x)}>{row}</SwipeDel> : <div key={x.id}>{row}</div>;
+            return !x.id.startsWith('q:') ? <SwipeDel key={x.id + ':' + nonce} onDelete={() => remove(x)}>{row}</SwipeDel> : <div key={x.id}>{row}</div>;
           })}
         </div>
       ))}
-      {open && <TTransferEdit tr={open} onClose={() => setOpen(null)} onDelete={() => { const x = open; setOpen(null); remove(x); }} onSaved={async () => { setOpen(null); await changed(); setTick((v) => v + 1); }} />}
+      {open && <TTransferEdit tr={open} onClose={() => setOpen(null)} onDelete={() => { const x = open; setOpen(null); remove(x, true); }} onSaved={async () => { setOpen(null); await changed(); setTick((v) => v + 1); }} />}
     </div>
   );
 }
@@ -950,7 +952,7 @@ function TTransferEdit({ tr, onClose, onSaved, onDelete }: { tr: TTr; onClose: (
     if (fx && n(amountTo) !== Number(tr.amountTo ?? 0)) body.amountTo = normalizeAmountInput(amountTo);
     if (!Object.keys(body).length) { onClose(); return; }
     setBusy(true);
-    try { await put(`/talko/transfers/${tr.id}`, body); toast('Переказ змінено'); onSaved(); }
+    try { await put(`/talko/transfers/${encodeURIComponent(tr.id)}`, body); toast('Переказ змінено'); onSaved(); }
     catch (e: any) { toast('Не змінено: ' + (e?.message ?? e), true); setBusy(false); }
   }
   return (

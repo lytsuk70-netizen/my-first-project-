@@ -495,6 +495,7 @@ export function createApp() {
     // the ✓ on the transfers screen is the confirmation: finish the preview → confirm steps here, in one request
     for (let i = 0; i < 2 && b.autoConfirm && r.status === 'needs_confirmation'; i++) r = await TK.transfer(uid(req), b, r.confirmationToken);
     if (r.status === 'saved') {
+      TK.forgetTransfers(uid(req));
       const x: any = r.result ?? {};
       await pool.query(
         'INSERT INTO talko_transfer_log (user_id, talko_id, from_account_id, to_account_id, amount, amount_to, description, op_date) VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::date, CURRENT_DATE))',
@@ -505,33 +506,51 @@ export function createApp() {
     });
     res.json(r);
   }));
-  // edit / delete a transfer made in the app (like «Деньги ОК» → Переводи → Редагування)
-  const trRow = async (userId: string, id: number) => (await pool.query('SELECT * FROM talko_transfer_log WHERE id = $1 AND user_id = $2', [id, userId])).rows[0];
+  // transfers: TALKO's own (any made there) + those queued/made in the app; edit / delete like «Деньги ОК» → Переводи → Редагування
+  const kyivDate = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
+  async function allTransfers(userId: string) {
+    const [{ rows: log }, tk] = await Promise.all([
+      pool.query("SELECT id::int AS id, talko_id, from_account_id, to_account_id, amount::text, amount_to::text, description, to_char(op_date, 'YYYY-MM-DD') AS date FROM talko_transfer_log WHERE user_id = $1 AND op_date >= CURRENT_DATE - 60 ORDER BY op_date DESC, id DESC LIMIT 200", [userId]),
+      TK.listTransfers(userId).catch(() => [] as any[]),
+    ]);
+    const since = kyivDate(new Date(Date.now() - 60 * 86400_000).toISOString());
+    const out = tk.filter((t: any) => kyivDate(t.date) >= since).map((t: any) => ({ id: 't:' + t.id, talkoId: String(t.id), fromAccountId: String(t.fromAccountId), toAccountId: String(t.toAccountId),
+      amount: String(t.amount), amountTo: t.amountTo !== undefined && t.currencyTo !== t.currency ? String(t.amountTo) : null, description: String(t.description ?? ''), date: kyivDate(t.date) }));
+    const used = new Set<string>();
+    for (const r of log) {
+      // the same transfer already in TALKO's list → TALKO's row wins
+      const twin = out.find((t) => !used.has(t.id) && ((r.talko_id && t.talkoId === String(r.talko_id)) ||
+        (t.fromAccountId === r.from_account_id && t.toAccountId === r.to_account_id && Number(t.amount) === Number(r.amount) && t.date === r.date)));
+      if (twin) { used.add(twin.id); continue; }
+      out.push({ id: 'log:' + r.id, talkoId: r.talko_id ? String(r.talko_id) : '', fromAccountId: r.from_account_id, toAccountId: r.to_account_id, amount: r.amount, amountTo: r.amount_to, description: r.description ?? '', date: r.date });
+    }
+    return out.sort((a, b) => b.date.localeCompare(a.date));
+  }
   api.put('/talko/transfers/:id', h(async (req, res) => {
     const b = z.object({ amount: amount.optional(), amountTo: amount.optional(), description: text(500).optional(), date: isoDate.optional() }).parse(req.body);
-    const row = await trRow(uid(req), Number(req.params.id));
-    if (!row) return res.status(404).json({ error: 'not_found', message: 'Переказ не знайдено' });
-    if (!row.talko_id) return res.status(409).json({ error: 'no_talko_id', message: 'Цей переказ можна змінити лише в TALKO' });
-    await TK.editTransfer(uid(req), String(row.talko_id), b);
-    await pool.query('UPDATE talko_transfer_log SET amount = COALESCE($3, amount), amount_to = COALESCE($4, amount_to), description = COALESCE($5, description), op_date = COALESCE($6::date, op_date) WHERE id = $1 AND user_id = $2',
-      [row.id, uid(req), b.amount ?? null, b.amountTo ?? null, b.description ?? null, b.date ?? null]);
+    const id = String(req.params.id);
+    if (id.startsWith('log:')) return res.status(409).json({ error: 'not_in_talko', message: 'Цього переказу немає в TALKO, змінювати нічого. Його можна видалити.' });
+    const talkoId = id.replace(/^t:/, '');
+    await TK.editTransfer(uid(req), talkoId, b);
+    TK.forgetTransfers(uid(req));
+    await pool.query('UPDATE talko_transfer_log SET amount = COALESCE($3, amount), amount_to = COALESCE($4, amount_to), description = COALESCE($5, description), op_date = COALESCE($6::date, op_date) WHERE talko_id = $1 AND user_id = $2',
+      [talkoId, uid(req), b.amount ?? null, b.amountTo ?? null, b.description ?? null, b.date ?? null]);
     res.json({ ok: true });
   }));
   api.delete('/talko/transfers/:id', h(async (req, res) => {
-    const row = await trRow(uid(req), Number(req.params.id));
-    if (!row) return res.status(404).json({ error: 'not_found', message: 'Переказ не знайдено' });
-    if (!row.talko_id) return res.status(409).json({ error: 'no_talko_id', message: 'Цей переказ можна видалити лише в TALKO' });
-    await TK.deleteTransaction(uid(req), String(row.talko_id));
-    await pool.query('DELETE FROM talko_transfer_log WHERE id = $1 AND user_id = $2', [row.id, uid(req)]);
-    res.json({ ok: true });
+    const id = String(req.params.id);
+    if (id.startsWith('log:')) {
+      // only in the app's list (never reached TALKO): nothing moves in TALKO, the row just goes
+      await pool.query('DELETE FROM talko_transfer_log WHERE id = $1 AND user_id = $2', [Number(id.slice(4)), uid(req)]);
+      return res.json({ ok: true, talko: false });
+    }
+    const talkoId = id.replace(/^t:/, '');
+    await TK.deleteTransaction(uid(req), talkoId);
+    TK.forgetTransfers(uid(req));
+    await pool.query('DELETE FROM talko_transfer_log WHERE talko_id = $1 AND user_id = $2', [talkoId, uid(req)]);
+    res.json({ ok: true, talko: true });
   }));
-  api.get('/talko/transfers', h(async (req, res) => {
-    const { rows } = await pool.query(
-      "SELECT id::int AS id, talko_id AS \"talkoId\", from_account_id AS \"fromAccountId\", to_account_id AS \"toAccountId\", amount::text, amount_to::text AS \"amountTo\", description, to_char(op_date, 'YYYY-MM-DD') AS date FROM talko_transfer_log WHERE user_id = $1 AND op_date >= CURRENT_DATE - 60 ORDER BY op_date DESC, id DESC LIMIT 200",
-      [uid(req)],
-    );
-    res.json(rows);
-  }));
+  api.get('/talko/transfers', h(async (req, res) => res.json(await allTransfers(uid(req)))));
 
   // ---------- Excel ----------
   const xlsx = (res: Response, name: string, buf: Buffer) => {
