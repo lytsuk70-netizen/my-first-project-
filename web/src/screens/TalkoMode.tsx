@@ -445,9 +445,9 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
     enqueue({ id: SY.uid(), kind: 'edit', txId: i.id, at: new Date().toISOString(), tries: 0, body: { date } });
     toast(`Перенесено на ${date.split('-').reverse().slice(0, 2).join('.')}: ${i.categoryName ?? ''} ${money(i.amount, i.currency)}`);
   }
-  function saveEdit() {
-    if (!edit) return;
-    const e0 = edit;
+  function saveEdit(override?: typeof edit) {
+    const e0 = override ?? edit;
+    if (!e0) return;
     setEdit(null);
     if (e0.kind === 'date') { const it = items.find((x) => x.id === e0.id); if (it && e0.value !== todayISO()) { moveDate(it, e0.value); return; } }
     // the bank time lives in the comment (TALKO keeps only the day): keep it when the comment is rewritten
@@ -603,11 +603,11 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
                   <textarea className="input" rows={4} placeholder="Коментар — надиктуйте або напишіть" value={edit.value} maxLength={500} onChange={(e) => setEdit({ ...edit, value: e.target.value })} />
                   <MicButton auto value={edit.value} onChange={(v) => setEdit((x) => x ? { ...x, value: v.slice(0, 500) } : x)} />
                 </div>
-              : <input autoFocus type="date" className="input" value={edit.value} max={todayISO()} onChange={(e) => setEdit({ ...edit, value: e.target.value })} />}
+              : <input autoFocus type="date" className="input" value={edit.value} max={todayISO()} onChange={(e) => { const v = e.target.value; if (v) saveEdit({ ...edit, value: v }); }} />}
             <div className="m-modal-btns">
               {edit.kind === 'comment' && <button onClick={() => setEdit({ ...edit, value: '' })}>Очистити</button>}
               <button onClick={() => setEdit(null)} aria-label="Скасувати">✕</button>
-              <button className="ok" disabled={busy || (edit.kind === 'date' && !edit.value)} onClick={saveEdit} aria-label="Зберегти">✓</button>
+              <button className="ok" disabled={busy || (edit.kind === 'date' && !edit.value)} onClick={() => saveEdit()} aria-label="Зберегти">✓</button>
             </div>
           </div>
         </div>
@@ -1168,6 +1168,11 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
     }
     setMode(null);
   }
+  function applyTime(v: string) {
+    if (!/^\d{2}:\d{2}$/.test(v) || v === tx.time) return;
+    const re = new RegExp(TIME_RE);
+    edit(re.test(tx.comment ?? '') ? { time: v, day: tx.localDate, description: (tx.comment ?? '').replace(re, v) } : { time: v, day: tx.localDate });
+  }
   function saveComment(raw: string) {
     const v = raw.trim();
     const re = new RegExp(TIME_RE);
@@ -1284,8 +1289,11 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
           {row('Рахунок', acc?.name ?? '—', () => setMode('account'))}
           {row('Стаття', tx.categoryName ?? '—', () => setMode('category'))}
           {row('Сума', <b className={exp ? 'c-expense' : 'c-income'}>{money(tx.amount, tx.currency)}</b>, () => { setVal(tx.amount); setMode('amount'); })}
-          {row('Дата', fmtDayLong(tx.localDate), () => { setVal(tx.localDate); setMode('date'); })}
-          {row('Час', tx.time ?? '—', () => { setVal(tx.time ?? new Date().toTimeString().slice(0, 5)); setMode('time'); })}
+          {/* Date and time open the phone's own picker straight away: one confirmation, saved on pick (05.12) */}
+          <label className="m-erow m-epick"><span>Дата</span><span className="m-eval">{fmtDayLong(tx.localDate)} ›</span>
+            <input type="date" value={tx.localDate} max={todayISO()} onChange={(e) => { const v = e.target.value; if (v && v !== tx.localDate) edit({ date: v }); }} /></label>
+          <label className="m-erow m-epick"><span>Час</span><span className="m-eval">{tx.time ?? '—'} ›</span>
+            <input type="time" defaultValue={tx.time ?? new Date().toTimeString().slice(0, 5)} onBlur={(e) => applyTime(e.target.value)} /></label>
         </div>
         {/* the comment is open right away, above the file and delete buttons */}
         <div className="m-egroup m-enote">

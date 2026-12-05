@@ -388,3 +388,6 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-entry .m-padtab { width: 100%; min-width: 0; height: 22px; border: 0; border-radius: 0; background: none; padding: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .m-entry .m-padtab span { width: 44px; height: 5px; background: #8e8e93; }
 .m-entry .m-mid { padding-bottom: 8px; }
+
+.m-epick { position: relative; cursor: pointer; }
+.m-epick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; margin: 0; -webkit-appearance: none; appearance: none; }
