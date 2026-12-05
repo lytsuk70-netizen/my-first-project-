@@ -646,7 +646,7 @@ function FolderManager({ type }: { type: 'income' | 'expense' }) {
   return (
     <div className="card" style={{ marginBottom: 12 }}>
       <div className="row" style={{ marginBottom: 8 }}>
-        <input className="input grow" placeholder="Назва нової папки, напр. Дом" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
+        <input className="input grow" placeholder="Назва нової папки, напр. Дім" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
         <button className="btn small primary" disabled={busy || !name.trim()} onClick={create}>Створити</button>
       </div>
       {pending && (
