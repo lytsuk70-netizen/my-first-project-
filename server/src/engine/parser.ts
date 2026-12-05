@@ -62,7 +62,7 @@ const INCOME_WORDS = ['отрима', 'заробі', 'зароби', 'наді�
 /** keyword stem -> category name stem */
 const CATEGORY_SYNONYMS: Array<[string[], string[]]> = [
   // Юрій's known recipients (project rules)
-  [['таврі', 'tavri'], ['продукт']],
+  [['таврі', 'tavri'], ['продукт', 'харч']],
   [['кондитер', 'kaviarn', 'doppio', 'доппіо', 'небесн', 'мигдал'], ['кафе', 'ресторан']],
   [['mastak', 'мастак', 'будмагаз', 'budmahaz', 'novapay', 'новапей'], ['житл']],
   [['жасмін', 'jasmin'], ['хімі']],

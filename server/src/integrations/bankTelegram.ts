@@ -232,7 +232,7 @@ async function catchUp(userId: string) {
 /** Payee → category from the user's rules (project «Гроші Окей»). */
 const RULES: Array<[RegExp, string, string?]> = [
   [/кондитерськ|kaviarnia|doppio|jolly|hochu kavy|red moon|wog/i, 'Кафе-ресторан'],
-  [/таврія|tavria|атб|atb|metro|сільпо|silpo|сухофрукт|най-най|продмаркет|nebesn|migdal|myhdal/i, 'Продукти'],
+  [/таврія|tavria|атб|atb|metro|сільпо|silpo|сухофрукт|най-най|продмаркет|nebesn|migdal|myhdal/i, 'Харчі'],
   [/mastak|мастак|budmahazyn|novapay/i, 'Г-4/1'],
   [/аптек|apteka|сілмед|silmed|терми|мій лікар|oxfmed|inspira|діагностикум/i, "Здоров'я"],
   [/жасмін|zhasmin|щодня|shchodnia/i, 'Побутова хімія'],
@@ -543,7 +543,8 @@ const normCat = (s: string) => s.toLowerCase().replace(/[’ʼ`']/g, '').replace
 const FILLER = new Set(['я', 'це', 'на', 'в', 'у', 'до', 'стаття', 'статтю', 'статті', 'запиши', 'занеси', 'туди', 'будь', 'ласка']);
 /** Category named in free text: exact name, then a name that starts with / contains the words (Кафе → Кафе-ресторан). */
 export function matchCategory(text: string, cats: Array<{ id: string; name: string }>) {
-  const words = normCat(text).split(' ').filter((w) => w && !FILLER.has(w));
+  // «продукти» is the old name of «Харчі» (renamed 05.12)
+  const words = normCat(text).split(' ').filter((w) => w && !FILLER.has(w)).map((w) => /^продукт/.test(w) ? 'харчі' : w);
   if (!words.length) return undefined;
   const q = words.join(' ');
   const named = cats.map((c) => ({ c, n: normCat(c.name) }));
