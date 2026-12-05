@@ -1431,6 +1431,7 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   // like «Деньги ОК»: the filters slide away while scrolling down the history and come back when scrolling up
   const [topHidden, setTopHidden] = useState(false);
   const lastY = useRef(0);
+  const topLock = useRef(0);
   const { accounts, categories, version, enqueue, outbox } = useTalko();
   const [period, setPeriod] = useState<Period>({ kind: 'month', ym: todayISO().slice(0, 7) });
   const [accountId, setAccountId] = useState('');
@@ -1491,9 +1492,14 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
       <div className="m-day">{type === 'expense' ? 'Витрачено' : 'Отримано'} за період: <b className="num">{total}</b>{loading && ' · оновлюю…'}</div>
       {openTx && <TEditTx tx={shown.find((x) => x.id === openTx.id) ?? openTx} onClose={() => setOpenTx(null)} />}
       <div className="m-histbody" onScroll={(e) => {
-        const y = e.currentTarget.scrollTop, d = y - lastY.current;
-        if (y < 20) setTopHidden(false); else if (d > 6) setTopHidden(true); else if (d < -6) setTopHidden(false);
-        if (Math.abs(d) > 6 || y < 20) lastY.current = y;
+        const el = e.currentTarget, y = el.scrollTop, d = y - lastY.current;
+        // near the end of the list (and in the iOS bounce) the header stays as it is: showing/hiding it there resizes the list and makes it shake
+        const nearEnd = el.scrollHeight - el.clientHeight - y < 160;
+        if (Date.now() < topLock.current) { lastY.current = y; return; }
+        let next = topHidden;
+        if (y < 20) next = false; else if (!nearEnd && d > 12) next = true; else if (!nearEnd && d < -12) next = false;
+        if (next !== topHidden) { setTopHidden(next); topLock.current = Date.now() + 350; }
+        if (Math.abs(d) > 12 || y < 20 || nearEnd) lastY.current = y;
       }}>
         {items === null && loading ? <div className="empty">Завантаження…</div> : (
           <TxList items={shown} onSelect={(id) => { const it = shown.find((x) => x.id === id); if (it) setOpenTx(it); }}
