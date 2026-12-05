@@ -7,8 +7,10 @@
  * served from the cache only when all of them are there — otherwise a new version could open
  * without its styles (v1 had that bug).
  */
-const CACHE = 'gok-shell-v2';
-const STATIC = ['/manifest.webmanifest', '/icon-192.png', '/apple-touch-icon.png'];
+const CACHE = 'gok-shell-v3';
+// app icons and the category pictures (public/cat) — kept on the phone so everything shows without internet
+const STATIC = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/favicon-32.png', '/icon.svg',
+  '/cat/audi.png', '/cat/g41.png', '/cat/kafe.png', '/cat/produkty.png', '/cat/produkty.svg', '/cat/pv3.png', '/cat/tvaryny.png', '/cat/zeekr.png'];
 
 const assetsOf = (html) => [...new Set(html.match(/\/assets\/[^"'\s)>]+/g) || [])];
 
@@ -32,7 +34,7 @@ async function storePage(cache, resp) {
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const cache = await caches.open(CACHE);
-    await cache.addAll(STATIC).catch(() => {});
+    await Promise.all(STATIC.map((u) => cache.add(u).catch(() => {})));
     const r = await fetch('/', { cache: 'no-store' }).catch(() => null);
     if (r && r.ok) await storePage(cache, r).catch(() => {});
     await self.skipWaiting();
@@ -59,7 +61,7 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   // built files have content hashes in their names: cache forever
-  if (url.pathname.startsWith('/assets/') || STATIC.includes(url.pathname)) {
+  if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/cat/') || STATIC.includes(url.pathname)) {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE);
       const cached = await cache.match(url.pathname);

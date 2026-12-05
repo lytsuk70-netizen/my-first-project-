@@ -344,7 +344,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   // today's list: shown at once from the phone's memory, refreshed from TALKO in the background,
   // with queued (not yet synced) changes laid on top
   const cacheKey = 'gok.today.' + type;
-  const [base, setBaseRaw] = useState<TTx[]>(() => { const c = readCache<{ d: string; items: TTx[] }>(cacheKey, { d: '', items: [] }); return c.d === todayISO() ? c.items : []; });
+  const [base, setBaseRaw] = useState<TTx[]>(() => { const c = readCache<{ d: string; items: TTx[] }>(cacheKey, { d: '', items: [] }); return c.items; }); // offline: the last list is shown even on the next day
   const setBase = useCallback((f: (b: TTx[]) => TTx[]) => setBaseRaw((b) => { const n = f(b); writeCache(cacheKey, { d: todayISO(), items: n }); return n; }), [cacheKey]);
   useEffect(() => {
     let alive = true;
