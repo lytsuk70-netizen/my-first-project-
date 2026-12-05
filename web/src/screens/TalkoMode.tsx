@@ -772,8 +772,8 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
                   style={{ transform: x ? `translateX(${x}px)` : undefined, transition: drag?.id === i.id ? 'none' : undefined }}
                   onClick={() => { if (Date.now() < noClickUntil.current) return; if (swiped || swipedR) { close(); return; } onSelect?.(i.id); }}>
                 <span className="ic"><CatEmoji name={i.categoryName ?? ''} /></span>
-                <div className="main"><div className="t1">{i.categoryName || i.comment}</div><div className="t2">{accounts.find((a) => a.id === i.accountId)?.name}</div>{(() => { const c = cleanComment(i.comment, i.categoryName, accounts.find((a) => a.id === i.accountId)?.name); return c && i.categoryName ? <div className="t3">{c}</div> : null; })()}</div>
-                <div className={'amt num ' + (i.type === 'expense' ? 'c-expense' : 'c-income')}>{money(i.amount, i.currency)}<small>{pending?.has(i.id) && <span className="m-pend" title="Ще не в TALKO">⟳ </span>}{((i.files ?? 0) > 0 || FQ.pendingFor(i.id).length > 0) && <span title="Є фото або документ">📎 </span>}{i.time ?? ''}</small></div>
+                <div className="main"><div className="t1">{i.categoryName || i.comment}</div>{(() => { const c = cleanComment(i.comment, i.categoryName, accounts.find((a) => a.id === i.accountId)?.name); return c && i.categoryName ? <div className="t3">{c}</div> : null; })()}</div>
+                <div className={'amt num ' + (i.type === 'expense' ? 'c-expense' : 'c-income')}><span className="amt-acc">{accounts.find((a) => a.id === i.accountId)?.name}</span>{money(i.amount, i.currency)}<small>{pending?.has(i.id) && <span className="m-pend" title="Ще не в TALKO">⟳ </span>}{((i.files ?? 0) > 0 || FQ.pendingFor(i.id).length > 0) && <span title="Є фото або документ">📎 </span>}{i.time ?? ''}</small></div>
                 {selected === i.id && actions && <div className="m-actions" onClick={(e) => e.stopPropagation()}>{actions(i)}</div>}
                 </div>
               </div>

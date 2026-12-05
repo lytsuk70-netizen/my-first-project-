@@ -391,3 +391,7 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 
 .m-epick { position: relative; cursor: pointer; }
 .m-epick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; margin: 0; -webkit-appearance: none; appearance: none; }
+
+/* 05.12: account name stands before the amount on the top line */
+.item .amt .amt-acc { font-weight: 400; color: var(--text); margin-right: 12px; font-size: .85em; }
+.m-entry .m-mid .item .amt .amt-acc { font-size: 18px; }
