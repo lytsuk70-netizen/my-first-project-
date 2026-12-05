@@ -879,7 +879,7 @@ function TTransferList({ days }: { days?: number }) {
             const fx = x.amountTo && cur(x.fromAccountId) !== cur(x.toAccountId);
             const row = (
               <div className="m-tr" onClick={() => x.id > 0 && setOpen(x)}>
-                <div><div>{name(x.fromAccountId)} → {name(x.toAccountId)}</div><small>{x.description || fmtDay(d, lang, t)}</small></div>
+                <div><div>{name(x.fromAccountId)} → {name(x.toAccountId)}</div><small>{fx ? fxRateText(Number(x.amount), cur(x.fromAccountId), Number(x.amountTo), cur(x.toAccountId)) + (x.description ? ' · ' + x.description : '') : (x.description || fmtDay(d, lang, t))}</small></div>
                 <div className="num c-expense">{money(x.amount, cur(x.fromAccountId))}{fx && ` (${money(x.amountTo!, cur(x.toAccountId))})`}</div>
               </div>
             );
@@ -890,6 +890,14 @@ function TTransferList({ days }: { days?: number }) {
       {open && <TTransferEdit tr={open} onClose={() => setOpen(null)} onDelete={() => { const x = open; setOpen(null); remove(x); }} onSaved={async () => { setOpen(null); await changed(); setTick((v) => v + 1); }} />}
     </div>
   );
+}
+
+/** Rate of an exchange as «курс 1 $ = 45,50 ₴» (the foreign currency is always the «1»). */
+function fxRateText(a: number, ca: string, b: number, cb: string) {
+  if (!(a > 0 && b > 0)) return '';
+  const sym = (c: string) => ({ UAH: '₴', USD: '$', EUR: '€' } as Record<string, string>)[c] ?? c;
+  const [one, oc, other, xc] = ca === 'UAH' ? [b, cb, a, ca] : [a, ca, b, cb];
+  return `курс 1 ${sym(oc)} = ${(other / one).toLocaleString('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${sym(xc)}`;
 }
 
 /** «1 $ = 45,5 ₴»: two amounts and two rates that follow each other, like the exchange window of «Деньги ОК». */
@@ -915,7 +923,7 @@ function FxDialog({ fromCur, toCur, amount, amountTo, onDone, onClose }: { fromC
           onChange={(e) => { const v = clean(e.target.value); setRev(v); const r = n(v) > 0 ? 1 / n(v) : 0; setRate(r > 0 ? r4(r) : ''); fromRate(r); }} /><span>{fromCur}</span></label>
         <div className="m-modal-btns">
           <button onClick={onClose}>Скасувати</button>
-          <button className="ok" disabled={!(n(a) > 0 && n(b) > 0)} onClick={() => onDone(a, b)}>OK</button>
+          <button className="ok" disabled={!(n(a) > 0 && n(b) > 0 && n(rate) > 0)} onClick={() => onDone(a, b)}>OK</button>
         </div>
       </div>
     </div>

@@ -484,6 +484,12 @@ export function createApp() {
   api.post('/talko/transfers', h(async (req, res) => {
     const b = z.object({ fromAccountId: text(200).min(1), toAccountId: text(200).min(1), amount, amountTo: amount.optional(), description: text(500).optional(), date: isoDate.optional(), confirmationToken: text(500).optional(), autoConfirm: z.boolean().optional(), clientId: text(80).optional() }).parse(req.body);
     if (b.fromAccountId === b.toAccountId) return res.status(400).json({ error: 'invalid', message: 'Рахунки мають відрізнятися' });
+    // a USD/EUR account on one side and another currency on the other: the rate (= the received sum) is required, nothing is assumed (Юрій, 05.12)
+    if (!b.amountTo) {
+      const accs: any[] = (await TK.accounts(uid(req))).accounts;
+      const cf = accs.find((a) => String(a.id) === b.fromAccountId)?.currency, ct = accs.find((a) => String(a.id) === b.toAccountId)?.currency;
+      if (cf && ct && cf !== ct) return res.status(400).json({ error: 'rate_required', message: 'Вкажіть курс: скільки зараховано на рахунок у його валюті' });
+    }
     const r = await once(uid(req), b.clientId, async () => {
     let r: any = await TK.transfer(uid(req), b, b.confirmationToken);
     // the ✓ on the transfers screen is the confirmation: finish the preview → confirm steps here, in one request
