@@ -411,3 +411,5 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-scrollwrap > .m-mid { flex: none; min-height: auto; overflow: visible; }
 .m-scrollwrap.fixed { overflow: hidden; }
 .m-scrollwrap.fixed > .m-mid { flex: 1; min-height: 0; overflow-y: auto; }
+/* 05.12: in «Історія» the date of the day on screen stays pinned at the top while scrolling */
+.m-histbody .day-head { position: sticky; top: 0; z-index: 4; background: var(--bg, #000); margin: 0; padding: 8px 4px 6px; }
