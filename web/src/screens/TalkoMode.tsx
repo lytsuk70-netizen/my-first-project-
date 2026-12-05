@@ -4,7 +4,7 @@
  */
 import type React from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { api, del, get, post, qs } from '../api';
+import { api, del, get, post, put, qs } from '../api';
 import { Bars, Donut } from '../components/Charts';
 import { ErrorBox, Field, Icons, Sheet, fmtDay } from '../components/ui';
 import { useT } from '../i18n';
@@ -826,7 +826,7 @@ function TAccounts() {
   );
 }
 
-interface TTr { id: number; fromAccountId: string; toAccountId: string; amount: string; amountTo: string | null; description: string; date: string }
+interface TTr { id: number; talkoId?: string | null; fromAccountId: string; toAccountId: string; amount: string; amountTo: string | null; description: string; date: string }
 
 function AccountPicker({ title, value, onPick, onClose }: { title: string; value: string; onPick: (id: string) => void; onClose: () => void }) {
   const { accounts } = useTalko();
@@ -847,34 +847,122 @@ function AccountPicker({ title, value, onPick, onClose }: { title: string; value
 
 function TTransferList({ days }: { days?: number }) {
   const { t, lang } = useT();
-  const { accounts, version, outbox } = useTalko();
+  const { accounts, version, outbox, toast, changed } = useTalko();
   const [cached, setCached] = useState<TTr[]>(() => readCache('gok.transfers', [] as TTr[]));
-  const list = useAsyncT<TTr[]>(() => get('/talko/transfers').then((r: TTr[]) => { writeCache('gok.transfers', r); setCached(r); return r; }), [version]);
+  const [tick, setTick] = useState(0);
+  const [hidden, setHidden] = useState<Set<number>>(new Set());
+  const [open, setOpen] = useState<TTr | null>(null);
+  const list = useAsyncT<TTr[]>(() => get('/talko/transfers').then((r: TTr[]) => { writeCache('gok.transfers', r); setCached(r); return r; }), [version, tick]);
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
   const cur = (id: string) => accounts.find((a) => a.id === id)?.currency ?? 'UAH';
   // queued transfers (not in TALKO yet) on top, marked ⟳
   const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: -1 - k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: '⟳ ' + (o.body.description ?? 'ще не в TALKO'), date: o.body.date ?? todayISO() }] : []);
-  const items = [...queued, ...(list.data ?? cached)].slice(0, days ? 200 : 30);
+  const items = [...queued, ...(list.data ?? cached)].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
   const groups: Array<[string, TTr[]]> = [];
+  // like «Деньги ОК»: «Сьогодні» is always there, even without transfers
+  if (!days) groups.push([todayISO(), []]);
   for (const x of items) { const g = groups.find((q) => q[0] === x.date); if (g) g[1].push(x); else groups.push([x.date, [x]]); }
-  if (list.loading && !list.data && !cached.length && !queued.length) return <div className="faint" style={{ padding: 12 }}>Завантаження…</div>;
-  if (!items.length) return <div className="faint" style={{ padding: 12 }}>Переказів, зроблених у застосунку, ще немає.</div>;
+  if (list.loading && !list.data && !cached.length && !queued.length && days) return <div className="faint" style={{ padding: 12 }}>Завантаження…</div>;
+  if (days && !items.length) return <div className="faint" style={{ padding: 12 }}>Переказів, зроблених у застосунку, ще немає.</div>;
+  async function remove(x: TTr) {
+    setHidden((h) => new Set(h).add(x.id));
+    try { await del(`/talko/transfers/${x.id}`); toast(`Переказ видалено: ${name(x.fromAccountId)} → ${name(x.toAccountId)}`); await changed(); setTick((v) => v + 1); }
+    catch (e: any) { setHidden((h) => { const n = new Set(h); n.delete(x.id); return n; }); toast('Не видалено: ' + (e?.message ?? e), true); }
+  }
   return (
     <div className="m-trlist">
       {groups.map(([d, xs]) => (
         <div key={d}>
           <div className="m-day">{fmtDay(d, lang, t)}</div>
+          {!xs.length && <div className="faint" style={{ textAlign: 'center', padding: '6px 0' }}>Переказів немає</div>}
           {xs.map((x) => {
             const fx = x.amountTo && cur(x.fromAccountId) !== cur(x.toAccountId);
-            return (
-              <div key={x.id} className="m-tr">
+            const row = (
+              <div className="m-tr" onClick={() => x.id > 0 && setOpen(x)}>
                 <div><div>{name(x.fromAccountId)} → {name(x.toAccountId)}</div><small>{x.description || fmtDay(d, lang, t)}</small></div>
                 <div className="num c-expense">{money(x.amount, cur(x.fromAccountId))}{fx && ` (${money(x.amountTo!, cur(x.toAccountId))})`}</div>
               </div>
             );
+            return x.id > 0 ? <SwipeDel key={x.id} onDelete={() => remove(x)}>{row}</SwipeDel> : <div key={x.id}>{row}</div>;
           })}
         </div>
       ))}
+      {open && <TTransferEdit tr={open} onClose={() => setOpen(null)} onDelete={() => { const x = open; setOpen(null); remove(x); }} onSaved={async () => { setOpen(null); await changed(); setTick((v) => v + 1); }} />}
+    </div>
+  );
+}
+
+/** «1 $ = 45,5 ₴»: two amounts and two rates that follow each other, like the exchange window of «Деньги ОК». */
+function FxDialog({ fromCur, toCur, amount, amountTo, onDone, onClose }: { fromCur: string; toCur: string; amount: string; amountTo: string; onDone: (a: string, b: string) => void; onClose: () => void }) {
+  const n = (v: string) => Number(normalizeAmountInput(v || '0')) || 0;
+  const r4 = (x: number, k = 4) => (Math.round(x * 10 ** k) / 10 ** k).toString();
+  const [a, setA] = useState(amount); const [b, setB] = useState(amountTo);
+  const [rate, setRate] = useState(() => n(amount) > 0 && n(amountTo) > 0 ? r4(n(amountTo) / n(amount)) : '');
+  const [rev, setRev] = useState(() => n(amount) > 0 && n(amountTo) > 0 ? r4(n(amount) / n(amountTo), 7) : '');
+  const clean = (v: string) => v.replace(/[^\d.,]/g, '');
+  const fromRate = (r: number, base = a) => { if (r > 0 && n(base) > 0) setB(r4(n(base) * r, 2)); };
+  return (
+    <div className="m-modal" onClick={onClose}>
+      <div className="m-modal-box m-fx" onClick={(e) => e.stopPropagation()}>
+        <label className="m-fxrow"><span>{fromCur}:</span><input autoFocus className="input num" inputMode="decimal" placeholder="Сума переказу" value={a}
+          onChange={(e) => { const v = clean(e.target.value); setA(v); fromRate(n(rate), v); }} /></label>
+        <label className="m-fxrow"><span>{toCur}:</span><input className="input num" inputMode="decimal" placeholder="Буде зараховано" value={b}
+          onChange={(e) => { const v = clean(e.target.value); setB(v); if (n(a) > 0 && n(v) > 0) { setRate(r4(n(v) / n(a))); setRev(r4(n(a) / n(v), 7)); } }} /></label>
+        <div className="faint" style={{ textAlign: 'center' }}>Обмінний курс</div>
+        <label className="m-fxrow"><span>1 {fromCur} =</span><input className="input num" inputMode="decimal" value={rate}
+          onChange={(e) => { const v = clean(e.target.value); setRate(v); const r = n(v); setRev(r > 0 ? r4(1 / r, 7) : ''); fromRate(r); }} /><span>{toCur}</span></label>
+        <label className="m-fxrow"><span>1 {toCur} =</span><input className="input num" inputMode="decimal" value={rev}
+          onChange={(e) => { const v = clean(e.target.value); setRev(v); const r = n(v) > 0 ? 1 / n(v) : 0; setRate(r > 0 ? r4(r) : ''); fromRate(r); }} /><span>{fromCur}</span></label>
+        <div className="m-modal-btns">
+          <button onClick={onClose}>Скасувати</button>
+          <button className="ok" disabled={!(n(a) > 0 && n(b) > 0)} onClick={() => onDone(a, b)}>OK</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** One transfer opened from the list: date, comment, sums; «Видалити…» at the bottom. */
+function TTransferEdit({ tr, onClose, onSaved, onDelete }: { tr: TTr; onClose: () => void; onSaved: () => void; onDelete: () => void }) {
+  const { accounts, toast } = useTalko();
+  const from = accounts.find((a) => a.id === tr.fromAccountId); const to = accounts.find((a) => a.id === tr.toAccountId);
+  const fx = !!(from && to && from.currency !== to.currency);
+  const [date, setDate] = useState(tr.date);
+  const [comment, setComment] = useState(tr.description ?? '');
+  const [amount, setAmount] = useState(String(Number(tr.amount)));
+  const [amountTo, setAmountTo] = useState(tr.amountTo ? String(Number(tr.amountTo)) : '');
+  const [fxOpen, setFxOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const n = (v: string) => Number(normalizeAmountInput(v || '0')) || 0;
+  async function save() {
+    const body: any = {};
+    if (date !== tr.date) body.date = date;
+    if ((comment || '') !== (tr.description || '')) body.description = comment.trim();
+    if (n(amount) !== Number(tr.amount)) body.amount = normalizeAmountInput(amount);
+    if (fx && n(amountTo) !== Number(tr.amountTo ?? 0)) body.amountTo = normalizeAmountInput(amountTo);
+    if (!Object.keys(body).length) { onClose(); return; }
+    setBusy(true);
+    try { await put(`/talko/transfers/${tr.id}`, body); toast('Переказ змінено'); onSaved(); }
+    catch (e: any) { toast('Не змінено: ' + (e?.message ?? e), true); setBusy(false); }
+  }
+  return (
+    <div className="m-hist">
+      <div className="m-picker-top m-edtop"><button onClick={onClose}>Скасувати</button><b>Редагування</b><button disabled={busy || !(n(amount) > 0)} onClick={save}>{busy ? '…' : 'OK'}</button></div>
+      <div className="m-trform">
+        <div className="m-lbl">Списати з рахунку</div>
+        <div className="m-accrow"><span>{from?.name ?? '—'}</span><span className="num c-balance">{from ? money(from.balance, from.currency) : ''}</span></div>
+        <div className="m-lbl">Зарахувати на рахунок</div>
+        <div className="m-accrow"><span>{to?.name ?? '—'}</span><span className="num c-balance">{to ? money(to.balance, to.currency) : ''}</span></div>
+        <div className="m-trbtns">
+          <label className="m-gbtn">{date === todayISO() ? 'Сьогодні' : fmtDay(date, 'uk', { today: 'Сьогодні', yesterday: 'Вчора' })}<input type="date" value={date} max={todayISO()} onChange={(e) => e.target.value && setDate(e.target.value)} /></label>
+          <div className="m-micwrap"><input className="m-gbtn" placeholder="Коментар" value={comment} maxLength={500} onChange={(e) => setComment(e.target.value)} /><MicButton value={comment} onChange={(v) => setComment(v.slice(0, 500))} /></div>
+          {fx
+            ? <button className="m-gbtn num" onClick={() => setFxOpen(true)}>{money(normalizeAmountInput(amount), from!.currency)} → {money(normalizeAmountInput(amountTo || '0'), to!.currency)}</button>
+            : <input className="m-gbtn num" inputMode="decimal" placeholder="Сума" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ''))} />}
+        </div>
+      </div>
+      <button className="m-deltr" onClick={() => { if (confirm('Видалити цей переказ?')) onDelete(); }}>Видалити…</button>
+      {fxOpen && <FxDialog fromCur={from!.currency} toCur={to!.currency} amount={amount} amountTo={amountTo} onClose={() => setFxOpen(false)} onDone={(a, b) => { setAmount(a); setAmountTo(b); setFxOpen(false); }} />}
     </div>
   );
 }
@@ -888,6 +976,7 @@ function TTransferScreen() {
   const [comment, setComment] = useState('');
   const [amount, setAmount] = useState('');
   const [amountTo, setAmountTo] = useState('');
+  const [fxOpen, setFxOpen] = useState(false);
   const busy = false;
   const from = accounts.find((a) => a.id === fromId); const to = accounts.find((a) => a.id === toId);
   const fx = !!(from && to && from.currency !== to.currency);
@@ -917,15 +1006,16 @@ function TTransferScreen() {
           <label className="m-gbtn">{date === todayISO() ? 'Сьогодні' : fmtDay(date, 'uk', { today: 'Сьогодні', yesterday: 'Вчора' })}<input type="date" value={date} max={todayISO()} onChange={(e) => e.target.value && setDate(e.target.value)} /></label>
           <div className="m-micwrap"><input className="m-gbtn" placeholder="Коментар" value={comment} maxLength={500} onChange={(e) => setComment(e.target.value)} /><MicButton value={comment} onChange={(v) => setComment(v.slice(0, 500))} /></div>
           <div className="m-sumrow">
-            <input className="m-gbtn num" inputMode="decimal" placeholder={fx ? `Сума, ${from!.currency}` : 'Сума'} value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ''))} onKeyDown={(e) => e.key === 'Enter' && submit()} />
+            {fx
+              ? <button className="m-gbtn num" onClick={() => setFxOpen(true)}>{n(amount) > 0 && n(amountTo) > 0 ? `${money(normalizeAmountInput(amount), from!.currency)} → ${money(normalizeAmountInput(amountTo), to!.currency)}` : 'Сума'}</button>
+              : <input className="m-gbtn num" inputMode="decimal" placeholder="Сума" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.,]/g, ''))} onKeyDown={(e) => e.key === 'Enter' && submit()} />}
             <button className="m-ok" disabled={!valid || busy} onClick={submit} aria-label="Провести переказ">{busy ? '…' : '✓'}</button>
           </div>
-          {fx && <input className="m-gbtn num" inputMode="decimal" placeholder={`Отримано, ${to!.currency}`} value={amountTo} onChange={(e) => setAmountTo(e.target.value.replace(/[^\d.,]/g, ''))} />}
-          {fx && n(amount) > 0 && n(amountTo) > 0 && <div className="faint" style={{ textAlign: 'center' }}>Курс: {(Math.max(n(amount), n(amountTo)) / Math.min(n(amount), n(amountTo))).toFixed(4)}</div>}
           {from && to && from.id === to.id && <div className="faint" style={{ textAlign: 'center' }}>Оберіть різні рахунки</div>}
         </div>
       </div>
       <TTransferList />
+      {fxOpen && from && to && <FxDialog fromCur={from.currency} toCur={to.currency} amount={amount} amountTo={amountTo} onClose={() => setFxOpen(false)} onDone={(x, y) => { setAmount(x); setAmountTo(y); setFxOpen(false); }} />}
     </>
   );
 }

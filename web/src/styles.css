@@ -420,3 +420,12 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-histbody .day-head { justify-content: center; gap: 6px; background: #2c2c30; color: var(--text-2); font-size: 15px; font-weight: 400; padding: 5px 6px; margin: 4px 0 0; }
 .m-histbody .day-head span:first-child::after { content: ':'; }
 .m-histbody .day-head .num { font-weight: 700; color: var(--text); }
+/* 05.12: transfers like «Деньги ОК»: exchange window, edit screen */
+.m-fx { gap: 8px; }
+.m-fxrow { display: flex; align-items: center; gap: 8px; }
+.m-fxrow > span { flex: none; color: var(--text-2); font-size: 16px; min-width: 52px; }
+.m-fxrow .input { flex: 1; min-width: 0; font-size: 18px; }
+.m-edtop button { color: #4a9eff; font-size: 17px; background: none; border: 0; }
+.m-edtop button:disabled { opacity: .5; }
+.m-deltr { margin-top: auto; background: none; border: 0; color: #ff453a; font-size: 17px; padding: 16px; }
+.m-trlist .m-sw .m-tr { background: var(--bg, #000); }

@@ -499,6 +499,26 @@ export function createApp() {
     });
     res.json(r);
   }));
+  // edit / delete a transfer made in the app (like «Деньги ОК» → Переводи → Редагування)
+  const trRow = async (userId: string, id: number) => (await pool.query('SELECT * FROM talko_transfer_log WHERE id = $1 AND user_id = $2', [id, userId])).rows[0];
+  api.put('/talko/transfers/:id', h(async (req, res) => {
+    const b = z.object({ amount: amount.optional(), amountTo: amount.optional(), description: text(500).optional(), date: isoDate.optional() }).parse(req.body);
+    const row = await trRow(uid(req), Number(req.params.id));
+    if (!row) return res.status(404).json({ error: 'not_found', message: 'Переказ не знайдено' });
+    if (!row.talko_id) return res.status(409).json({ error: 'no_talko_id', message: 'Цей переказ можна змінити лише в TALKO' });
+    await TK.editTransfer(uid(req), String(row.talko_id), b);
+    await pool.query('UPDATE talko_transfer_log SET amount = COALESCE($3, amount), amount_to = COALESCE($4, amount_to), description = COALESCE($5, description), op_date = COALESCE($6::date, op_date) WHERE id = $1 AND user_id = $2',
+      [row.id, uid(req), b.amount ?? null, b.amountTo ?? null, b.description ?? null, b.date ?? null]);
+    res.json({ ok: true });
+  }));
+  api.delete('/talko/transfers/:id', h(async (req, res) => {
+    const row = await trRow(uid(req), Number(req.params.id));
+    if (!row) return res.status(404).json({ error: 'not_found', message: 'Переказ не знайдено' });
+    if (!row.talko_id) return res.status(409).json({ error: 'no_talko_id', message: 'Цей переказ можна видалити лише в TALKO' });
+    await TK.deleteTransaction(uid(req), String(row.talko_id));
+    await pool.query('DELETE FROM talko_transfer_log WHERE id = $1 AND user_id = $2', [row.id, uid(req)]);
+    res.json({ ok: true });
+  }));
   api.get('/talko/transfers', h(async (req, res) => {
     const { rows } = await pool.query(
       "SELECT id::int AS id, talko_id AS \"talkoId\", from_account_id AS \"fromAccountId\", to_account_id AS \"toAccountId\", amount::text, amount_to::text AS \"amountTo\", description, to_char(op_date, 'YYYY-MM-DD') AS date FROM talko_transfer_log WHERE user_id = $1 AND op_date >= CURRENT_DATE - 60 ORDER BY op_date DESC, id DESC LIMIT 200",

@@ -428,3 +428,16 @@ export async function transfer(userId: string, input: { fromAccountId: string; t
   if (token && token !== confirmationToken && !r.id && !r.transferId) return { status: 'needs_confirmation' as const, confirmationToken: token, preview: r };
   return { status: 'saved' as const, result: r };
 }
+
+/** Change a transfer in TALKO (date, amounts, comment); both accounts move together. */
+export async function editTransfer(userId: string, id: string, input: { date?: string; amount?: string; amountTo?: string; description?: string }) {
+  const base: Json = { transferId: id, ...(input.date ? { date: input.date.slice(0, 10) } : {}), ...(input.amount ? { amount: Number(input.amount) } : {}),
+    ...(input.amountTo ? { amountTo: Number(input.amountTo) } : {}), ...(input.description !== undefined ? { description: input.description } : {}) };
+  let r = await talko(userId, 'talko_edit_transfer', { ...base, dryRun: true });
+  const token = confirmationOf(r);
+  r = await talko(userId, 'talko_edit_transfer', token ? { ...base, confirmationToken: token, confirmationReason: 'Змінено в застосунку «Гроші ОК»' } : base);
+  const t2 = confirmationOf(r);
+  if (t2 && t2 !== token) r = await talko(userId, 'talko_edit_transfer', { ...base, confirmationToken: t2, confirmationReason: 'Змінено в застосунку «Гроші ОК»' });
+  if (stillNeedsConfirmation(r)) throw new IntegrationError('TALKO не підтвердив зміну переказу');
+  return r;
+}
