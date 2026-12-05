@@ -528,7 +528,8 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
         {accounts.length > PAGE && <button className="m-acc-next" onClick={() => setAccPick(true)} aria-label="Усі рахунки">›</button>}
       </div>
       {bankPending > 0 && <button className="m-bankbar" onClick={() => setBankOpen(true)}>🔔 З Привату: {bankPending} — на яку статтю?</button>}
-      <div className="m-strip">{exp ? 'Витрачено сьогодні' : 'Отримано сьогодні'}: <b className="num">{totalTxt}</b></div>
+      {/* today's header lives in the list (sticky, replaced by the next day's while scrolling); the strip only when today is empty */}
+      {!items.some((x) => x.localDate === todayISO()) && <div className="m-strip">{exp ? 'Витрачено сьогодні' : 'Отримано сьогодні'}: <b className="num">{totalTxt}</b></div>}
       <div className="m-mid">
         {hasAmount ? (
           <div className="m-cats">
@@ -750,7 +751,7 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
       {days.map(([d, list]) => (
         <div key={d}>
           {!compact && <div className="day-head"><span>{fmtDay(d, lang, t)}</span><span className="num">{sumByCurrency(list)}</span></div>}
-          {compact && dayHeads && d !== todayISO() && <div className="m-day">{d === isoDay(-1) ? (list[0]?.type === 'income' ? 'Отримано вчора' : 'Витрачено вчора') : fmtDay(d, lang, t)}: <b className="num">{sumByCurrency(list)}</b></div>}
+          {compact && dayHeads && <div className="m-day">{d === todayISO() ? (list[0]?.type === 'income' ? 'Отримано сьогодні' : 'Витрачено сьогодні') : d === isoDay(-1) ? (list[0]?.type === 'income' ? 'Отримано вчора' : 'Витрачено вчора') : fmtDay(d, lang, t)}: <b className="num">{sumByCurrency(list)}</b></div>}
           <div className="list">
             {list.map((i) => {
               const x = gone === i.id ? -2000 : drag?.id === i.id ? drag.x : swiped === i.id ? -OPEN_L : swipedR === i.id ? OPEN_R : 0;
