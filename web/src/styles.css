@@ -382,3 +382,9 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-entry .m-mid { padding-bottom: 64px; }
 .m-entry .m-day { position: sticky; top: 0; z-index: 4; font-size: 15px; color: var(--text-2); background: #2c2c30; border-radius: 0; margin: 4px 0 0; padding: 5px 6px; }
 .m-entry .m-day b { color: var(--text); }
+
+/* 05.12: hidden calculator = thin grip tab under the list (no «123», never over the list) */
+.m-entry .m-padtab-wrap { margin-top: 0; padding: 0; pointer-events: auto; background: #1c1c1e; border-radius: 14px 14px 0 0; border-top: 1px solid #3a3a3e; }
+.m-entry .m-padtab { width: 100%; min-width: 0; height: 22px; border: 0; border-radius: 0; background: none; padding: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.m-entry .m-padtab span { width: 44px; height: 5px; background: #8e8e93; }
+.m-entry .m-mid { padding-bottom: 8px; }
