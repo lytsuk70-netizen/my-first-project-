@@ -571,7 +571,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
         <button className="m-padgrip" onClick={() => setPadHidden(true)} aria-label="Сховати калькулятор"><span /></button>
         <div className="m-ops">{['÷', '×', '-', '+', '='].map((k) => <button key={k} onClick={() => press(k)}>{k === '-' ? '−' : k}</button>)}</div>
         <div className="m-keys">
-          {[['1', ''], ['2', 'АБВГ'], ['3', 'ДЕЖЗ'], ['4', 'ИЙКЛ'], ['5', 'МНОП'], ['6', 'РСТУ'], ['7', 'ФХЦЧ'], ['8', 'ШЩЬЫ'], ['9', 'ЭЮЯ'], [',', ''], ['0', ''], ['⌫', '']].map(([k, sub]) => (
+          {[['1', ''], ['2', 'АБВГ'], ['3', 'ҐДЕЄ'], ['4', 'ЖЗИІ'], ['5', 'ЇЙКЛ'], ['6', 'МНОП'], ['7', 'РСТУ'], ['8', 'ФХЦЧ'], ['9', 'ШЩЬЮЯ'], [',', ''], ['0', ''], ['⌫', '']].map(([k, sub]) => (
             <button key={k} className={k === ',' || k === '⌫' ? 'fn' : ''} onClick={() => press(k)} aria-label={k === '⌫' ? 'Backspace' : k}>
               {k === '⌫' ? <span style={{ display: 'grid', placeItems: 'center' }}>{Icons.backspace}</span> : <><span className="d">{k}</span>{sub && <span className="s">{sub}</span>}</>}
             </button>
