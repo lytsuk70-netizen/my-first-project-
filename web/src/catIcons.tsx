@@ -68,7 +68,7 @@ function Glyph({ icon, color, size }: { icon: IconDefinition; color: string; siz
 
 /** Category icon; `folder` draws it inside a coloured folder like the groups of «Деньги ОК». */
 /** Picture icons the owner supplied (public/cat/*.png). */
-const IMAGES: Record<string, string> = { zeekr: '/cat/zeekr.png', 'авто': '/cat/audi.png', 'ауді': '/cat/audi.png', 'ауди': '/cat/audi.png', 'тварини': '/cat/tvaryny.png', 'продукти': '/cat/produkty.png' };
+const IMAGES: Record<string, string> = { zeekr: '/cat/zeekr.png', 'авто': '/cat/audi.png', 'ауді': '/cat/audi.png', 'ауди': '/cat/audi.png', 'тварини': '/cat/tvaryny.png', 'продукти': '/cat/produkty.svg' };
 
 /** Extra zoom for pictures (Юрій asked +20% for the cars, 05.12). */
 const IMG_SCALE: Record<string, number> = { '/cat/zeekr.png': 1.2, '/cat/audi.png': 1.2 };

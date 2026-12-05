@@ -398,3 +398,8 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 
 .m-entry .m-mid .m-day:first-child { margin-top: 0; }
 .m-entry .m-mid { margin-top: 10px; }
+/* 05.12: icons like «Деньги ОК» — one even 44px column, inset from the edge, never clipped */
+.m-entry .m-mid .item { padding-left: 12px; padding-right: 6px; gap: 12px; }
+.m-entry .m-mid .item .ic { flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; overflow: visible; font-size: 34px; background: none; border-radius: 0; }
+.m-entry .m-mid .item .ic img, .m-entry .m-mid .item .ic svg { image-rendering: auto; }
+.m-entry .m-mid .m-sw + .m-sw::before { left: 68px; }

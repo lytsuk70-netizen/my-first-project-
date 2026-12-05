@@ -772,7 +772,7 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
                 <div className={'item' + (selected === i.id ? ' sel' : '')} {...sw(i)}
                   style={{ transform: x ? `translateX(${x}px)` : undefined, transition: drag?.id === i.id ? 'none' : undefined }}
                   onClick={() => { if (Date.now() < noClickUntil.current) return; if (swiped || swipedR) { close(); return; } onSelect?.(i.id); }}>
-                <span className="ic"><CatEmoji name={i.categoryName ?? ''} /></span>
+                <span className="ic"><CatEmoji name={i.categoryName ?? ''} size={34} /></span>
                 <div className="main"><div className="t1">{i.categoryName || i.comment}</div>{(() => { const c = cleanComment(i.comment, i.categoryName, accounts.find((a) => a.id === i.accountId)?.name); return c && i.categoryName ? <div className="t3">{c}</div> : null; })()}</div>
                 <div className={'amt num ' + (i.type === 'expense' ? 'c-expense' : 'c-income')}><span className="amt-acc">{accounts.find((a) => a.id === i.accountId)?.name}</span>{money(i.amount, i.currency)}<small>{pending?.has(i.id) && <span className="m-pend" title="Ще не в TALKO">⟳ </span>}{((i.files ?? 0) > 0 || FQ.pendingFor(i.id).length > 0) && <span title="Є фото або документ">📎 </span>}{i.time ?? ''}</small></div>
                 {selected === i.id && actions && <div className="m-actions" onClick={(e) => e.stopPropagation()}>{actions(i)}</div>}
