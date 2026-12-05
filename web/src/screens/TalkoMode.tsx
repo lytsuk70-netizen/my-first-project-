@@ -501,6 +501,9 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           ? <button className={'m-hbtn m-sync' + (syncErr ? ' err' : '')} onClick={() => { SY.kick(); if (syncErr) toast(syncErr, true); }} aria-label="Синхронізація з TALKO">⟳<small>{outbox.length}</small></button>
           : <span className="m-hbtn m-sync ok" title="Усе в TALKO">✓</span>}
       </div>
+      {/* like «Деньги ОК»: the amount and accounts scroll away with the history, and the keypad tucks away */}
+      <div className={'m-scrollwrap' + (hasAmount ? ' fixed' : '')}
+        onScroll={(e) => { if (!hasAmount && !padHidden && !expr && e.currentTarget.scrollTop > 8) setPadHidden(true); }}>
       <div className={'m-amount' + (expr ? '' : ' ph')} onClick={() => setPadHidden(false)}
         onTouchStart={(e) => { const t0 = e.touches[0]; swipeStart.current = { x: t0.clientX, y: t0.clientY }; }}
         onTouchEnd={(e) => {
@@ -559,6 +562,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           <button className="m-histlink" onClick={() => setHist(true)}>Історія</button>
           </div>
         )}
+      </div>
       </div>
       {padHidden ? (
         <div className="m-padtab-wrap" onTouchStart={padStart} onTouchMove={padMove} onTouchEnd={padEnd}

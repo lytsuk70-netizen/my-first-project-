@@ -406,3 +406,8 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 /* 05.12: rows 20% lower, same font sizes */
 .m-entry .m-mid .item { padding-top: 3px; padding-bottom: 3px; }
 .m-entry .m-mid .item .ic { height: 40px; }
+/* 05.12: amount + accounts scroll away with the history (like «Деньги ОК») */
+.m-scrollwrap { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; }
+.m-scrollwrap > .m-mid { flex: none; min-height: auto; overflow: visible; }
+.m-scrollwrap.fixed { overflow: hidden; }
+.m-scrollwrap.fixed > .m-mid { flex: 1; min-height: 0; overflow-y: auto; }
