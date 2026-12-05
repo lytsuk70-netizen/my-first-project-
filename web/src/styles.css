@@ -403,3 +403,6 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-entry .m-mid .item .ic { flex: 0 0 44px; width: 44px; height: 44px; display: grid; place-items: center; overflow: visible; font-size: 34px; background: none; border-radius: 0; }
 .m-entry .m-mid .item .ic img, .m-entry .m-mid .item .ic svg { image-rendering: auto; }
 .m-entry .m-mid .m-sw + .m-sw::before { left: 68px; }
+/* 05.12: rows 20% lower, same font sizes */
+.m-entry .m-mid .item { padding-top: 3px; padding-bottom: 3px; }
+.m-entry .m-mid .item .ic { height: 40px; }
