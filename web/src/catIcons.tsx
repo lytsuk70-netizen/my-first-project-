@@ -70,9 +70,12 @@ function Glyph({ icon, color, size }: { icon: IconDefinition; color: string; siz
 /** Picture icons the owner supplied (public/cat/*.png). */
 const IMAGES: Record<string, string> = { zeekr: '/cat/zeekr.png', 'авто': '/cat/audi.png', 'ауді': '/cat/audi.png', 'ауди': '/cat/audi.png', 'тварини': '/cat/tvaryny.png' };
 
+/** Extra zoom for pictures (Юрій asked +20% for the cars, 05.12). */
+const IMG_SCALE: Record<string, number> = { '/cat/zeekr.png': 1.2, '/cat/audi.png': 1.2 };
+
 export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
   const img = IMAGES[norm(name)];
-  if (img) return <img src={img} alt="" width={size} height={size} style={{ display: 'block', objectFit: 'contain', width: size, height: size }} />;
+  if (img) return <img src={img} alt="" width={size} height={size} style={{ display: 'block', objectFit: 'contain', width: size, height: size, transform: IMG_SCALE[img] ? `scale(${IMG_SCALE[img]})` : undefined }} />;
   const [icon, color] = pick(name, type);
   if (!folder) return <Glyph icon={icon} color={color} size={size} />;
   return (
