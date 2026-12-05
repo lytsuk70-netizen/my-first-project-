@@ -497,6 +497,11 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   }
   if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
   if (!text) return;
+  // a correction of a payment already recorded: «88 Анжеліка», or a reply to «✅ 88 ₴ — Здоров'я…» with the right category (Юрій, 05.12)
+  if (text.length <= 60 && !m.forward_origin && !m.forward_date) {
+    const fixed = await correctByText(userId, token, chat, text, String(m.reply_to_message?.text ?? ''));
+    if (fixed) return;
+  }
   // a short text without a sum while a payment waits for its category = the answer («Кафе», «кафе-ресторан»)
   if (text.length <= 60 && !/\d[\d\s]*[.,]?\d*\s*(₴|грн|uah|\$|€)/iu.test(text) && !m.forward_origin && !m.forward_date) {
     const answered = await answerByText(userId, token, chat, text);
@@ -570,6 +575,42 @@ async function answerByText(userId: string, token: string, chat: string, text: s
     if (r.status !== 'dup') countUse(userId, cat.id);
     await botCall(token, 'sendMessage', { chat_id: chat, text: r.status === 'dup' ? `↩︎ ${what} вже є в TALKO — дубль не заношу` : `✅ ${what} — ${cat.name}` });
   } catch (e: any) { await botCall(token, 'sendMessage', { chat_id: chat, text: '⚠️ Не записано: ' + (e?.message ?? e) }); }
+  return true;
+}
+/** «88 Анжеліка» / reply «Анжеліка» to the bot's «✅ 88 ₴ — …»: moves the recorded payment to that category. */
+async function correctByText(userId: string, token: string, chat: string, text: string, replied: string): Promise<boolean> {
+  const own = text.match(/^\s*(\d[\d\s]*)(?:[.,]\d{1,2})?\s*(?:₴|грн)?\s+(\D.*)$/iu) ?? text.match(/^\s*(\D.*?)\s+(\d[\d\s]*)(?:[.,]\d{1,2})?\s*(?:₴|грн)?\s*$/iu);
+  const rep = replied.match(/^\s*✅\s*([\d\s ]+)\s*₴/u);
+  let whole: number | null = null; let name = '';
+  if (own) { const [n, w] = /^\s*\d/.test(text) ? [own[1], own[2]] : [own[2], own[1]]; whole = Number(n.replace(/\s/g, '')); name = w; }
+  else if (rep && !/\d/.test(text)) { whole = Number(rep[1].replace(/[\s ]/g, '')); name = text; }
+  if (!whole || !name.trim()) return false;
+  // the latest payment of that sum the bot recorded in the last 3 days
+  const { rows } = await pool.query(`SELECT id, amount, merchant, type, account_id, category_id, talko_id, occurred_at FROM bank_inbox WHERE user_id = $1 AND status = 'saved'
+    AND created_at > now() - interval '3 days' AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $2 ORDER BY occurred_at DESC LIMIT 1`, [userId, whole]);
+  const it = rows[0]; if (!it) return false;
+  const all = await TK.categories(userId);
+  const type = it.type === 'income' ? 'income' : 'expense';
+  const own2 = all.filter((c: any) => c.type === type && !/^(exp|inc)_/.test(String(c.id)) && !/^відрядження$/i.test(String(c.name).trim()));
+  const parents = new Set(own2.map((c: any) => c.parentId).filter(Boolean));
+  const pickable = own2.filter((c: any) => !parents.has(c.id) || /пв-?\s*\d/i.test(c.name));
+  const cat = matchCategory(name, pickable.map((c: any) => ({ id: String(c.id), name: String(c.name) })));
+  const what = `${money0(it.amount)}${it.merchant ? ` — ${it.merchant}` : ''}`;
+  if (!cat) { await botCall(token, 'sendMessage', { chat_id: chat, text: `Не знайшов статтю «${name.trim()}» для ${what}. Напишіть назву статті ще раз.` }); return true; }
+  if (cat.id === it.category_id) { await botCall(token, 'sendMessage', { chat_id: chat, text: `${what} вже в статті «${cat.name}».` }); return true; }
+  try {
+    let talkoId: string | null = it.talko_id ? String(it.talko_id) : null;
+    if (!talkoId) {
+      const day = kyivDay(new Date(it.occurred_at));
+      const list = await TK.transactions(userId, { from: day, to: day, accountId: it.account_id, type, max: 200 });
+      talkoId = list.items.find((x: any) => Math.floor(num(x.amount)) === whole && String(x.categoryId) === String(it.category_id))?.id ?? null;
+    }
+    if (!talkoId) throw new IntegrationError('не знайшов цю операцію в TALKO');
+    await TK.editTransaction(userId, talkoId, { categoryId: cat.id });
+    await pool.query('UPDATE bank_inbox SET category_id = $2 WHERE id = $1', [it.id, cat.id]);
+    countUse(userId, cat.id);
+    await botCall(token, 'sendMessage', { chat_id: chat, text: `✏️ ${what}: стаття змінена на «${cat.name}»` });
+  } catch (e: any) { await botCall(token, 'sendMessage', { chat_id: chat, text: '⚠️ Не виправлено: ' + (e?.message ?? e) }); }
   return true;
 }
 function timeFromNotice(text: string, sent: Date): Date {
