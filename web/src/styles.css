@@ -376,5 +376,9 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-entry .m-mid .item .amt small { font-size: 17px; margin-top: 2px; color: var(--text-2); }
 .m-entry .m-mid .m-sw { position: relative; }
 .m-entry .m-mid .m-sw + .m-sw::before { content: ''; position: absolute; left: 52px; right: 0; top: 0; border-top: 1px solid #3a3a3e; z-index: 3; pointer-events: none; }
-.m-entry .m-padtab { min-width: 64px; height: 42px; font-size: 24px; border-radius: 12px; }
 .m-entry .m-mid .m-sw + .m-sw { border-top: 0; }
+
+/* 05.12: tab back to original size; list scrolls clear of the tab; day headers stay visible */
+.m-entry .m-mid { padding-bottom: 64px; }
+.m-entry .m-day { position: sticky; top: 0; z-index: 4; font-size: 15px; color: var(--text-2); background: #2c2c30; border-radius: 0; margin: 4px 0 0; padding: 5px 6px; }
+.m-entry .m-day b { color: var(--text); }
