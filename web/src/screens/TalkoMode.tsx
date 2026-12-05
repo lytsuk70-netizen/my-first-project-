@@ -1428,6 +1428,9 @@ function ListPicker({ title, items, value, onPick, onClose }: { title: string; i
 }
 
 function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () => void }) {
+  // like «Деньги ОК»: the filters slide away while scrolling down the history and come back when scrolling up
+  const [topHidden, setTopHidden] = useState(false);
+  const lastY = useRef(0);
   const { accounts, categories, version, enqueue, outbox } = useTalko();
   const [period, setPeriod] = useState<Period>({ kind: 'month', ym: todayISO().slice(0, 7) });
   const [accountId, setAccountId] = useState('');
@@ -1478,14 +1481,20 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
         <button onClick={() => { setSearch(!search); if (search) setQ(''); }} aria-label="Пошук" style={{ fontSize: 20 }}>🔍</button>
       </div>
       {search && <input className="input" autoFocus type="search" placeholder="Пошук: отримувач, коментар" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 8 }} />}
+      <div className={'m-histtop' + (topHidden ? ' hid' : '')}>
       <button className="m-accrow" onClick={() => setPick('period')}><span>{periodName(period)}</span><span>›</span></button>
       <div className="m-histfilters">
         <button className="m-accrow" onClick={() => setPick('account')}><span className="ellipsis">{acc?.name ?? 'Усі рахунки'}</span><span className="num c-balance">{acc ? money(acc.balance, acc.currency) : ''} ›</span></button>
         <button className="m-accrow" onClick={() => setPick('category')}><span className="ellipsis">{cat?.name ?? 'Усі статті'}</span><span>›</span></button>
       </div>
+      </div>
       <div className="m-day">{type === 'expense' ? 'Витрачено' : 'Отримано'} за період: <b className="num">{total}</b>{loading && ' · оновлюю…'}</div>
       {openTx && <TEditTx tx={shown.find((x) => x.id === openTx.id) ?? openTx} onClose={() => setOpenTx(null)} />}
-      <div className="m-histbody">
+      <div className="m-histbody" onScroll={(e) => {
+        const y = e.currentTarget.scrollTop, d = y - lastY.current;
+        if (y < 20) setTopHidden(false); else if (d > 6) setTopHidden(true); else if (d < -6) setTopHidden(false);
+        if (Math.abs(d) > 6 || y < 20) lastY.current = y;
+      }}>
         {items === null && loading ? <div className="empty">Завантаження…</div> : (
           <TxList items={shown} onSelect={(id) => { const it = shown.find((x) => x.id === id); if (it) setOpenTx(it); }}
             onDelete={async (i) => { enqueue({ id: SY.uid(), kind: 'delete', txId: i.id, at: new Date().toISOString(), tries: 0, item: i }); }} />

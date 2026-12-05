@@ -413,3 +413,6 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-scrollwrap.fixed > .m-mid { flex: 1; min-height: 0; overflow-y: auto; }
 /* 05.12: in «Історія» the date of the day on screen stays pinned at the top while scrolling */
 .m-histbody .day-head { position: sticky; top: 0; z-index: 4; background: var(--bg, #000); margin: 0; padding: 8px 4px 6px; }
+/* 05.12: «Історія» filters hide while scrolling down, return on scrolling up */
+.m-histtop { display: flex; flex-direction: column; gap: 8px; max-height: 140px; overflow: hidden; transition: max-height .2s ease, opacity .2s ease, margin .2s ease; }
+.m-histtop.hid { max-height: 0; opacity: 0; margin-bottom: -8px; }
