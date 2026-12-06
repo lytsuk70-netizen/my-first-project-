@@ -12,7 +12,7 @@ import { money, normalizeAmountInput, todayISO } from '../money';
 import * as FQ from '../fileQueue';
 import * as SY from '../talkoSync';
 import * as US from '../usage';
-import { CatIcon, setLook, renameLook, lookColor, PALETTE as CAT_PALETTE } from '../catIcons';
+import { CatIcon, viewBoxOf, setLook, renameLook, lookColor, PALETTE as CAT_PALETTE } from '../catIcons';
 import { loadPhoto, detectCorners, cropToPage, pagesToPdf, bytesToBase64, type ScanPage, type Pt } from '../scan';
 import type { Op } from '../talkoSync';
 // the same voice parser as the server, run on the phone: no waiting for the server or TALKO
@@ -1994,7 +1994,7 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
     toast('Збережено'); onClose();
   }
   const preview = icon
-    ? <svg viewBox={`0 0 ${icon.w} ${icon.h}`} width={26} height={26} fill={curColor}><path d={icon.d} /></svg>
+    ? <svg viewBox={viewBoxOf(icon.w, icon.h, icon.d)} width={26} height={26} fill={curColor}><path d={icon.d} /></svg>
     : cat ? <span style={{ display: 'inline-block', width: 30, height: 30 }}><CatEmoji name={cat.name} type={type} folder={isFolder} size={30} /></span>
     : <svg viewBox={`0 0 ${STAR.w} ${STAR.h}`} width={26} height={26} fill={curColor}><path d={STAR.d} /></svg>;
   return (
@@ -2046,7 +2046,7 @@ function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose
       )}
       {g && (
         <div className="m-icongrid">
-          {g.icons.map((ic) => <button key={ic.k} onClick={() => onPick(ic)}><svg viewBox={`0 0 ${ic.w} ${ic.h}`} width={30} height={30} fill={color ?? ic.c}><path d={ic.d} /></svg></button>)}
+          {g.icons.map((ic) => <button key={ic.k} onClick={() => onPick(ic)}><svg viewBox={viewBoxOf(ic.w, ic.h, ic.d)} width={30} height={30} fill={color ?? ic.c}><path d={ic.d} /></svg></button>)}
         </div>
       )}
     </div>

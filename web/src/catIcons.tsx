@@ -7,7 +7,7 @@ import {
   faAppleWhole, faBaby, faBell, faBicycle, faBookOpen, faBriefcase, faBuilding, faBuildingUser, faBus, faCalendarDays, faCar, faCarSide,
   faChartPie, faChild, faClipboardCheck, faCoins, faDog, faFileLines, faGasPump, faGift, faHammer, faHandHoldingDollar, faHeart, faHeartPulse,
   faHelmetSafety, faHourglassHalf, faHouse, faHouseChimney, faIndustry, faLandmarkDome, faLifeRing, faMosque, faMugSaucer, faOilWell,
-  faPaintRoller, faPenToSquare, faPeopleGroup, faPerson, faPersonDress, faPiggyBank, faPlug, faPumpSoap, faRadiation, faSackDollar,
+  faPaintRoller, faPenToSquare, faPeopleGroup, faPerson, faPiggyBank, faPlug, faPumpSoap, faRadiation, faSackDollar,
   faScrewdriverWrench, faScroll, faSeedling, faShirt, faSpa, faSquareParking, faSuitcase, faTrowel, faTruck, faTv, faUmbrellaBeach, faWarehouse,
   faCircleQuestion,
 } from '@fortawesome/free-solid-svg-icons';
@@ -16,6 +16,8 @@ import type { IconDefinition } from '@fortawesome/free-solid-svg-icons';
 // the colours of «Деньги ОК»
 const OLIVE = '#b8bd4b', ORANGE = '#c27d3e', BLUE = '#4a72b8', MAGENTA = '#a3437f', GREEN = '#6fb04b', PURPLE = '#8e45b5', TEAL = '#3f93b5', RED = '#b8475e';
 type Ic = [IconDefinition, string];
+/** A girl with pigtails like «Анжелика» in «Деньги ОК» (Юрій, 06.12) — drawn here, Font Awesome has none. */
+const faGirlPigtails = { prefix: 'fas', iconName: 'girl-pigtails', icon: [100, 100, [], '', 'M50 6a10 10 0 1 1 0 20a10 10 0 1 1 0-20z M32 16a5.5 5.5 0 1 1 11 0a5.5 5.5 0 1 1-11 0z M57 16a5.5 5.5 0 1 1 11 0a5.5 5.5 0 1 1-11 0z M43 29H57Q60 29 61 32L70 66H30L39 32Q40 29 43 29z M38.5 31.5L42 35L28 54.5L24.5 52z M61.5 31.5L75.5 52L72 54.5L58 35z M41 65h6.5v24a3.25 3.25 0 0 1-6.5 0z M52.5 65h6.5v24a3.25 3.25 0 0 1-6.5 0z'] } as unknown as IconDefinition;
 
 const ICONS: Record<string, Ic> = {
   // витрати
@@ -31,7 +33,7 @@ const ICONS: Record<string, Ic> = {
   'дім': [faHouse, MAGENTA], 'обслуговування': [faHouseChimney, OLIVE], 'мебтех': [faTv, TEAL], 'комунальні': [faPlug, BLUE],
   'документи': [faFileLines, BLUE], 'ландшафт': [faSpa, GREEN], 'побутова хімія': [faPumpSoap, ORANGE], 'ремонт': [faHammer, ORANGE],
   // Сім'я
-  "сім'я": [faChild, MAGENTA], 'анжеліка': [faPersonDress, RED], 'макс': [faPerson, GREEN], 'нік': [faBaby, OLIVE], 'родичі': [faPeopleGroup, ORANGE],
+  "сім'я": [faChild, MAGENTA], 'анжеліка': [faGirlPigtails, RED], 'макс': [faPerson, GREEN], 'нік': [faBaby, OLIVE], 'родичі': [faPeopleGroup, ORANGE],
   // Авто
   'авто': [faCar, MAGENTA], 'сервіс': [faScrewdriverWrench, GREEN], 'документ': [faScroll, ORANGE], 'паливо': [faGasPump, OLIVE],
   // Інвестиції
@@ -57,10 +59,40 @@ function pick(name: string, type?: 'income' | 'expense'): Ic {
   return (type === 'income' && INCOME[n]) || ICONS[n] || INCOME[n] || [faCircleQuestion, TEAL];
 }
 
+/**
+ * Many Font Awesome figures stick out of their own box (a person's head above it, Юрій's «Анжеліка» 06.12):
+ * the real outline is measured once and the picture is fitted to it, centred in a square.
+ */
+const boxCache = new Map<string, string>();
+let probe: SVGPathElement | null = null;
+export function viewBoxOf(w: number, h: number, d: string): string {
+  const hit = boxCache.get(d);
+  if (hit) return hit;
+  let vb = `0 0 ${w} ${h}`;
+  try {
+    if (!probe) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden');
+      probe = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      svg.appendChild(probe); document.body.appendChild(svg);
+    }
+    probe.setAttribute('d', d);
+    const b = probe.getBBox();
+    if (b.width > 0 && b.height > 0) {
+      // tight square around the figure (a little margin): every icon fills its place the same way
+      const x0 = b.x, y0 = b.y, x1 = b.x + b.width, y1 = b.y + b.height;
+      const side = Math.max(x1 - x0, y1 - y0) * 1.04;
+      vb = `${(x0 + x1 - side) / 2} ${(y0 + y1 - side) / 2} ${side} ${side}`;
+    }
+  } catch { /* keep the plain box */ }
+  boxCache.set(d, vb);
+  return vb;
+}
+
 function Glyph({ icon, color, size }: { icon: IconDefinition; color: string; size: number | string }) {
   const [w, h, , , path] = icon.icon;
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} width={size} height={size} fill={color} aria-hidden="true" style={{ display: 'block' }}>
+    <svg viewBox={viewBoxOf(w, h, Array.isArray(path) ? path.join(' ') : path)} width={size} height={size} fill={color} aria-hidden="true" style={{ display: 'block' }}>
       {(Array.isArray(path) ? path : [path]).map((d, i) => <path key={i} d={d} />)}
     </svg>
   );
@@ -97,7 +129,7 @@ export function lookColor(name: string, type?: 'income' | 'expense') { return ge
 export const PALETTE = [OLIVE, ORANGE, BLUE, MAGENTA, GREEN, PURPLE, TEAL, RED, '#d9b43a', '#5aa9a0', '#7a8a99', '#e07a5f'];
 
 function PathGlyph({ w, h, d, color, size }: { w: number; h: number; d: string; color: string; size: number | string }) {
-  return <svg viewBox={`0 0 ${w} ${h}`} width={size} height={size} fill={color} aria-hidden="true" style={{ display: 'block' }}><path d={d} /></svg>;
+  return <svg viewBox={viewBoxOf(w, h, d)} width={size} height={size} fill={color} aria-hidden="true" style={{ display: 'block' }}><path d={d} /></svg>;
 }
 
 export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
