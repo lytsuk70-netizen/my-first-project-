@@ -216,6 +216,15 @@ export async function updateCategory(userId: string, id: string, input: { parent
   return { status: 'saved' as const, result: r };
 }
 
+/** Delete a category: dry run first, then the confirmed delete (the user's tap in the app is the confirmation). */
+export async function deleteCategory(userId: string, id: string) {
+  const preview = await talko(userId, 'talko_delete_category', { categoryId: id, dryRun: true });
+  const token = confirmationOf(preview);
+  const r = await talko(userId, 'talko_delete_category', token
+    ? { categoryId: id, confirmationToken: token, confirmationReason: 'Підтверджено в застосунку «Гроші ОК»' } : { categoryId: id });
+  return { status: 'deleted' as const, result: r };
+}
+
 export async function projects(userId: string) {
   const r = await talko(userId, 'talko_list_projects', { mode: 'registry', rawList: true, status: 'active', limit: 200 });
   return (r.projects ?? r.items ?? []).map((p: Json) => ({ id: p.id, name: p.name ?? p.title }));

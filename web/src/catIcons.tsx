@@ -9,7 +9,7 @@ import {
   faHelmetSafety, faHourglassHalf, faHouse, faHouseChimney, faIndustry, faLandmarkDome, faLifeRing, faMosque, faMugSaucer, faOilWell,
   faPaintRoller, faPenToSquare, faPeopleGroup, faPerson, faPiggyBank, faPlug, faPumpSoap, faRadiation, faSackDollar,
   faScrewdriverWrench, faScroll, faSeedling, faShirt, faSpa, faSquareParking, faSuitcase, faTrowel, faTruck, faTv, faUmbrellaBeach, faWarehouse,
-  faCircleQuestion,
+  faStar,
 } from '@fortawesome/free-solid-svg-icons';
 import type { IconDefinition } from '@fortawesome/free-solid-svg-icons';
 
@@ -56,7 +56,7 @@ const INCOME: Record<string, Ic> = {
 const norm = (n: string) => n.toLowerCase().replace(/[’ʼ`]/g, "'").trim();
 function pick(name: string, type?: 'income' | 'expense'): Ic {
   const n = norm(name);
-  return (type === 'income' && INCOME[n]) || ICONS[n] || INCOME[n] || [faCircleQuestion, TEAL];
+  return (type === 'income' && INCOME[n]) || ICONS[n] || INCOME[n] || [faStar, MAGENTA];
 }
 
 /**

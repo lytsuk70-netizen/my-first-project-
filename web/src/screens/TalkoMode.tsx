@@ -67,6 +67,7 @@ function applyCatOps(cats: TCategory[], ops: Op[]): TCategory[] {
   for (const op of ops) {
     if (op.kind === 'category' && !out.some((c) => c.id === op.tmpCatId || c.id === SY.realIdOf(op.tmpCatId)))
       out = [...out, { id: op.tmpCatId, name: op.body.name, type: op.body.type, parentId: op.body.parentId }];
+    if (op.kind === 'catdel') out = out.filter((c) => c.id !== op.catId && c.id !== SY.realIdOf(op.catId));
     if (op.kind === 'catmove') out = out.map((c) => (c.id === op.catId || c.id === SY.realIdOf(op.catId) ? { ...c, ...(op.parentId !== undefined ? { parentId: op.parentId } : {}), ...(op.name ? { name: op.name } : {}) } : c));
   }
   return out;
@@ -129,6 +130,7 @@ export function TalkoShell() {
       setData((d) => ({ ...d, categories: d.categories.some((c) => c.id === e.realId) ? d.categories : [...d.categories, { id: e.realId!, name: (e.op as any).body.name, type: (e.op as any).body.type, parentId: (e.op as any).body.parentId ? SY.realIdOf((e.op as any).body.parentId) : null }] }));
     }
     if (e.type === 'done' && e.op.kind === 'catmove') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.map((c) => (c.id === SY.realIdOf(o.catId) ? { ...c, ...(o.parentId !== undefined ? { parentId: o.parentId ? SY.realIdOf(o.parentId) : null } : {}), ...(o.name ? { name: o.name } : {}) } : c)) })); }
+    if (e.type === 'done' && e.op.kind === 'catdel') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.filter((c) => c.id !== SY.realIdOf(o.catId)) })); }
     if (e.type === 'failed') toast('TALKO не прийняв зміну: ' + e.message, true);
     if (e.type !== 'change' && !SY.ops().length) {
       window.clearTimeout(refreshTimer.current);
@@ -2021,6 +2023,12 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
       </div>
       {dup && <div className="error" style={{ margin: '8px 4px' }}>Стаття з такою назвою вже є.</div>}
       {cat && hasLook && <button className="m-deltr" onClick={() => { if (confirm('Прибрати цей значок і повернути звичайний?')) { setLook(cat.name, null); toast('Значок прибрано'); onClose(); } }}>Видалити значок</button>}
+      {cat && !isFolder && <button className="m-deltr" onClick={() => {
+        if (!confirm(`Видалити статтю «${cat.name}»?`)) return;
+        enqueue({ id: SY.uid(), kind: 'catdel', catId: cat.id, name: cat.name, at: new Date().toISOString(), tries: 0 });
+        setLook(cat.name, null); toast(`Статтю «${cat.name}» видалено`); onClose();
+      }}>Видалити статтю</button>}
+      {cat && isFolder && <div className="m-cathint" style={{ margin: '12px 4px' }}>Щоб видалити папку, спершу витягніть з неї всі статті.</div>}
       {page === 'icons' && <TIconPicker color={color} onClose={() => setPage(null)} onPick={(ic) => { setIcon(ic); setPage(null); }} />}
       {page === 'colors' && (
         <div className="m-hist">

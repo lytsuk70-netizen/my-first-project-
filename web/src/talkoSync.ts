@@ -15,6 +15,7 @@ export type Op =
   | { id: string; kind: 'edit'; txId: string; at: string; tries: number; body: EditBody; prev?: { amount: string; type: 'income' | 'expense'; accountId: string }; categoryName?: string }
   | { id: string; kind: 'transfer'; at: string; tries: number; body: { fromAccountId: string; toAccountId: string; amount: string; amountTo?: string; description?: string; date?: string }; fromCurrency: string; toCurrency: string }
   | { id: string; kind: 'category'; tmpCatId: string; at: string; tries: number; body: { name: string; type: 'income' | 'expense'; parentId: string | null } }
+  | { id: string; kind: 'catdel'; catId: string; name: string; at: string; tries: number }
   | { id: string; kind: 'catmove'; catId: string; at: string; tries: number; parentId?: string | null; name?: string }
   | { id: string; kind: 'filedel'; txId: string; fileId: number; at: string; tries: number };
 export interface EditBody { description?: string; date?: string; categoryId?: string; amount?: string; time?: string; day?: string }
@@ -86,6 +87,10 @@ async function send(op: Op): Promise<string | undefined> {
     case 'catmove': {
       const r = await api('PATCH', '/talko/categories/' + encodeURIComponent(realIdOf(op.catId)), { ...(op.parentId !== undefined ? { parentId: op.parentId ? realIdOf(op.parentId) : null } : {}), ...(op.name ? { name: op.name } : {}), autoConfirm: true, clientId: op.id });
       if (r.status !== 'saved') throw new ApiError(422, 'TALKO не підтвердив перенесення');
+      return;
+    }
+    case 'catdel': {
+      await api('DELETE', '/talko/categories/' + encodeURIComponent(realIdOf(op.catId)) + '?clientId=' + op.id);
       return;
     }
     case 'filedel': await api('DELETE', '/talko/transactions/' + encodeURIComponent(op.txId) + '/files/' + op.fileId); return;

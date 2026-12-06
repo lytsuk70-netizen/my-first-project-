@@ -371,6 +371,10 @@ export function createApp() {
       return r;
     }));
   }));
+  api.delete('/talko/categories/:id', h(async (req, res) => {
+    const clientId = typeof req.query.clientId === 'string' ? req.query.clientId.slice(0, 80) : undefined;
+    res.json(await once(uid(req), clientId, () => TK.deleteCategory(uid(req), String(req.params.id))));
+  }));
   api.get('/talko/projects', h(async (req, res) => res.json(await TK.projects(uid(req)).catch(() => []))));
   api.get('/talko/transactions', h(async (req, res) => {
     const q = z.object({ from: isoDate.optional(), to: isoDate.optional(), type: z.enum(['income', 'expense']).optional(), accountId: text(200).optional(),
