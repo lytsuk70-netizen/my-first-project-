@@ -33,7 +33,7 @@ const ICONS: Record<string, Ic> = {
   'дім': [faHouse, MAGENTA], 'обслуговування': [faHouseChimney, OLIVE], 'мебтех': [faTv, TEAL], 'комунальні': [faPlug, BLUE],
   'документи': [faFileLines, BLUE], 'ландшафт': [faSpa, GREEN], 'побутова хімія': [faPumpSoap, ORANGE], 'ремонт': [faHammer, ORANGE],
   // Сім'я
-  "сім'я": [faChild, MAGENTA], 'анжеліка': [faGirlPigtails, RED], 'макс': [faPerson, GREEN], 'нік': [faBaby, OLIVE], 'родичі': [faPeopleGroup, ORANGE],
+  "сім'я": [faGirlPigtails, MAGENTA], 'анжеліка': [faGirlPigtails, RED], 'макс': [faPerson, GREEN], 'нік': [faBaby, OLIVE], 'родичі': [faPeopleGroup, ORANGE],
   // Авто
   'авто': [faCar, MAGENTA], 'сервіс': [faScrewdriverWrench, GREEN], 'документ': [faScroll, ORANGE], 'паливо': [faGasPump, OLIVE],
   // Інвестиції

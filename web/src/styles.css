@@ -478,3 +478,9 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-photoprev { display: flex; align-items: center; justify-content: center; gap: 24px; min-height: 110px; padding: 10px; color: #8e8e93;
   background-image: linear-gradient(45deg, #2a2a2c 25%, transparent 25%, transparent 75%, #2a2a2c 75%), linear-gradient(45deg, #2a2a2c 25%, transparent 25%, transparent 75%, #2a2a2c 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
 .m-photobg { display: flex; align-items: center; gap: 8px; padding: 6px 16px; color: #fff; font-size: 15px; }
+/* «Статті» like «Деньги ОК» screenshots 06.12: grey background, big solid icons, larger labels */
+.m-catscr { background: #1c1c1e; }
+.m-catscr .m-cats, .m-fold .m-cats { gap: 18px 4px; }
+.m-catscr .m-cat .ic { width: 52px; height: 52px; }
+.m-catscr .m-cat .lbl { font-size: 14.5px; }
+.m-fold { background: #1c1c1e; }

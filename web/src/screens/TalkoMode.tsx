@@ -1911,7 +1911,7 @@ function TCategories({ onClose }: { onClose: () => void }) {
   const tile = (c: TCategory) => (
     <button key={c.id} data-cat={c.id} className={'m-cat' + (drag?.id === c.id ? ' dragging' : '')} onContextMenu={(e) => e.preventDefault()} {...touchProps(c.id)}
       onClick={() => { if (drag || Date.now() - dropAt.current < 500) return; if (isFolder(c) && c.id !== folder) { setFolder(c.id); return; } setForm({ id: c.id }); }}>
-      <span className="ic"><CatEmoji name={c.name} type={type} folder={isFolder(c)} size={44} /></span>
+      <span className="ic"><CatEmoji name={c.name} type={type} folder={isFolder(c)} size={50} /></span>
       <span className={'lbl' + (editMode ? ' red' : '')}>{c.name.replace(/^Витрати\s+/i, '')}</span>
     </button>
   );
