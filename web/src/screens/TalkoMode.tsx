@@ -12,7 +12,7 @@ import { money, normalizeAmountInput, todayISO } from '../money';
 import * as FQ from '../fileQueue';
 import * as SY from '../talkoSync';
 import * as US from '../usage';
-import { CatIcon, viewBoxOf, iconFromPhoto, setLook, renameLook, lookColor, PALETTE as CAT_PALETTE } from '../catIcons';
+import { CatIcon, viewBoxOf, iconFromPhoto, getLook, setLook, renameLook, lookColor, PALETTE as CAT_PALETTE } from '../catIcons';
 import { loadPhoto, detectCorners, cropToPage, pagesToPdf, bytesToBase64, type ScanPage, type Pt } from '../scan';
 import type { Op } from '../talkoSync';
 // the same voice parser as the server, run on the phone: no waiting for the server or TALKO
@@ -334,6 +334,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const [open, setOpen] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
+  const [catsOpen, setCatsOpen] = useState(false);
   const busy = false;
   const [voice, setVoice] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
@@ -540,6 +541,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
       <div className="m-mid">
         {hasAmount ? (
           <div className="m-cats">
+            <button className="m-cat" onClick={() => setCatsOpen(true)}><span className="ic"><svg viewBox="0 0 448 512" width={40} height={40} fill="#a3437f"><path d="M64 32C28.7 32 0 60.7 0 96V416c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V96c0-35.3-28.7-64-64-64H64zm48 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16z" /></svg></span><span className="lbl">Всі статті</span></button>
             {cats.filter(shownCat).map((c) => (
               <button key={c.id} className="m-cat" disabled={busy} onClick={() => pick(c.id)} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onContextMenu={(e) => e.preventDefault()}>
                 <span className="ic"><CatEmoji name={c.name} type={type} folder={folders.has(c.id) && c.id !== folder && !/пв-?\s*\d/i.test(c.name)} size={44} /></span>
@@ -613,6 +615,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           </div>
         </Sheet>
       )}
+      {catsOpen && <TCategories initialType={type} onClose={() => setCatsOpen(false)} onPick={hasAmount ? (id) => { setCatsOpen(false); pick(id); } : undefined} />}
       {open && <TxSheet type={type} amount={amount.replace(',', '.')} accountId={accountId} categoryId={open} onClose={() => { setOpen(null); setExpr(''); setFolder(null); }} />}
       {voice && <TVoice defaultType={type} onClose={() => setVoice(false)} onDraft={fromVoice} />}
       {hist && <THistory type={type} onClose={() => setHist(false)} />}
@@ -1840,9 +1843,9 @@ function TVoice({ defaultType, onClose, onDraft }: { defaultType: 'income' | 'ex
 const STAR = { w: 576, h: 512, d: 'M316.9 18C311.6 7 300.4 0 288.1 0s-23.4 7-28.8 18L195 150.3 51.4 171.5c-12 1.8-22 10.2-25.7 21.7s-.7 24.2 7.9 32.7L137.8 329 113.2 474.7c-2 12 3 24.2 12.9 31.3s23 8 33.8 2.3l128.3-68.5 128.3 68.5c10.8 5.7 23.9 4.9 33.8-2.3s14.9-19.3 12.9-31.3L438.5 329 542.7 225.9c8.6-8.5 11.7-21.2 7.9-32.7s-13.7-19.9-25.7-21.7L381.2 150.3 316.9 18z' };
 
 /** The grid of the «Статті» screen: loose categories and folders; a folder opens over the grid. */
-function TCategories({ onClose }: { onClose: () => void }) {
+function TCategories({ onClose, onPick, initialType }: { onClose: () => void; onPick?: (id: string) => void; initialType?: 'income' | 'expense' }) {
   const { categories, enqueue, toast } = useTalko();
-  const [type, setType] = useState<'income' | 'expense'>('expense');
+  const [type, setType] = useState<'income' | 'expense'>(initialType ?? 'expense');
   const [editMode, setEditMode] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
   const [form, setForm] = useState<null | { id?: string }>(null);
@@ -1910,7 +1913,7 @@ function TCategories({ onClose }: { onClose: () => void }) {
 
   const tile = (c: TCategory) => (
     <button key={c.id} data-cat={c.id} className={'m-cat' + (drag?.id === c.id ? ' dragging' : '')} onContextMenu={(e) => e.preventDefault()} {...touchProps(c.id)}
-      onClick={() => { if (drag || Date.now() - dropAt.current < 500) return; if (isFolder(c) && c.id !== folder) { setFolder(c.id); return; } setForm({ id: c.id }); }}>
+      onClick={() => { if (drag || Date.now() - dropAt.current < 500) return; if (isFolder(c) && c.id !== folder) { setFolder(c.id); return; } if (onPick && !editMode) { onPick(c.id); return; } setForm({ id: c.id }); }}>
       <span className="ic"><CatEmoji name={c.name} type={type} folder={isFolder(c)} size={50} /></span>
       <span className={'lbl' + (editMode ? ' red' : '')}>{c.name.replace(/^Витрати\s+/i, '')}</span>
     </button>
@@ -1926,10 +1929,10 @@ function TCategories({ onClose }: { onClose: () => void }) {
           <button onClick={() => setForm({})} aria-label="Нова стаття">+</button>
         </span>
       </div>
-      <div className="m-seg">
+      {!onPick && <div className="m-seg">
         <button className={type === 'expense' ? 'on' : ''} onClick={() => { setType('expense'); setFolder(null); }}>Витрати</button>
         <button className={type === 'income' ? 'on' : ''} onClick={() => { setType('income'); setFolder(null); }}>Доходи</button>
-      </div>
+      </div>}
       <div className="m-catgrid">
         <div className="m-cats">{grid.map(tile)}</div>
       </div>
@@ -1974,6 +1977,7 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
   const [color, setColor] = useState<string | null>(null);
   const [fold, setFold] = useState<string>(startFolder);
   const [page, setPage] = useState<null | 'icons' | 'colors'>(null);
+  const hasLook = !!(cat && getLook(cat.name));
   const curColor = color ?? (icon && !icon.img ? icon.c : undefined) ?? (cat ? lookColor(cat.name, type) : MAGENTA_STAR);
   const dup = name.trim() && own.some((c) => c.id !== cat?.id && c.name.toLowerCase().trim() === name.toLowerCase().trim());
   function save() {
@@ -2016,6 +2020,7 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
         )}
       </div>
       {dup && <div className="error" style={{ margin: '8px 4px' }}>Стаття з такою назвою вже є.</div>}
+      {cat && hasLook && <button className="m-deltr" onClick={() => { if (confirm('Прибрати цей значок і повернути звичайний?')) { setLook(cat.name, null); toast('Значок прибрано'); onClose(); } }}>Видалити значок</button>}
       {page === 'icons' && <TIconPicker color={color} onClose={() => setPage(null)} onPick={(ic) => { setIcon(ic); setPage(null); }} />}
       {page === 'colors' && (
         <div className="m-hist">
