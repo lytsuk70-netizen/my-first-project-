@@ -484,3 +484,5 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-catscr .m-cat .ic { width: 52px; height: 52px; }
 .m-catscr .m-cat .lbl { font-size: 14.5px; }
 .m-fold { background: #1c1c1e; }
+/* icons are just the picture — no circle or grey background behind them (Юрій, 06.12) */
+.item .ic, .cat-btn .ic { border-radius: 0; background: none; width: 40px; height: 40px; font-size: 30px; }

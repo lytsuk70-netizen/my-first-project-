@@ -2005,7 +2005,7 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
       <div className="m-formgroup">
         <label className="m-frow"><span>Назва</span><input value={name} maxLength={60} autoFocus={!cat} onChange={(e) => setName(e.target.value)} /></label>
         <button className="m-frow" onClick={() => setPage('icons')}><span>Іконка</span><span className="m-fval">{preview}<i>›</i></span></button>
-        <button className="m-frow" onClick={() => setPage('colors')}><span>Колір</span><span className="m-fval"><span className="m-dot" style={{ background: curColor }} /><i>›</i></span></button>
+        <button className="m-frow" onClick={() => setPage('colors')}><span>Колір</span><span className="m-fval"><svg viewBox={`0 0 ${STAR.w} ${STAR.h}`} width={24} height={24} fill={curColor}><path d={STAR.d} /></svg><i>›</i></span></button>
         {!isFolder && folderList.length > 0 && (
           <label className="m-frow"><span>Папка</span>
             <select value={fold} onChange={(e) => setFold(e.target.value)}>
