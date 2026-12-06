@@ -100,7 +100,9 @@ function Glyph({ icon, color, size }: { icon: IconDefinition; color: string; siz
 
 /** Category icon; `folder` draws it inside a coloured folder like the groups of «Деньги ОК». */
 /** Picture icons the owner supplied (public/cat/*.png). */
-const IMAGES: Record<string, string> = { zeekr: '/cat/zeekr.png', 'авто': '/cat/audi.png', 'ауді': '/cat/audi.png', 'ауди': '/cat/audi.png', 'тварини': '/cat/tvaryny.png', 'продукти': '/cat/produkty.svg', 'харчі': '/cat/produkty.svg', 'витрати пв-3': '/cat/pv3.png', 'пв-3': '/cat/pv3.png', 'пв-3 дніпро': '/cat/pv3.png', 'кафе-ресторан': '/cat/kafe.png', 'г-4/1': '/cat/g41.png', 'відпочинок': '/cat/vidpochynok.png', 'вулиця': '/cat/vulytsia.png' };
+const IMAGES: Record<string, string> = { zeekr: '/cat/zeekr.png', 'авто': '/cat/audi.png', 'ауді': '/cat/audi.png', 'ауди': '/cat/audi.png', 'тварини': '/cat/tvaryny.png', 'продукти': '/cat/produkty.svg', 'харчі': '/cat/produkty.svg', 'витрати пв-3': '/cat/pv3.png', 'пв-3': '/cat/pv3.png', 'пв-3 дніпро': '/cat/pv3.png', 'кафе-ресторан': '/cat/kafe.png', 'г-4/1': '/cat/g41.png',
+  // the icons of «Деньги ОК», cut from Юрій's screenshots with crisp edges (06.12)
+  "здоров'я": '/cat/do-zdorovya.png', "дім": '/cat/do-dim.png', "сім'я": '/cat/do-simya.png', "г-2/1а озеро": '/cat/do-g21a.png', "відпочинок": '/cat/do-vidpochynok.png', "хобі": '/cat/do-hobi.png', "інвестиції": '/cat/do-investytsii.png', "вулиця": '/cat/do-vulytsia.png', "одяг": '/cat/do-odyag.png', "освіта": '/cat/do-osvita.png', "англійська": '/cat/do-angliyska.png', "подарунки": '/cat/do-podarunky.png', "благо": '/cat/do-blago.png', "комерція 4": '/cat/do-komertsiya4.png', "з/к/з": '/cat/do-zkz.png', "податки": '/cat/do-podatky.png', "боржники": '/cat/do-borzhnyky.png', "саєнтологія": '/cat/do-saientologiya.png', "паркінг 12": '/cat/do-parking12.png', "ліф": '/cat/do-lif.png', "транспорт": '/cat/do-transport.png', "фоп працівники": '/cat/do-fop.png', "витрати пв-5": '/cat/do-pv5.png', "пв-5": '/cat/do-pv5.png', "гараж 4/1": '/cat/do-garazh41.png', "контент-завод": '/cat/do-kontent.png' };
 
 /** Extra zoom for pictures (Юрій asked +20% for the cars, 05.12). */
 const IMG_SCALE: Record<string, number> = { '/cat/zeekr.png': 1.2, '/cat/audi.png': 1.2, '/cat/pv3.png': 1.2, '/cat/kafe.png': 1.2, '/cat/g41.png': 1.5 };
@@ -149,7 +151,8 @@ export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?
       </span>
     );
   }
-  const img = IMAGES[norm(name)];
+  const img0 = IMAGES[norm(name)];
+  const img = img0 && !(type === 'income' && img0.startsWith('/cat/do-')) ? img0 : undefined;
   if (img) return <img src={img} alt="" width={size} height={size} style={{ display: 'block', objectFit: 'contain', width: size, height: size, transform: IMG_SCALE[img] ? `scale(${IMG_SCALE[img]})` : undefined }} />;
   const [icon, base] = pick(name, type);
   const color = look?.c ?? base;
