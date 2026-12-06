@@ -1980,6 +1980,28 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
   const [fold, setFold] = useState<string>(startFolder);
   const [page, setPage] = useState<null | 'icons' | 'colors'>(null);
   const hasLook = !!(cat && getLook(cat.name));
+  // Юрій (06.12): a category with operations is never just deleted — he picks where they go first
+  const [moveAsk, setMoveAsk] = useState<null | { count: number | null }>(null);
+  const moveTargets = own.filter((c) => c.id !== cat?.id && !folders.has(c.id) && c.id !== root?.id && !/^(exp|inc)_/.test(c.id));
+  async function startDelete() {
+    if (!cat) return;
+    let count: number | null = null;
+    if (navigator.onLine && !cat.id.startsWith('tmp-')) {
+      try { count = (await get('/talko/categories/' + encodeURIComponent(SY.realIdOf(cat.id)) + '/usage')).count ?? null; } catch { count = null; }
+    } else if (cat.id.startsWith('tmp-')) count = 0;
+    if (count === 0) {
+      if (!confirm(`Видалити статтю «${cat.name}»?`)) return;
+      finishDelete(undefined);
+      return;
+    }
+    setMoveAsk({ count });
+  }
+  function finishDelete(moveTo: string | undefined) {
+    if (!cat) return;
+    enqueue({ id: SY.uid(), kind: 'catdel', catId: cat.id, name: cat.name, ...(moveTo ? { moveTo } : {}), at: new Date().toISOString(), tries: 0 });
+    setLook(cat.name, null);
+    toast(moveTo ? `Операції переносяться, статтю «${cat.name}» буде видалено` : `Статтю «${cat.name}» видалено`); onClose();
+  }
   const curColor = color ?? (icon && !icon.img ? icon.c : undefined) ?? (cat ? lookColor(cat.name, type) : MAGENTA_STAR);
   const dup = name.trim() && own.some((c) => c.id !== cat?.id && c.name.toLowerCase().trim() === name.toLowerCase().trim());
   function save() {
@@ -2023,12 +2045,25 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
       </div>
       {dup && <div className="error" style={{ margin: '8px 4px' }}>Стаття з такою назвою вже є.</div>}
       {cat && hasLook && <button className="m-deltr" onClick={() => { if (confirm('Прибрати цей значок і повернути звичайний?')) { setLook(cat.name, null); toast('Значок прибрано'); onClose(); } }}>Видалити значок</button>}
-      {cat && !isFolder && <button className="m-deltr" onClick={() => {
-        if (!confirm(`Видалити статтю «${cat.name}»?`)) return;
-        enqueue({ id: SY.uid(), kind: 'catdel', catId: cat.id, name: cat.name, at: new Date().toISOString(), tries: 0 });
-        setLook(cat.name, null); toast(`Статтю «${cat.name}» видалено`); onClose();
-      }}>Видалити статтю</button>}
+      {cat && !isFolder && <button className="m-deltr" onClick={startDelete}>Видалити статтю</button>}
       {cat && isFolder && <div className="m-cathint" style={{ margin: '12px 4px' }}>Щоб видалити папку, спершу витягніть з неї всі статті.</div>}
+      {moveAsk && cat && (
+        <div className="m-hist">
+          <div className="m-picker-top"><button onClick={() => setMoveAsk(null)}>‹</button><b>Куди перенести?</b><span /></div>
+          <div className="m-cathint" style={{ margin: '10px 12px' }}>
+            {moveAsk.count === null
+              ? `Немає зв'язку з TALKO, тож не видно, чи є в статті «${cat.name}» операції. Якщо є, на яку статтю їх перенести перед видаленням?`
+              : `У статті «${cat.name}» є операції (${moveAsk.count}). На яку статтю їх перенести перед видаленням?`}
+          </div>
+          <div className="m-iconlist">
+            {moveTargets.map((c) => (
+              <button key={c.id} className="item" onClick={() => { if (confirm(`Перенести операції на «${c.name}» і видалити «${cat.name}»?`)) { setMoveAsk(null); finishDelete(c.id); } }}>
+                <span className="ic"><CatEmoji name={c.name} type={type} size={30} /></span><div className="main"><div className="t1">{c.name}</div></div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {page === 'icons' && <TIconPicker color={color} onClose={() => setPage(null)} onPick={(ic) => { setIcon(ic); setPage(null); }} />}
       {page === 'colors' && (
         <div className="m-hist">

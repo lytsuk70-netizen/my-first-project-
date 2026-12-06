@@ -216,13 +216,37 @@ export async function updateCategory(userId: string, id: string, input: { parent
   return { status: 'saved' as const, result: r };
 }
 
-/** Delete a category: dry run first, then the confirmed delete (the user's tap in the app is the confirmation). */
-export async function deleteCategory(userId: string, id: string) {
+/** Every operation booked to a category, on all accounts (hidden ones too): ids only. */
+async function opsOfCategory(userId: string, id: string): Promise<string[]> {
+  const ids: string[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 50; page++) {
+    const r = await talko(userId, 'talko_list_finance_transactions', { categoryId: id, limit: 200, cursor });
+    for (const t of r.transactions ?? []) if (String(t.categoryId ?? '') === id) ids.push(String(t.id));
+    if (!r.hasMore || !r.nextCursor) break;
+    cursor = r.nextCursor;
+  }
+  return ids;
+}
+export async function categoryUsage(userId: string, id: string) {
+  return { count: (await opsOfCategory(userId, id)).length };
+}
+
+/**
+ * Delete a category. Юрій (06.12): a category that already has operations is never deleted as is —
+ * he is asked which category they go to (moveTo), they are moved there, and only then the category is deleted.
+ */
+export async function deleteCategory(userId: string, id: string, moveTo?: string) {
+  const ops = await opsOfCategory(userId, id);
+  if (ops.length && !moveTo) throw new IntegrationError(`У статті є операції (${ops.length}) — спершу оберіть, на яку статтю їх перенести`, 409);
+  if (moveTo === id) throw new IntegrationError('Не можна перенести операції на ту саму статтю', 400);
+  for (const tx of ops) await editTransaction(userId, tx, { categoryId: moveTo });
+  if (ops.length && (await opsOfCategory(userId, id)).length) throw new IntegrationError('Не всі операції перенеслися — статтю не видалено', 409);
   const preview = await talko(userId, 'talko_delete_category', { categoryId: id, dryRun: true });
   const token = confirmationOf(preview);
   const r = await talko(userId, 'talko_delete_category', token
     ? { categoryId: id, confirmationToken: token, confirmationReason: 'Підтверджено в застосунку «Гроші ОК»' } : { categoryId: id });
-  return { status: 'deleted' as const, result: r };
+  return { status: 'deleted' as const, moved: ops.length, result: r };
 }
 
 export async function projects(userId: string) {

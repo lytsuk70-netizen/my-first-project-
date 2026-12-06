@@ -15,7 +15,7 @@ export type Op =
   | { id: string; kind: 'edit'; txId: string; at: string; tries: number; body: EditBody; prev?: { amount: string; type: 'income' | 'expense'; accountId: string }; categoryName?: string }
   | { id: string; kind: 'transfer'; at: string; tries: number; body: { fromAccountId: string; toAccountId: string; amount: string; amountTo?: string; description?: string; date?: string }; fromCurrency: string; toCurrency: string }
   | { id: string; kind: 'category'; tmpCatId: string; at: string; tries: number; body: { name: string; type: 'income' | 'expense'; parentId: string | null } }
-  | { id: string; kind: 'catdel'; catId: string; name: string; at: string; tries: number }
+  | { id: string; kind: 'catdel'; catId: string; name: string; moveTo?: string; at: string; tries: number }
   | { id: string; kind: 'catmove'; catId: string; at: string; tries: number; parentId?: string | null; name?: string }
   | { id: string; kind: 'filedel'; txId: string; fileId: number; at: string; tries: number };
 export interface EditBody { description?: string; date?: string; categoryId?: string; amount?: string; time?: string; day?: string }
@@ -90,7 +90,7 @@ async function send(op: Op): Promise<string | undefined> {
       return;
     }
     case 'catdel': {
-      await api('DELETE', '/talko/categories/' + encodeURIComponent(realIdOf(op.catId)) + '?clientId=' + op.id);
+      await api('DELETE', '/talko/categories/' + encodeURIComponent(realIdOf(op.catId)) + '?clientId=' + op.id + (op.moveTo ? '&moveTo=' + encodeURIComponent(realIdOf(op.moveTo)) : ''));
       return;
     }
     case 'filedel': await api('DELETE', '/talko/transactions/' + encodeURIComponent(op.txId) + '/files/' + op.fileId); return;
