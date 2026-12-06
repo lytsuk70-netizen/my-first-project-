@@ -12,7 +12,7 @@ import { money, normalizeAmountInput, todayISO } from '../money';
 import * as FQ from '../fileQueue';
 import * as SY from '../talkoSync';
 import * as US from '../usage';
-import { CatIcon, viewBoxOf, setLook, renameLook, lookColor, PALETTE as CAT_PALETTE } from '../catIcons';
+import { CatIcon, viewBoxOf, iconFromPhoto, setLook, renameLook, lookColor, PALETTE as CAT_PALETTE } from '../catIcons';
 import { loadPhoto, detectCorners, cropToPage, pagesToPdf, bytesToBase64, type ScanPage, type Pt } from '../scan';
 import type { Op } from '../talkoSync';
 // the same voice parser as the server, run on the phone: no waiting for the server or TALKO
@@ -1970,20 +1970,20 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
   const isFolder = !!cat && own.some((k) => k.parentId === cat.id);
   const startFolder = cat ? (cat.parentId && folderList.some((f) => f.id === cat.parentId) ? cat.parentId : '') : (folderIn ?? '');
   const [name, setName] = useState(cat?.name ?? '');
-  const [icon, setIcon] = useState<null | { w: number; h: number; d: string; c: string }>(null);
+  const [icon, setIcon] = useState<null | { w: number; h: number; d: string; c: string; img?: undefined } | { img: string; w?: undefined; h?: undefined; d?: undefined; c?: undefined }>(null);
   const [color, setColor] = useState<string | null>(null);
   const [fold, setFold] = useState<string>(startFolder);
   const [page, setPage] = useState<null | 'icons' | 'colors'>(null);
-  const curColor = color ?? icon?.c ?? (cat ? lookColor(cat.name, type) : MAGENTA_STAR);
+  const curColor = color ?? (icon && !icon.img ? icon.c : undefined) ?? (cat ? lookColor(cat.name, type) : MAGENTA_STAR);
   const dup = name.trim() && own.some((c) => c.id !== cat?.id && c.name.toLowerCase().trim() === name.toLowerCase().trim());
   function save() {
     const nm = name.trim(); if (!nm || dup) return;
-    const look = icon ? { w: icon.w, h: icon.h, d: icon.d, c: color ?? icon.c } : color ? { c: color } : null;
+    const look = icon?.img ? { img: icon.img, w: undefined, h: undefined, d: undefined } : icon ? { w: icon.w, h: icon.h, d: icon.d, c: color ?? icon.c, img: undefined } : color ? { c: color } : null;
     if (!cat) {
       const tmp = 'tmp-cat-' + SY.uid();
       enqueue({ id: SY.uid(), kind: 'category', tmpCatId: tmp, at: new Date().toISOString(), tries: 0, body: { name: nm, type, parentId: fold || root?.id || null } });
       // a new category gets the icon it was given; without one — a star in its colour, like «Деньги ОК»
-      setLook(nm, look?.d ? look : { ...STAR, c: color ?? MAGENTA_STAR });
+      setLook(nm, look?.d || look?.img ? look : { ...STAR, c: color ?? MAGENTA_STAR });
       toast(`Статтю «${nm}» додано`); onClose(); return;
     }
     const renamed = nm !== cat.name;
@@ -1993,8 +1993,10 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
     if (renamed || parentChanged) enqueue({ id: SY.uid(), kind: 'catmove', catId: cat.id, ...(parentChanged ? { parentId: fold || root?.id || null } : {}), ...(renamed ? { name: nm } : {}), at: new Date().toISOString(), tries: 0 });
     toast('Збережено'); onClose();
   }
-  const preview = icon
-    ? <svg viewBox={viewBoxOf(icon.w, icon.h, icon.d)} width={26} height={26} fill={curColor}><path d={icon.d} /></svg>
+  const preview = icon?.img
+    ? <img src={icon.img} alt="" width={30} height={30} style={{ objectFit: 'contain' }} />
+    : icon
+    ? <svg viewBox={viewBoxOf(icon.w!, icon.h!, icon.d!)} width={26} height={26} fill={curColor}><path d={icon.d} /></svg>
     : cat ? <span style={{ display: 'inline-block', width: 30, height: 30 }}><CatEmoji name={cat.name} type={type} folder={isFolder} size={30} /></span>
     : <svg viewBox={`0 0 ${STAR.w} ${STAR.h}`} width={26} height={26} fill={curColor}><path d={STAR.d} /></svg>;
   return (
@@ -2029,7 +2031,9 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
 const MAGENTA_STAR = '#a3437f';
 
 /** Icon library by sections (Основні, Бізнес, Дім, Діти, Тварини…), loaded on first use and then kept for offline. */
-function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose: () => void; onPick: (ic: { w: number; h: number; d: string; c: string }) => void }) {
+function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose: () => void; onPick: (ic: { w: number; h: number; d: string; c: string } | { img: string }) => void }) {
+  const [photo, setPhoto] = useState<null | { file: File; img: string | null; bg: boolean }>(null);
+  async function make(file: File, bg: boolean) { setPhoto({ file, img: null, bg }); try { setPhoto({ file, img: await iconFromPhoto(file, bg), bg }); } catch { setPhoto(null); alert('Не вдалося відкрити фото'); } }
   const [lib, setLib] = useState<null | Array<{ name: string; icons: Array<{ k: string; w: number; h: number; d: string; c: string }> }>>(null);
   const [err, setErr] = useState(false);
   const [group, setGroup] = useState<number | null>(null);
@@ -2039,6 +2043,21 @@ function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose
     <div className="m-hist">
       <div className="m-picker-top"><button onClick={() => (g ? setGroup(null) : onClose())}>‹</button><b>{g ? g.name : 'Іконки'}</b><span /></div>
       {!lib && <div className="faint" style={{ padding: 16, textAlign: 'center' }}>{err ? 'Іконки завантажаться, коли буде інтернет.' : 'Завантажую…'}</div>}
+      {!g && (
+        <label className="m-photobtn">📷 Своє фото чи зображення
+          <input type="file" accept="image/*" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void make(f, true); }} />
+        </label>
+      )}
+      {photo && (
+        <div className="m-fold-ov" onClick={() => setPhoto(null)}>
+          <div className="m-fold m-joinbox" onClick={(e) => e.stopPropagation()}>
+            <div className="m-fold-h">Свій значок</div>
+            <div className="m-photoprev">{photo.img ? <><img src={photo.img} alt="" width={96} height={96} /><img src={photo.img} alt="" width={44} height={44} /></> : 'Опрацьовую…'}</div>
+            <label className="m-photobg"><input type="checkbox" checked={photo.bg} onChange={(e) => void make(photo.file, e.target.checked)} /> Прибрати фон</label>
+            <div className="m-joinbtns"><button onClick={() => setPhoto(null)}>Скасувати</button><button disabled={!photo.img} onClick={() => photo.img && onPick({ img: photo.img })}>Готово</button></div>
+          </div>
+        </div>
+      )}
       {lib && !g && (
         <div className="m-iconlist">
           {lib.map((x, i) => <button key={x.name} onClick={() => setGroup(i)}><span>{x.name}</span><i>›</i></button>)}

@@ -109,7 +109,7 @@ const IMG_SCALE: Record<string, number> = { '/cat/zeekr.png': 1.2, '/cat/audi.pn
  * Icons and colours the owner picked on the «Статті» screen (Юрій, 06.12), kept on the phone by category name.
  * The glyph's shape is stored with it, so the icon library is not needed to draw it.
  */
-export interface CatLook { w?: number; h?: number; d?: string; c?: string }
+export interface CatLook { w?: number; h?: number; d?: string; c?: string; img?: string }
 const LOOK_KEY = 'gok.catlook';
 let looks: Record<string, CatLook> = (() => { try { return JSON.parse(localStorage.getItem(LOOK_KEY) ?? '{}'); } catch { return {}; } })();
 export function getLook(name: string): CatLook | undefined { return looks[norm(name)]; }
@@ -134,6 +134,7 @@ function PathGlyph({ w, h, d, color, size }: { w: number; h: number; d: string; 
 
 export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
   const look = getLook(name);
+  if (look?.img) return <img src={look.img} alt="" width={size} height={size} style={{ display: 'block', objectFit: 'contain', width: size, height: size }} />;
   if (look?.d && look.w && look.h) {
     const color = look.c ?? TEAL;
     if (!folder) return <PathGlyph w={look.w} h={look.h} d={look.d} color={color} size={size} />;
@@ -163,4 +164,56 @@ export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?
       </span>
     </span>
   );
+}
+
+/**
+ * A photo made into a category icon on the phone (Юрій, 06.12): the background is taken away from the edges
+ * inwards (pixels close to the border colour), the picture is trimmed to what is left and squared, 160 px PNG.
+ */
+export async function iconFromPhoto(file: Blob, removeBg: boolean): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
+    const W = 320, scale = Math.min(1, W / Math.max(img.naturalWidth, img.naturalHeight));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale)), h = Math.max(1, Math.round(img.naturalHeight * scale));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d', { willReadFrequently: true })!;
+    cx.drawImage(img, 0, 0, w, h);
+    const data = cx.getImageData(0, 0, w, h); const px = data.data;
+    if (removeBg) {
+      // background colour = average of the border
+      let r = 0, g = 0, b = 0, n = 0;
+      const add = (i: number) => { r += px[i]; g += px[i + 1]; b += px[i + 2]; n++; };
+      for (let x = 0; x < w; x++) { add(x * 4); add(((h - 1) * w + x) * 4); }
+      for (let y = 0; y < h; y++) { add(y * w * 4); add((y * w + w - 1) * 4); }
+      r /= n; g /= n; b /= n;
+      const near = (i: number) => { const dr = px[i] - r, dg = px[i + 1] - g, db = px[i + 2] - b; return dr * dr + dg * dg + db * db < 60 * 60; };
+      const seen = new Uint8Array(w * h); const stack: number[] = [];
+      const push = (p: number) => { if (!seen[p] && near(p * 4)) { seen[p] = 1; stack.push(p); } };
+      for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+      for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+      while (stack.length) {
+        const p = stack.pop()!; px[p * 4 + 3] = 0;
+        const x = p % w, y = (p - x) / w;
+        if (x > 0) push(p - 1); if (x < w - 1) push(p + 1); if (y > 0) push(p - w); if (y < h - 1) push(p + w);
+      }
+      // soften the cut edge a little
+      for (let p = 0; p < w * h; p++) {
+        if (seen[p]) continue;
+        const x = p % w, y = (p - x) / w;
+        if ((x > 0 && seen[p - 1]) || (x < w - 1 && seen[p + 1]) || (y > 0 && seen[p - w]) || (y < h - 1 && seen[p + w])) px[p * 4 + 3] = Math.min(px[p * 4 + 3], 150);
+      }
+      cx.putImageData(data, 0, 0);
+    }
+    // trim to what is visible
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
+    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, side = Math.max(bw, bh);
+    const out = document.createElement('canvas'); const S = 160; out.width = S; out.height = S;
+    const ox = out.getContext('2d')!; ox.imageSmoothingQuality = 'high';
+    const k = (S * 0.94) / side;
+    ox.drawImage(cv, x0, y0, bw, bh, (S - bw * k) / 2, (S - bh * k) / 2, bw * k, bh * k);
+    return out.toDataURL('image/png');
+  } finally { URL.revokeObjectURL(url); }
 }

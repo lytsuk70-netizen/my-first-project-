@@ -473,3 +473,8 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-iconlist button { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; color: #fff; font-size: 16px; padding: 11px 14px; border-bottom: 1px solid #2c2c30; }
 .m-icongrid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px 4px; padding: 8px 2px; align-content: start; }
 .m-icongrid button { background: none; border: 0; display: grid; place-items: center; padding: 4px; }
+.m-photobtn { position: relative; display: block; background: #1c1c1e; color: #4a9eff; border-radius: 10px; padding: 12px 14px; font-size: 16px; text-align: center; }
+.m-photobtn input { position: absolute; inset: 0; opacity: 0; width: 100%; }
+.m-photoprev { display: flex; align-items: center; justify-content: center; gap: 24px; min-height: 110px; padding: 10px; color: #8e8e93;
+  background-image: linear-gradient(45deg, #2a2a2c 25%, transparent 25%, transparent 75%, #2a2a2c 75%), linear-gradient(45deg, #2a2a2c 25%, transparent 25%, transparent 75%, #2a2a2c 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+.m-photobg { display: flex; align-items: center; gap: 8px; padding: 6px 16px; color: #fff; font-size: 15px; }
