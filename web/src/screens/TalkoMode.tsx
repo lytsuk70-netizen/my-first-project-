@@ -1701,6 +1701,53 @@ function TReports() {
 
 // ---------- dictation ----------
 
+/**
+ * Speech recognition that does not stop at the first pause (Юрій, 06.12: «не все розпізнає»).
+ * iOS ends a recognition session after a short silence and cuts the phrase: here a new session starts
+ * by itself and the text keeps growing until the user taps stop or stays silent for a few seconds.
+ * Several variants are asked for; `pick` chooses the one that best fits known names (categories, accounts).
+ */
+function startDictation(lang: string, h: { onText: (t: string) => void; onEnd: () => void; onError?: (e: string) => void; pick?: (alts: string[]) => string; silenceMs?: number }) {
+  const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+  let stopped = false, committed = '', session = '', rec: any = null, silence = 0, restarts = 0;
+  const started = Date.now();
+  const emit = () => h.onText((committed + ' ' + session).replace(/\s+/g, ' ').trim());
+  const finish = () => { if (stopped) return; stopped = true; window.clearTimeout(silence); try { rec?.stop(); } catch { /* */ } };
+  const armSilence = () => { window.clearTimeout(silence); silence = window.setTimeout(finish, h.silenceMs ?? 3500); };
+  const begin = () => {
+    rec = new SR();
+    rec.lang = lang === 'en' ? 'en-US' : 'uk-UA'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 5;
+    session = '';
+    rec.onresult = (e: any) => {
+      session = Array.from(e.results).map((r: any) => { const alts = Array.from(r).map((a: any) => String(a.transcript ?? '').trim()).filter(Boolean); return h.pick && alts.length > 1 ? h.pick(alts) : alts[0] ?? ''; }).join(' ');
+      emit(); armSilence();
+    };
+    rec.onerror = (e: any) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { stopped = true; h.onError?.(e.error); } else if (e.error !== 'no-speech' && e.error !== 'aborted') h.onError?.(e.error); };
+    rec.onend = () => {
+      committed = (committed + ' ' + session).trim(); session = '';
+      if (!stopped && restarts < 20 && Date.now() - started < 90_000) { restarts++; try { begin(); return; } catch { /* fall through */ } }
+      stopped = true; window.clearTimeout(silence); h.onEnd();
+    };
+    rec.start();
+  };
+  begin(); armSilence();
+  window.clearTimeout(silence); silence = window.setTimeout(finish, 8000); // nothing said at all → stop after 8 s
+  return { stop: finish, abort: () => { stopped = true; window.clearTimeout(silence); try { rec?.abort(); } catch { /* */ } } };
+}
+/** Of several heard variants, the one with most words that match the user's categories / accounts (and numbers). */
+function bestAlt(names: string[]) {
+  const known = new Set(names.flatMap((n) => n.toLowerCase().split(/[^\p{L}\d]+/u)).filter((w) => w.length > 2));
+  return (alts: string[]) => {
+    let best = alts[0], score = -1;
+    alts.forEach((a, i) => {
+      const words = a.toLowerCase().split(/[^\p{L}\d]+/u);
+      const sc = words.filter((w) => known.has(w)).length * 2 + (/\d/.test(a) ? 1 : 0) - i * 0.1;
+      if (sc > score) { score = sc; best = a; }
+    });
+    return best;
+  };
+}
+
 /** 🎤 next to a comment field: tap and speak, the words are added to the text (Ukrainian). */
 function MicButton({ value, onChange, auto }: { value: string; onChange: (v: string) => void; auto?: boolean }) {
   const { lang } = useT();
@@ -1712,16 +1759,13 @@ function MicButton({ value, onChange, auto }: { value: string; onChange: (v: str
   function start() {
     if (!SR) { toast('Диктування тут недоступне — натисніть 🎤 на клавіатурі телефона'); return; }
     try {
-      const r = new SR(); r.lang = lang === 'en' ? 'en-US' : 'uk-UA'; r.interimResults = true; r.continuous = false;
       base.current = value.trim();
-      r.onresult = (e: any) => {
-        const said = Array.from(e.results).map((x: any) => x[0].transcript).join(' ').trim();
-        const txt = (base.current ? base.current + ' ' : '') + said;
-        onChange(txt.charAt(0).toUpperCase() + txt.slice(1));
-      };
-      r.onend = () => setOn(false);
-      r.onerror = (e: any) => { setOn(false); if (e.error === 'not-allowed') toast('Дозвольте мікрофон для застосунку в налаштуваннях', true); };
-      rec.current = r; r.start(); setOn(true);
+      rec.current = startDictation(lang, {
+        onText: (said) => { const txt = (base.current ? base.current + ' ' : '') + said; onChange(txt.charAt(0).toUpperCase() + txt.slice(1)); },
+        onEnd: () => setOn(false),
+        onError: (e) => { setOn(false); if (e === 'not-allowed' || e === 'service-not-allowed') toast('Дозвольте мікрофон для застосунку в налаштуваннях', true); },
+      });
+      setOn(true);
     } catch { setOn(false); }
   }
   const stop = () => { try { rec.current?.stop(); } catch { /* */ } setOn(false); };
@@ -1764,11 +1808,13 @@ function TVoice({ defaultType, onClose, onDraft }: { defaultType: 'income' | 'ex
   }
   function listen() {
     if (!SR) { setError(t.voiceUnsupported); return; }
-    const rec = new SR(); rec.lang = lang === 'en' ? 'en-US' : 'uk-UA'; rec.interimResults = true;
-    rec.onresult = (e: any) => { const p = Array.from(e.results).map((x: any) => x[0].transcript).join(' '); setText(p); };
-    rec.onend = () => setListening(false);
-    rec.onerror = (e: any) => { setListening(false); if (e.error !== 'no-speech' && e.error !== 'aborted') setError(e.error); };
-    recRef.current = rec; rec.start(); setListening(true);
+    recRef.current = startDictation(lang, {
+      onText: setText,
+      onEnd: () => setListening(false),
+      onError: (e) => { setListening(false); setError(e === 'not-allowed' || e === 'service-not-allowed' ? 'Дозвольте мікрофон для застосунку в налаштуваннях' : e); },
+      pick: bestAlt([...accounts.map((a) => a.name), ...categories.map((c) => c.name)]),
+    });
+    setListening(true);
   }
   useEffect(() => { if (SR) listen(); return () => recRef.current?.abort?.(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (draft) return <TxSheet title={t.checkAndConfirm} type={draft.type ?? defaultType} amount={draft.amount ?? ''} accountId={draft.accountId ?? ''} categoryId={draft.categoryId ?? ''} comment={draft.comment} onClose={onClose} />;

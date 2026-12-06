@@ -2,7 +2,7 @@
  * Voice command interpreter: turns a phrase into an intent the app can execute.
  * It never changes data by itself — transactions and transfers come back as drafts to confirm.
  */
-import { ACCOUNT_ALIASES, extractAmounts, matchCategory, norm, parseVoice, translit, words, type Draft, type ParseAccount, type ParseCategory } from './parser.js';
+import { ACCOUNT_ALIASES, extractAmounts, matchCategory, norm, parseVoice, spokenNumbers, translit, words, type Draft, type ParseAccount, type ParseCategory } from './parser.js';
 
 export type NavTarget = 'expense' | 'income' | 'accounts' | 'transfers' | 'feed' | 'reports' | 'categories' | 'projects' | 'rates' | 'inbox' | 'settings' | 'integrations';
 export type Period = 'today' | 'yesterday' | 'week' | 'month' | 'prevMonth' | 'year';
@@ -69,6 +69,7 @@ export function accountMentions(text: string, accounts: ParseAccount[]) {
 }
 
 export function interpret(text: string, accounts: ParseAccount[], categories: ParseCategory[], opts: { lang?: 'uk' | 'en'; defaultType?: 'income' | 'expense' } = {}): Command {
+  text = spokenNumbers(text);
   const en = opts.lang === 'en';
   const q = (uk: string, e: string) => (en ? e : uk);
   const toks = words(text);

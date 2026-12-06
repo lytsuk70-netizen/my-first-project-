@@ -277,6 +277,12 @@ export function parseVoice(
   if (!type && catMatch.id) type = categories.find((c) => c.id === catMatch.id)!.type;
   if (!type) type = opts.defaultType ?? null;
   if (type && !catMatch.id) catMatch = matchCategory(text, categories, type);
+  // «ремонт 5000 дім»: «дім» is the account here, not the folder «Дім» — try again without the account's words
+  if (!catMatch.id && accMatch.usedTokens.size) {
+    const rest = words(text).filter((t) => !accMatch.usedTokens.has(t)).join(' ');
+    const again = matchCategory(rest, categories, type);
+    if (again.id) catMatch = { ...again, usedTokens: again.usedTokens };
+  }
 
   // account
   let accountId: string | null = null;
@@ -473,4 +479,31 @@ export function parseSms(
 /** Splits a pasted block containing several SMS into separate messages. */
 export function splitMessages(block: string): string[] {
   return block.split(/\n\s*\n|\r\n\s*\r\n/).map((s) => s.trim()).filter((s) => s.length > 3);
+}
+
+/** Spoken numbers to digits: «двісті п'ятдесят» → «250», «дві тисячі триста» → «2300» (speech recognition often writes words). */
+const NUM_WORDS: Record<string, number> = {
+  'нуль': 0, 'один': 1, 'одна': 1, 'одну': 1, 'одне': 1, 'два': 2, 'дві': 2, 'три': 3, 'чотири': 4, "п'ять": 5, 'шість': 6, 'сім': 7, 'вісім': 8, "дев'ять": 9,
+  'десять': 10, 'одинадцять': 11, 'дванадцять': 12, 'тринадцять': 13, 'чотирнадцять': 14, "п'ятнадцять": 15, 'шістнадцять': 16, 'сімнадцять': 17, 'вісімнадцять': 18, "дев'ятнадцять": 19,
+  'двадцять': 20, 'тридцять': 30, 'сорок': 40, "п'ятдесят": 50, 'шістдесят': 60, 'сімдесят': 70, 'вісімдесят': 80, "дев'яносто": 90,
+  'сто': 100, 'двісті': 200, 'триста': 300, 'чотириста': 400, "п'ятсот": 500, 'шістсот': 600, 'сімсот': 700, 'вісімсот': 800, "дев'ятсот": 900,
+};
+const NUM_MULT: Record<string, number> = { 'тисяча': 1000, 'тисячі': 1000, 'тисяч': 1000, 'тисячу': 1000, 'тис': 1000, 'мільйон': 1e6, 'мільйона': 1e6, 'мільйонів': 1e6 };
+export function spokenNumbers(text: string): string {
+  const parts = text.replace(/[’ʼ`]/g, "'").split(/(\s+)/);
+  const out: string[] = [];
+  let total = 0, cur = 0, inNum = false, pending: string[] = [];
+  const flush = () => { if (inNum) { out.push(String(total + cur)); } else out.push(...pending); total = 0; cur = 0; inNum = false; pending = []; };
+  for (const p of parts) {
+    if (/^\s+$/.test(p)) { if (inNum) continue; out.push(p); continue; }
+    const w = p.toLowerCase().replace(/[.,!?]+$/, '');
+    const digits = /^\d+$/.test(w) ? Number(w) : null;
+    if (w in NUM_WORDS) { cur += NUM_WORDS[w]; inNum = true; continue; }
+    if (w === 'півтори' || w === 'півтора') { cur += 1.5; inNum = true; continue; }
+    if (w in NUM_MULT && (inNum || digits === null)) { if (!inNum) cur = 1; total += (cur || 1) * NUM_MULT[w]; cur = 0; inNum = true; continue; }
+    if (inNum) { out.push(String(total + cur)); out.push(' '); total = 0; cur = 0; inNum = false; }
+    out.push(p);
+  }
+  flush();
+  return out.join('');
 }
