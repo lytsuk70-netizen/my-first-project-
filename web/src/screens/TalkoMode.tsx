@@ -12,7 +12,7 @@ import { money, normalizeAmountInput, todayISO } from '../money';
 import * as FQ from '../fileQueue';
 import * as SY from '../talkoSync';
 import * as US from '../usage';
-import { CatIcon } from '../catIcons';
+import { CatIcon, setLook, renameLook, lookColor, PALETTE as CAT_PALETTE } from '../catIcons';
 import { loadPhoto, detectCorners, cropToPage, pagesToPdf, bytesToBase64, type ScanPage, type Pt } from '../scan';
 import type { Op } from '../talkoSync';
 // the same voice parser as the server, run on the phone: no waiting for the server or TALKO
@@ -67,7 +67,7 @@ function applyCatOps(cats: TCategory[], ops: Op[]): TCategory[] {
   for (const op of ops) {
     if (op.kind === 'category' && !out.some((c) => c.id === op.tmpCatId || c.id === SY.realIdOf(op.tmpCatId)))
       out = [...out, { id: op.tmpCatId, name: op.body.name, type: op.body.type, parentId: op.body.parentId }];
-    if (op.kind === 'catmove') out = out.map((c) => (c.id === op.catId || c.id === SY.realIdOf(op.catId) ? { ...c, parentId: op.parentId } : c));
+    if (op.kind === 'catmove') out = out.map((c) => (c.id === op.catId || c.id === SY.realIdOf(op.catId) ? { ...c, ...(op.parentId !== undefined ? { parentId: op.parentId } : {}), ...(op.name ? { name: op.name } : {}) } : c));
   }
   return out;
 }
@@ -115,6 +115,8 @@ export function TalkoShell() {
   const catKey = data.categories.map((c) => c.id + ':' + (c.parentId ?? '')).join(',');
   const order = useMemo(() => ({ a: US.sortAccounts(data.accounts).map((a) => a.id), c: US.sortCategories(data.categories).map((c) => c.id) }),
     [usageVer, accKey, catKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the icon library of the «Статті» screen is fetched once in the background, so it opens offline too
+  useEffect(() => { const t = window.setTimeout(() => { if (navigator.onLine) import('../iconLib').catch(() => {}); }, 15000); return () => window.clearTimeout(t); }, []);
   useEffect(() => SY.subscribe((e) => {
     setOutbox([...SY.ops()]); setSyncErr(SY.syncError());
     if (e.type === 'done') {
@@ -122,11 +124,11 @@ export function TalkoShell() {
       setData((d) => ({ ...d, accounts: applyDeltas(d.accounts, opDeltas(e.op)) }));
     }
     if (e.type === 'done' && e.op.kind === 'category' && e.realId) {
-      rememberFolder(e.realId);
+      if (folderIds([]).has((e.op as any).tmpCatId)) rememberFolder(e.realId);
       // put the real id in place of the temporary one so nothing jumps
       setData((d) => ({ ...d, categories: d.categories.some((c) => c.id === e.realId) ? d.categories : [...d.categories, { id: e.realId!, name: (e.op as any).body.name, type: (e.op as any).body.type, parentId: (e.op as any).body.parentId ? SY.realIdOf((e.op as any).body.parentId) : null }] }));
     }
-    if (e.type === 'done' && e.op.kind === 'catmove') setData((d) => ({ ...d, categories: d.categories.map((c) => (c.id === SY.realIdOf((e.op as any).catId) ? { ...c, parentId: (e.op as any).parentId ? SY.realIdOf((e.op as any).parentId) : null } : c)) }));
+    if (e.type === 'done' && e.op.kind === 'catmove') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.map((c) => (c.id === SY.realIdOf(o.catId) ? { ...c, ...(o.parentId !== undefined ? { parentId: o.parentId ? SY.realIdOf(o.parentId) : null } : {}), ...(o.name ? { name: o.name } : {}) } : c)) })); }
     if (e.type === 'failed') toast('TALKO не прийняв зміну: ' + e.message, true);
     if (e.type !== 'change' && !SY.ops().length) {
       window.clearTimeout(refreshTimer.current);
@@ -1787,9 +1789,227 @@ function TVoice({ defaultType, onClose, onDraft }: { defaultType: 'income' | 'ex
 
 // ---------- menu ----------
 
+// ---------- «Статті»: categories with folders, like «Деньги ОК» (Юрій, 06.12) ----------
+
+const STAR = { w: 576, h: 512, d: 'M316.9 18C311.6 7 300.4 0 288.1 0s-23.4 7-28.8 18L195 150.3 51.4 171.5c-12 1.8-22 10.2-25.7 21.7s-.7 24.2 7.9 32.7L137.8 329 113.2 474.7c-2 12 3 24.2 12.9 31.3s23 8 33.8 2.3l128.3-68.5 128.3 68.5c10.8 5.7 23.9 4.9 33.8-2.3s14.9-19.3 12.9-31.3L438.5 329 542.7 225.9c8.6-8.5 11.7-21.2 7.9-32.7s-13.7-19.9-25.7-21.7L381.2 150.3 316.9 18z' };
+
+/** The grid of the «Статті» screen: loose categories and folders; a folder opens over the grid. */
+function TCategories({ onClose }: { onClose: () => void }) {
+  const { categories, enqueue, toast } = useTalko();
+  const [type, setType] = useState<'income' | 'expense'>('expense');
+  const [editMode, setEditMode] = useState(false);
+  const [folder, setFolder] = useState<string | null>(null);
+  const [form, setForm] = useState<null | { id?: string }>(null);
+  const [join, setJoin] = useState<null | { a: string; b: string; name: string }>(null);
+  const [drag, setDrag] = useState<null | { id: string; x: number; y: number }>(null);
+  const hold = useRef<{ t: number; x: number; y: number; id: string } | null>(null);
+  const dropAt = useRef(0);
+  const shown = categories.filter(shownCat);
+  const folders = folderIds(shown);
+  const main = mainCategories(categories, type);
+  const grid = main.filter((c) => (!c.parentId || !folders.has(c.parentId) || !main.some((m) => m.id === c.parentId)) && shownCat(c));
+  const kids = folder ? shown.filter((c) => c.parentId === folder) : [];
+  const root = personalRoot(categories, type);
+  const isFolder = (c: TCategory) => folders.has(c.id) && !/пв-?\s*\d/i.test(c.name) && shown.some((k) => k.parentId === c.id);
+  const byId = (id: string) => categories.find((c) => c.id === id);
+
+  // dragging: hold a tile 0.6 s, then move it onto a folder (moves in) or onto another category (makes a folder)
+  useEffect(() => {
+    if (!drag) return;
+    const move = (e: TouchEvent) => { e.preventDefault(); const t = e.touches[0]; if (t) setDrag((d) => (d ? { ...d, x: t.clientX, y: t.clientY } : d)); };
+    const end = (e: TouchEvent) => {
+      const t = e.changedTouches[0];
+      const src = byId(drag.id); setDrag(null); dropAt.current = Date.now();
+      if (!t || !src) return;
+      const el = document.elementFromPoint(t.clientX, t.clientY) as HTMLElement | null;
+      const targetId = el?.closest('[data-cat]')?.getAttribute('data-cat') ?? null;
+      const inPanel = !!el?.closest('.m-fold');
+      if (!targetId) {
+        // dropped outside the open folder: out of the folder
+        if (folder && !inPanel && src.parentId === folder) { enqueue({ id: SY.uid(), kind: 'catmove', catId: src.id, parentId: root?.id ?? null, at: new Date().toISOString(), tries: 0 }); toast(`«${src.name}» — без папки`); }
+        return;
+      }
+      if (targetId === src.id) return;
+      const tgt = byId(targetId); if (!tgt) return;
+      if (isFolder(src)) { toast('Папку не можна покласти в іншу папку', true); return; }
+      if (isFolder(tgt)) { enqueue({ id: SY.uid(), kind: 'catmove', catId: src.id, parentId: tgt.id, at: new Date().toISOString(), tries: 0 }); toast(`«${src.name}» → папка «${tgt.name}»`); return; }
+      setJoin({ a: tgt.id, b: src.id, name: '' });
+    };
+    window.addEventListener('touchmove', move, { passive: false });
+    window.addEventListener('touchend', end); window.addEventListener('touchcancel', end);
+    return () => { window.removeEventListener('touchmove', move); window.removeEventListener('touchend', end); window.removeEventListener('touchcancel', end); };
+  }, [drag?.id, folder]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const touchProps = (id: string) => editMode ? {
+    onTouchStart: (e: React.TouchEvent) => {
+      const t = e.touches[0]; if (!t) return;
+      const h = { t: window.setTimeout(() => { navigator.vibrate?.(15); setDrag({ id, x: h.x, y: h.y }); hold.current = null; }, 600), x: t.clientX, y: t.clientY, id };
+      hold.current = h;
+    },
+    onTouchMove: (e: React.TouchEvent) => {
+      const h = hold.current, t = e.touches[0]; if (!h || !t) return;
+      if (Math.abs(t.clientX - h.x) > 8 || Math.abs(t.clientY - h.y) > 8) { window.clearTimeout(h.t); hold.current = null; } else { h.x = t.clientX; h.y = t.clientY; }
+    },
+    onTouchEnd: () => { if (hold.current) { window.clearTimeout(hold.current.t); hold.current = null; } },
+  } : {};
+
+  function makeFolder() {
+    if (!join || !join.name.trim()) return;
+    const tmp = 'tmp-cat-' + SY.uid();
+    rememberFolder(tmp);
+    enqueue({ id: SY.uid(), kind: 'category', tmpCatId: tmp, at: new Date().toISOString(), tries: 0, body: { name: join.name.trim(), type, parentId: null } });
+    for (const id of [join.a, join.b]) enqueue({ id: SY.uid(), kind: 'catmove', catId: id, parentId: tmp, at: new Date().toISOString(), tries: 0 });
+    toast(`Папку «${join.name.trim()}» створено`); setJoin(null);
+  }
+
+  const tile = (c: TCategory) => (
+    <button key={c.id} data-cat={c.id} className={'m-cat' + (drag?.id === c.id ? ' dragging' : '')} onContextMenu={(e) => e.preventDefault()} {...touchProps(c.id)}
+      onClick={() => { if (drag || Date.now() - dropAt.current < 500) return; if (isFolder(c) && c.id !== folder) { setFolder(c.id); return; } setForm({ id: c.id }); }}>
+      <span className="ic"><CatEmoji name={c.name} type={type} folder={isFolder(c)} size={44} /></span>
+      <span className={'lbl' + (editMode ? ' red' : '')}>{c.name.replace(/^Витрати\s+/i, '')}</span>
+    </button>
+  );
+  const dragged = drag ? byId(drag.id) : null;
+  return (
+    <div className="m-hist m-catscr">
+      <div className="m-picker-top m-cattop">
+        <button onClick={onClose} aria-label="Назад">‹</button>
+        <b>Статті</b>
+        <span className="m-catbtns">
+          <button className={editMode ? 'on' : ''} onClick={() => setEditMode(!editMode)} aria-label="Змінити">✎</button>
+          <button onClick={() => setForm({})} aria-label="Нова стаття">+</button>
+        </span>
+      </div>
+      <div className="m-seg">
+        <button className={type === 'expense' ? 'on' : ''} onClick={() => { setType('expense'); setFolder(null); }}>Витрати</button>
+        <button className={type === 'income' ? 'on' : ''} onClick={() => { setType('income'); setFolder(null); }}>Доходи</button>
+      </div>
+      <div className="m-catgrid">
+        <div className="m-cats">{grid.map(tile)}</div>
+      </div>
+      {editMode && <div className="m-cathint">Статті можна об'єднувати в папки. Для цього натисніть на статтю, не відпускайте її 1 секунду й перетягніть на іншу статтю чи папку.</div>}
+      {folder && (
+        <div className="m-fold-ov" onClick={() => !drag && setFolder(null)}>
+          <div className="m-fold" onClick={(e) => e.stopPropagation()}>
+            <div className="m-fold-h" onClick={() => setForm({ id: folder })}>{byId(folder)?.name}</div>
+            <div className="m-cats">{kids.map(tile)}</div>
+            {editMode && <div className="m-cathint small">Щоб вийняти статтю з папки, перетягніть її за межі цього вікна.</div>}
+          </div>
+        </div>
+      )}
+      {drag && dragged && <div className="m-dragghost" style={{ left: drag.x, top: drag.y }}><CatEmoji name={dragged.name} type={type} folder={isFolder(dragged)} size={52} /></div>}
+      {join && (
+        <div className="m-fold-ov" onClick={() => setJoin(null)}>
+          <div className="m-fold m-joinbox" onClick={(e) => e.stopPropagation()}>
+            <div className="m-fold-h">Нова папка</div>
+            <div className="faint" style={{ padding: '10px 14px 6px' }}>Покласти «{byId(join.a)?.name}» і «{byId(join.b)?.name}» в нову папку:</div>
+            <div style={{ padding: '0 14px' }}><input className="input" autoFocus placeholder="Назва папки" value={join.name} maxLength={60} onChange={(e) => setJoin({ ...join, name: e.target.value })} /></div>
+            <div className="m-joinbtns"><button onClick={() => setJoin(null)}>Скасувати</button><button disabled={!join.name.trim()} onClick={makeFolder}>Створити</button></div>
+          </div>
+        </div>
+      )}
+      {form && <TCatForm cat={form.id ? byId(form.id) ?? null : null} type={type} folderIn={form.id ? null : folder} onClose={() => setForm(null)} />}
+    </div>
+  );
+}
+
+/** New category or a change of one: name, icon, colour and folder — like «Новая статья» in «Деньги ОК». */
+function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; type: 'income' | 'expense'; folderIn: string | null; onClose: () => void }) {
+  const { categories, enqueue, toast } = useTalko();
+  const shown = categories.filter(shownCat);
+  const folders = folderIds(shown);
+  const root = personalRoot(categories, type);
+  const own = shown.filter((c) => c.type === type);
+  const folderList = own.filter((c) => folders.has(c.id) && c.id !== root?.id && !/^(exp|inc)_/.test(c.id) && !/пв-?\s*\d/i.test(c.name) && own.some((k) => k.parentId === c.id) && c.id !== cat?.id);
+  const isFolder = !!cat && own.some((k) => k.parentId === cat.id);
+  const startFolder = cat ? (cat.parentId && folderList.some((f) => f.id === cat.parentId) ? cat.parentId : '') : (folderIn ?? '');
+  const [name, setName] = useState(cat?.name ?? '');
+  const [icon, setIcon] = useState<null | { w: number; h: number; d: string; c: string }>(null);
+  const [color, setColor] = useState<string | null>(null);
+  const [fold, setFold] = useState<string>(startFolder);
+  const [page, setPage] = useState<null | 'icons' | 'colors'>(null);
+  const curColor = color ?? icon?.c ?? (cat ? lookColor(cat.name, type) : MAGENTA_STAR);
+  const dup = name.trim() && own.some((c) => c.id !== cat?.id && c.name.toLowerCase().trim() === name.toLowerCase().trim());
+  function save() {
+    const nm = name.trim(); if (!nm || dup) return;
+    const look = icon ? { w: icon.w, h: icon.h, d: icon.d, c: color ?? icon.c } : color ? { c: color } : null;
+    if (!cat) {
+      const tmp = 'tmp-cat-' + SY.uid();
+      enqueue({ id: SY.uid(), kind: 'category', tmpCatId: tmp, at: new Date().toISOString(), tries: 0, body: { name: nm, type, parentId: fold || root?.id || null } });
+      // a new category gets the icon it was given; without one — a star in its colour, like «Деньги ОК»
+      setLook(nm, look?.d ? look : { ...STAR, c: color ?? MAGENTA_STAR });
+      toast(`Статтю «${nm}» додано`); onClose(); return;
+    }
+    const renamed = nm !== cat.name;
+    if (renamed) renameLook(cat.name, nm);
+    if (look) setLook(nm, look);
+    const parentChanged = !isFolder && fold !== startFolder;
+    if (renamed || parentChanged) enqueue({ id: SY.uid(), kind: 'catmove', catId: cat.id, ...(parentChanged ? { parentId: fold || root?.id || null } : {}), ...(renamed ? { name: nm } : {}), at: new Date().toISOString(), tries: 0 });
+    toast('Збережено'); onClose();
+  }
+  const preview = icon
+    ? <svg viewBox={`0 0 ${icon.w} ${icon.h}`} width={26} height={26} fill={curColor}><path d={icon.d} /></svg>
+    : cat ? <span style={{ display: 'inline-block', width: 30, height: 30 }}><CatEmoji name={cat.name} type={type} folder={isFolder} size={30} /></span>
+    : <svg viewBox={`0 0 ${STAR.w} ${STAR.h}`} width={26} height={26} fill={curColor}><path d={STAR.d} /></svg>;
+  return (
+    <div className="m-hist m-catform">
+      <div className="m-picker-top m-edtop"><button onClick={onClose}>Скасувати</button><b>{cat ? (isFolder ? 'Папка' : 'Стаття') : 'Нова стаття'}</b><button disabled={!name.trim() || !!dup} onClick={save}>OK</button></div>
+      <div className="m-formgroup">
+        <label className="m-frow"><span>Назва</span><input value={name} maxLength={60} autoFocus={!cat} onChange={(e) => setName(e.target.value)} /></label>
+        <button className="m-frow" onClick={() => setPage('icons')}><span>Іконка</span><span className="m-fval">{preview}<i>›</i></span></button>
+        <button className="m-frow" onClick={() => setPage('colors')}><span>Колір</span><span className="m-fval"><span className="m-dot" style={{ background: curColor }} /><i>›</i></span></button>
+        {!isFolder && folderList.length > 0 && (
+          <label className="m-frow"><span>Папка</span>
+            <select value={fold} onChange={(e) => setFold(e.target.value)}>
+              <option value="">Без папки</option>
+              {folderList.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {dup && <div className="error" style={{ margin: '8px 4px' }}>Стаття з такою назвою вже є.</div>}
+      {page === 'icons' && <TIconPicker color={color} onClose={() => setPage(null)} onPick={(ic) => { setIcon(ic); setPage(null); }} />}
+      {page === 'colors' && (
+        <div className="m-hist">
+          <div className="m-picker-top"><button onClick={() => setPage(null)}>‹</button><b>Кольори</b><span /></div>
+          <div className="m-colors">
+            {CAT_PALETTE.map((c) => <button key={c} className={c === curColor ? 'on' : ''} onClick={() => { setColor(c); setPage(null); }}><svg viewBox={`0 0 ${STAR.w} ${STAR.h}`} width={40} height={40} fill={c}><path d={STAR.d} /></svg></button>)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+const MAGENTA_STAR = '#a3437f';
+
+/** Icon library by sections (Основні, Бізнес, Дім, Діти, Тварини…), loaded on first use and then kept for offline. */
+function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose: () => void; onPick: (ic: { w: number; h: number; d: string; c: string }) => void }) {
+  const [lib, setLib] = useState<null | Array<{ name: string; icons: Array<{ k: string; w: number; h: number; d: string; c: string }> }>>(null);
+  const [err, setErr] = useState(false);
+  const [group, setGroup] = useState<number | null>(null);
+  useEffect(() => { import('../iconLib').then((m) => setLib(m.ICON_GROUPS)).catch(() => setErr(true)); }, []);
+  const g = group !== null && lib ? lib[group] : null;
+  return (
+    <div className="m-hist">
+      <div className="m-picker-top"><button onClick={() => (g ? setGroup(null) : onClose())}>‹</button><b>{g ? g.name : 'Іконки'}</b><span /></div>
+      {!lib && <div className="faint" style={{ padding: 16, textAlign: 'center' }}>{err ? 'Іконки завантажаться, коли буде інтернет.' : 'Завантажую…'}</div>}
+      {lib && !g && (
+        <div className="m-iconlist">
+          {lib.map((x, i) => <button key={x.name} onClick={() => setGroup(i)}><span>{x.name}</span><i>›</i></button>)}
+        </div>
+      )}
+      {g && (
+        <div className="m-icongrid">
+          {g.icons.map((ic) => <button key={ic.k} onClick={() => onPick(ic)}><svg viewBox={`0 0 ${ic.w} ${ic.h}`} width={30} height={30} fill={color ?? ic.c}><path d={ic.d} /></svg></button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TMenu() {
   const { t } = useT();
-  const [screen, setScreen] = useState<null | 'reports' | 'talko' | 'bank'>(null);
+  const [screen, setScreen] = useState<null | 'reports' | 'talko' | 'bank' | 'cats'>(null);
   const [companyName, setCompanyName] = useState('');
   useEffect(() => { get('/talko/status').then((s) => setCompanyName(s.companyName ?? '')).catch(() => {}); }, []);
   return (
@@ -1805,6 +2025,7 @@ function TMenu() {
             <b>{companyName}</b>
           </div>
           <div className="list">
+            <button className="item" onClick={() => setScreen('cats')}><span className="ic">🗂️</span><div className="main"><div className="t1">Статті</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('reports')}><span className="ic">📊</span><div className="main"><div className="t1">{t.reports}</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('talko')}><span className="ic">🔗</span><div className="main"><div className="t1">Підключення TALKO</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Сповіщення Привату з Telegram</div></div>{Icons.chevR}</button>
@@ -1812,6 +2033,7 @@ function TMenu() {
           <button className="btn danger block" style={{ marginTop: 16 }} onClick={async () => { await post('/auth/logout'); try { localStorage.removeItem('gok.me'); } catch { /* ignore */ } location.reload(); }}>{t.logout}</button>
         </>
       )}
+      {screen === 'cats' && <TCategories onClose={() => setScreen(null)} />}
       {screen === 'reports' && <TReports />}
       {screen === 'talko' && <TalkoConnect />}
       {screen === 'bank' && <>

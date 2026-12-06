@@ -73,15 +73,58 @@ const IMAGES: Record<string, string> = { zeekr: '/cat/zeekr.png', 'авто': '/
 /** Extra zoom for pictures (Юрій asked +20% for the cars, 05.12). */
 const IMG_SCALE: Record<string, number> = { '/cat/zeekr.png': 1.2, '/cat/audi.png': 1.2, '/cat/pv3.png': 1.2, '/cat/kafe.png': 1.2, '/cat/g41.png': 1.5 };
 
+/**
+ * Icons and colours the owner picked on the «Статті» screen (Юрій, 06.12), kept on the phone by category name.
+ * The glyph's shape is stored with it, so the icon library is not needed to draw it.
+ */
+export interface CatLook { w?: number; h?: number; d?: string; c?: string }
+const LOOK_KEY = 'gok.catlook';
+let looks: Record<string, CatLook> = (() => { try { return JSON.parse(localStorage.getItem(LOOK_KEY) ?? '{}'); } catch { return {}; } })();
+export function getLook(name: string): CatLook | undefined { return looks[norm(name)]; }
+export function setLook(name: string, look: CatLook | null) {
+  const n = norm(name);
+  if (look) looks = { ...looks, [n]: { ...looks[n], ...look } }; else { const { [n]: _gone, ...rest } = looks; looks = rest; }
+  try { localStorage.setItem(LOOK_KEY, JSON.stringify(looks)); } catch { /* full */ }
+}
+export function renameLook(from: string, to: string) {
+  const a = norm(from), b = norm(to);
+  if (a === b || !looks[a]) return;
+  looks = { ...looks, [b]: looks[a] }; delete looks[a];
+  try { localStorage.setItem(LOOK_KEY, JSON.stringify(looks)); } catch { /* full */ }
+}
+/** The colour a category is drawn in now (its own pick, else the built-in one). */
+export function lookColor(name: string, type?: 'income' | 'expense') { return getLook(name)?.c ?? pick(name, type)[1]; }
+export const PALETTE = [OLIVE, ORANGE, BLUE, MAGENTA, GREEN, PURPLE, TEAL, RED, '#d9b43a', '#5aa9a0', '#7a8a99', '#e07a5f'];
+
+function PathGlyph({ w, h, d, color, size }: { w: number; h: number; d: string; color: string; size: number | string }) {
+  return <svg viewBox={`0 0 ${w} ${h}`} width={size} height={size} fill={color} aria-hidden="true" style={{ display: 'block' }}><path d={d} /></svg>;
+}
+
 export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
+  const look = getLook(name);
+  if (look?.d && look.w && look.h) {
+    const color = look.c ?? TEAL;
+    if (!folder) return <PathGlyph w={look.w} h={look.h} d={look.d} color={color} size={size} />;
+    return (
+      <span style={{ position: 'relative', width: size, height: size, display: 'block' }}>
+        <svg viewBox="0 0 40 40" width={size} height={size} aria-hidden="true" style={{ display: 'block' }}>
+          <path d="M3 8a3 3 0 0 1 3-3h10l3 3.5h15a3 3 0 0 1 3 3V34a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" fill={color} />
+        </svg>
+        <span style={{ position: 'absolute', left: '50%', top: '58%', transform: 'translate(-50%,-50%)' }}>
+          <PathGlyph w={look.w} h={look.h} d={look.d} color="#fff" size={typeof size === 'number' ? Math.round(size * 0.56) : '0.56em'} />
+        </span>
+      </span>
+    );
+  }
   const img = IMAGES[norm(name)];
   if (img) return <img src={img} alt="" width={size} height={size} style={{ display: 'block', objectFit: 'contain', width: size, height: size, transform: IMG_SCALE[img] ? `scale(${IMG_SCALE[img]})` : undefined }} />;
-  const [icon, color] = pick(name, type);
+  const [icon, base] = pick(name, type);
+  const color = look?.c ?? base;
   if (!folder) return <Glyph icon={icon} color={color} size={size} />;
   return (
     <span style={{ position: 'relative', width: size, height: size, display: 'block' }}>
       <svg viewBox="0 0 40 40" width={size} height={size} aria-hidden="true" style={{ display: 'block' }}>
-        <path d="M3 8a3 3 0 0 1 3-3h10l3 3.5h15a3 3 0 0 1 3 3V34a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" fill={MAGENTA} />
+        <path d="M3 8a3 3 0 0 1 3-3h10l3 3.5h15a3 3 0 0 1 3 3V34a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" fill={look?.c ?? MAGENTA} />
       </svg>
       <span style={{ position: 'absolute', left: '50%', top: '58%', transform: 'translate(-50%,-50%)' }}>
         <Glyph icon={icon} color="#fff" size={typeof size === 'number' ? Math.round(size * 0.56) : '0.56em'} />

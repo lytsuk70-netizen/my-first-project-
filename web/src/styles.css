@@ -436,3 +436,40 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-fold-h { background: #2c2c30; color: #fff; text-align: center; font-size: 18px; padding: 10px 12px; }
 .m-fold .m-cats { padding-top: 10px; }
 @keyframes m-fold-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+
+/* «Статті» screen like «Деньги ОК» */
+.m-catscr { gap: 6px; }
+.m-cattop { grid-template-columns: 70px 1fr 70px; }
+.m-catbtns { display: flex; gap: 6px; justify-content: flex-end; }
+.m-catbtns button { width: 32px; height: 32px; border-radius: 50%; font-size: 20px; color: #fff; background: #2c2c30; display: grid; place-items: center; padding: 0; }
+.m-catbtns button.on { color: #ff453a; background: #3a3a3e; }
+.m-cattop > button { font-size: 30px; }
+.m-seg { display: flex; background: #2c2c30; border-radius: 9px; padding: 2px; }
+.m-seg button { flex: 1; border: 0; background: none; color: #fff; padding: 6px; border-radius: 7px; font-size: 14px; }
+.m-seg button.on { background: #636366; }
+.m-catgrid { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 8px; }
+.m-cat .lbl.red { color: #ff453a; }
+.m-cat.dragging { opacity: .3; }
+.m-cathint { background: #c9b53a; color: #111; font-size: 13px; text-align: center; padding: 6px 10px; border-radius: 4px; }
+.m-cathint.small { margin: 10px 12px 0; }
+.m-dragghost { position: fixed; z-index: 80; transform: translate(-50%, -60%); pointer-events: none; filter: drop-shadow(0 4px 8px rgba(0,0,0,.6)); }
+.m-joinbox .input { width: 100%; }
+.m-joinbtns { display: flex; justify-content: flex-end; gap: 18px; padding: 12px 16px 0; }
+.m-joinbtns button { background: none; border: 0; color: #4a9eff; font-size: 17px; }
+.m-joinbtns button:disabled { opacity: .45; }
+.m-catform { z-index: 70; }
+.m-catform .m-hist { z-index: 75; }
+.m-formgroup { background: #1c1c1e; border-radius: 10px; overflow: hidden; margin-top: 6px; }
+.m-frow { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 46px; padding: 0 14px; border: 0; background: none; color: #fff; font-size: 16px; border-bottom: 1px solid #2c2c30; text-align: left; }
+.m-frow:last-child { border-bottom: 0; }
+.m-frow input, .m-frow select { flex: 1; max-width: 62%; background: #2c2c30; border: 1px solid #48484a; color: #fff; border-radius: 6px; padding: 6px 8px; font-size: 16px; }
+.m-fval { display: flex; align-items: center; gap: 10px; }
+.m-fval i, .m-iconlist i { color: #8e8e93; font-style: normal; font-size: 20px; }
+.m-dot { width: 22px; height: 22px; border-radius: 50%; display: inline-block; }
+.m-colors { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; padding: 12px 6px; }
+.m-colors button { background: none; border: 0; border-radius: 10px; padding: 6px; display: grid; place-items: center; }
+.m-colors button.on { background: #3a3a3e; }
+.m-iconlist { flex: 1; overflow-y: auto; background: #1c1c1e; border-radius: 10px; }
+.m-iconlist button { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; color: #fff; font-size: 16px; padding: 11px 14px; border-bottom: 1px solid #2c2c30; }
+.m-icongrid { flex: 1; overflow-y: auto; display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px 4px; padding: 8px 2px; align-content: start; }
+.m-icongrid button { background: none; border: 0; display: grid; place-items: center; padding: 4px; }
