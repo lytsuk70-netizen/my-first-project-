@@ -377,6 +377,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const exp = type === 'expense';
   const amount = /[+\-×÷]/.test(expr) ? (evalExpr(expr) ?? '') : expr;
   const hasAmount = /[1-9]/.test(amount);
+  useEffect(() => { if (!hasAmount) setFolder(null); }, [hasAmount]);
   const press = (k: string) => setExpr((a) => {
     if (k === '⌫') return a.slice(0, -1);
     if (k === '=') return evalExpr(a) ?? a;
@@ -393,8 +394,9 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const shown = chosen && !first.some((a) => a.id === chosen.id) ? [...first.slice(0, PAGE - 1), chosen] : first;
   void page; void setPage;
   const folders = folderIds(categories.filter(shownCat));
-  const cats = folder ? [...categories.filter((c) => c.id === folder), ...categories.filter((c) => c.parentId === folder)] : mainCategories(categories, type).filter((c) => !c.parentId || !folders.has(c.parentId) || !mainCategories(categories, type).some((m) => m.id === c.parentId));
+  const cats = mainCategories(categories, type).filter((c) => !c.parentId || !folders.has(c.parentId) || !mainCategories(categories, type).some((m) => m.id === c.parentId));
   const folderName = folder ? categories.find((c) => c.id === folder)?.name : null;
+  const folderKids = folder ? categories.filter((c) => c.parentId === folder && shownCat(c)) : [];
   const todayTotal = items.filter((x) => x.localDate === todayISO()).reduce((s: Record<string, number>, x: TTx) => ({ ...s, [x.currency]: Math.round(((s[x.currency] ?? 0) + Number(x.amount)) * 100) / 100 }), {});
   const totalTxt = Object.entries(todayTotal).map(([c, v]) => money((v as number).toFixed(2), c)).join(' + ') || money('0', 'UAH');
   const pick = (id: string) => {
@@ -536,14 +538,28 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
       <div className="m-mid">
         {hasAmount ? (
           <div className="m-cats">
-            {folder && <button className="m-cat" onClick={() => setFolder(null)}><span className="ic all">‹</span><span className="lbl">Назад</span></button>}
             {cats.filter(shownCat).map((c) => (
               <button key={c.id} className="m-cat" disabled={busy} onClick={() => pick(c.id)} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onContextMenu={(e) => e.preventDefault()}>
                 <span className="ic"><CatEmoji name={c.name} type={type} folder={folders.has(c.id) && c.id !== folder && !/пв-?\s*\d/i.test(c.name)} size={44} /></span>
                 <span className="lbl">{c.name.replace(/^Витрати\s+/i, '')}</span>
-                {folderName && <span className="sub">{c.id === folder ? 'уся папка' : folderName}</span>}
               </button>
             ))}
+            {/* a folder opens over the grid, like «Деньги ОК»: the grid dims, the folder's icons show under its name */}
+            {folder && (
+              <div className="m-fold-ov" onClick={() => setFolder(null)}>
+                <div className="m-fold" onClick={(e) => e.stopPropagation()}>
+                  <div className="m-fold-h">{folderName}</div>
+                  <div className="m-cats">
+                    {folderKids.map((c) => (
+                      <button key={c.id} className="m-cat" disabled={busy} onClick={() => pick(c.id)} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onContextMenu={(e) => e.preventDefault()}>
+                        <span className="ic"><CatEmoji name={c.name} type={type} size={44} /></span>
+                        <span className="lbl">{c.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
             <div className="m-hint">{busy ? 'Записую в TALKO…' : 'Натисніть статтю — витрата запишеться. Утримайте — додати коментар чи дату.'}</div>
           </div>
         ) : (

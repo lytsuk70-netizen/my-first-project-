@@ -429,3 +429,10 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-edtop button:disabled { opacity: .5; }
 .m-deltr { margin-top: auto; background: none; border: 0; color: #ff453a; font-size: 17px; padding: 16px; }
 .m-trlist .m-sw .m-tr { background: var(--bg, #000); }
+
+/* folder opened over the category grid, like «Деньги ОК» */
+.m-fold-ov { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.62); display: flex; flex-direction: column; justify-content: center; }
+.m-fold { background: #1c1c1e; padding-bottom: 14px; animation: m-fold-in .16s ease-out; }
+.m-fold-h { background: #2c2c30; color: #fff; text-align: center; font-size: 18px; padding: 10px 12px; }
+.m-fold .m-cats { padding-top: 10px; }
+@keyframes m-fold-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }

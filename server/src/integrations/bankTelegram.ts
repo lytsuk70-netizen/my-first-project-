@@ -280,17 +280,37 @@ function resultLine(r: any) {
   return `🔔 ${money0(r.amount)}${r.merchant ? ` — ${r.merchant}` : ''}: на яку статтю?`;
 }
 /**
- * Category buttons: all of the user's own categories (not TALKO's built-in business ones), most used first.
- * Folders that only hold other categories (Особисті витрати, Дім, Сім'я…) are left out; ПВ objects stay.
+ * Category buttons, grouped in folders like «Деньги ОК» (Юрій, 06.12): the loose personal categories, ПВ objects
+ * and folder buttons (📁 Дім, 📁 Сім'я, 📁 Ауді, 📁 Інвестиції). A folder button opens its own categories with «‹ Назад».
+ * TALKO's built-in business categories are left out. Most used first; a folder counts everything inside it.
  * Telegram allows up to 100 buttons.
  */
-async function catKeyboard(userId: string, id: number, cats: any[]) {
+async function catKeyboard(userId: string, id: number, cats: any[], folderId?: string) {
   const own = cats.filter((c: any) => !/^(exp|inc)_/.test(String(c.id)) && !/^відрядження$/i.test(String(c.name).trim()));
-  const parents = new Set(own.map((c: any) => c.parentId).filter(Boolean));
-  const list = own.filter((c: any) => !parents.has(c.id) || /пв-?\s*\d/i.test(c.name));
+  const t = own[0]?.type === 'income' ? 'i' : 'e';
+  const isPv = (c: any) => /пв-?\s*\d/i.test(String(c.name));
+  const roots = new Set(own.filter((c: any) => !c.parentId && /особист/i.test(c.name)).map((c: any) => String(c.id)));
+  const kids = (fid: string) => own.filter((c: any) => String(c.parentId ?? '') === fid);
+  const folders = new Set(own.filter((c: any) => !c.parentId && !roots.has(String(c.id)) && !isPv(c) && kids(String(c.id)).length).map((c: any) => String(c.id)));
   const use = await usage(userId).catch(() => new Map<string, number>());
-  const sorted = list.map((c: any, i: number) => ({ c, i, s: use.get(String(c.id)) ?? 0 })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.c);
-  return { inline_keyboard: chunk(sorted.slice(0, 99).map((c: any) => ({ text: c.name, callback_data: `c:${id}:${String(c.id).slice(0, 40)}` })), 3) };
+  const score = (c: any): number => (use.get(String(c.id)) ?? 0) + (folders.has(String(c.id)) ? kids(String(c.id)).reduce((s, k) => s + score(k), 0) : 0);
+  const sort = (list: any[]) => list.map((c, i) => ({ c, i, s: score(c) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.c);
+  const btn = (c: any) => folders.has(String(c.id))
+    ? { text: '📁 ' + c.name, callback_data: `f:${id}:${t}:${String(c.id).slice(0, 40)}` }
+    : { text: c.name, callback_data: `c:${id}:${String(c.id).slice(0, 40)}` };
+  if (folderId) {
+    const f = own.find((c: any) => String(c.id) === folderId);
+    const list = sort(kids(folderId)).slice(0, 96).map(btn);
+    return { inline_keyboard: [[{ text: `📁 ${f?.name ?? ''}`, callback_data: 'noop' }], ...chunk(list, 3), [{ text: '‹ Назад', callback_data: `b:${id}:${t}` }]] };
+  }
+  const top = own.filter((c: any) => {
+    const pid = String(c.parentId ?? '');
+    if (roots.has(String(c.id))) return false;
+    if (!pid) return true; // folders, ПВ objects and other top-level ones
+    if (roots.has(pid)) return true;
+    return !folders.has(pid) && !own.some((p: any) => String(p.id) === pid); // parent unknown → show loose
+  });
+  return { inline_keyboard: chunk(sort(top).slice(0, 99).map(btn), 3) };
 }
 /** How many times each category was used in TALKO in the last 90 days (also the bot's own entries); kept for 6 hours. */
 const useCache = new Map<string, { at: number; m: Map<string, number> }>();
@@ -469,7 +489,18 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   if (u.callback_query) {
     const q = u.callback_query; const chat = String(q.message?.chat?.id ?? '');
     if (!b.chat_id || chat !== String(b.chat_id)) return;
-    const [, id, cat] = String(q.data ?? '').split(':');
+    const [kind, id, cat, folderArg] = String(q.data ?? '').split(':');
+    // folder buttons only change the keyboard of the same message
+    if (kind === 'f' || kind === 'b' || kind === 'noop') {
+      await botCall(token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
+      if (kind === 'noop') return;
+      const type = cat === 'i' ? 'income' : 'expense';
+      const cats = (await TK.categories(userId).catch(() => [])).filter((c: any) => c.type === type);
+      const fid = kind === 'f' ? cats.find((c: any) => String(c.id).startsWith(folderArg ?? ''))?.id : undefined;
+      const markup = await catKeyboard(userId, Number(id), cats, fid ? String(fid) : undefined);
+      await botCall(token, 'editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: markup }).catch(() => {});
+      return;
+    }
     let text = '';
     try {
       const cats = await TK.categories(userId);
