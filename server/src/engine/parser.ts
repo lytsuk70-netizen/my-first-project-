@@ -507,3 +507,12 @@ export function spokenNumbers(text: string): string {
   flush();
   return out.join('');
 }
+
+/** What iPhone dictation makes of bank names: «mon Bank», «моно банк», «Privat bank» → the app's account words. */
+export function spokenBanks(text: string): string {
+  return text
+    .replace(/(?<![\p{L}])(?:mono?|мон[оа]?)[\s-]*(?:bank|банк)\p{L}*/giu, 'моно')
+    .replace(/(?<![\p{L}])(?:privat|приват)[\s-]*(?:bank|банк)\p{L}*/giu, 'приват')
+    .replace(/(?<![\p{L}])mono(?![\p{L}])/giu, 'моно')
+    .replace(/(?<![\p{L}])privat(?![\p{L}])/giu, 'приват');
+}
