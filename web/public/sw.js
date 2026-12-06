@@ -7,10 +7,10 @@
  * served from the cache only when all of them are there — otherwise a new version could open
  * without its styles (v1 had that bug).
  */
-const CACHE = 'gok-shell-v3';
+const CACHE = 'gok-shell-v4';
 // app icons and the category pictures (public/cat) — kept on the phone so everything shows without internet
 const STATIC = ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/favicon-32.png', '/icon.svg',
-  '/cat/audi.png', '/cat/g41.png', '/cat/kafe.png', '/cat/produkty.png', '/cat/produkty.svg', '/cat/pv3.png', '/cat/tvaryny.png', '/cat/zeekr.png'];
+  '/cat/audi.png', '/cat/g41.png', '/cat/kafe.png', '/cat/produkty.png', '/cat/produkty.svg', '/cat/pv3.png', '/cat/tvaryny.png', '/cat/zeekr.png', '/cat/vidpochynok.png', '/cat/vulytsia.png'];
 
 const assetsOf = (html) => [...new Set(html.match(/\/assets\/[^"'\s)>]+/g) || [])];
 
