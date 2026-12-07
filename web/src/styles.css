@@ -486,3 +486,17 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-fold { background: #1c1c1e; }
 /* icons are just the picture — no circle or grey background behind them (Юрій, 06.12) */
 .item .ic, .cat-btn .ic { border-radius: 0; background: none; width: 40px; height: 40px; font-size: 30px; }
+
+/* «Історія» like the main screen (Юрій, 07.12): same font and icons, the row keeps its own height (62px);
+   the filters scroll with the list, the period total stays on top */
+.m-histbody .m-histtop { margin-bottom: 8px; }
+.m-histbody .m-histsum { position: sticky; top: 0; z-index: 5; margin: 0; border-radius: 0; height: 28px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 4px; }
+.m-histbody .day-head { top: 28px; }
+.m-histbody .item { padding: 4px 6px 5px 12px; gap: 12px; }
+.m-histbody .item .ic { flex: 0 0 44px; width: 44px; height: 40px; display: grid; place-items: center; overflow: visible; font-size: 34px; background: none; border-radius: 0; }
+.m-histbody .item .t1 { font-size: 21px; font-weight: 600; }
+.m-histbody .item .t2 { font-size: 17px; color: var(--text); }
+.m-histbody .item .t3 { font-size: 17px; color: #e070b0; }
+.m-histbody .item .amt { font-size: 21px; align-self: flex-start; }
+.m-histbody .item .amt small { font-size: 17px; margin-top: 2px; color: var(--text-2); }
+.m-histbody .item .amt .amt-acc { font-size: 18px; }
