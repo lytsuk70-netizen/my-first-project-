@@ -277,7 +277,9 @@ function resultLine(r: any) {
   if (r.status === 'saved') return `✅ ${money0(r.amount)} — ${r.categoryName ?? ''}${r.merchant ? ` (${r.merchant})` : ''}`;
   if (r.status === 'dup') return `↩︎ ${money0(r.amount)} вже є в TALKO — дубль не заношу`;
   if (r.status === 'error') return '⚠️ Не вдалося обробити: ' + r.error + '. Платіж чекає в застосунку.';
-  return `🔔 ${money0(r.amount)}${r.merchant ? ` — ${r.merchant}` : ''}: на яку статтю?`;
+  // no payee in the notice: show the bank's own words, so it is clear what the payment is (Юрій, 07.12 «Що за 9 грн»)
+  const what = r.merchant || (r.raw ? String(r.raw).replace(/\s+/g, ' ').trim().slice(0, 140) : '');
+  return `🔔 ${r.type === 'income' ? 'Дохід' : 'Витрата'} ${money0(r.amount)}${what ? ` — ${what}` : ''}: на яку статтю?`;
 }
 /**
  * Category buttons, grouped in folders like «Деньги ОК» (Юрій, 06.12): the loose personal categories, ПВ objects
@@ -310,7 +312,10 @@ async function catKeyboard(userId: string, id: number, cats: any[], folderId?: s
     if (roots.has(pid)) return true;
     return !folders.has(pid) && !own.some((p: any) => String(p.id) === pid); // parent unknown → show loose
   });
-  return { inline_keyboard: chunk(sort(top).slice(0, 99).map(btn), 3) };
+  // the bank's +/− can be misread (Юрій, 07.12: «40 ₴ — Переказ зі своєї» showed income categories): one tap swaps the list
+  const swap = { text: t === 'i' ? '↔️ Це витрата' : '↔️ Це дохід', callback_data: `s:${id}:${t === 'i' ? 'e' : 'i'}` };
+  const move = { text: '🔁 Переказ між моїми', callback_data: `x:${id}` };
+  return { inline_keyboard: [...chunk(sort(top).slice(0, 96).map(btn), 3), [swap, move]] };
 }
 /** How many times each category was used in TALKO in the last 90 days (also the bot's own entries); kept for 6 hours. */
 const useCache = new Map<string, { at: number; m: Map<string, number> }>();
@@ -358,7 +363,7 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
     const r = await save(userId, id, { categoryId, projectName });
     return { status: r.status as string, amount: p.amount, merchant, type, categoryName: cats.find((c: any) => c.id === categoryId)?.name as string | undefined };
   }
-  return { status: 'pending', amount: p.amount, merchant, type, categoryName: undefined as string | undefined, cats: cats.filter((c: any) => c.type === (type ?? 'expense')) };
+  return { status: 'pending', amount: p.amount, merchant, raw: text, type, categoryName: undefined as string | undefined, cats: cats.filter((c: any) => c.type === (type ?? 'expense')) };
 }
 
 /** Writes an inbox item to TALKO (unless the same payment is already there). */
@@ -403,6 +408,17 @@ export async function save(userId: string, id: number, choice: { categoryId: str
     [id, r.id ?? null, choice.categoryId, type, accountId]);
   if (r.id) await pool.query('INSERT INTO talko_tx_time (user_id, talko_id, at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [userId, String(r.id), at]).catch(() => {});
   return { status: 'saved', talkoId: r.id ?? null };
+}
+
+/** Puts Юрій's comment in front of the recorded operation's description: what it was for first, then the payee and the bank's time. */
+async function addComment(userId: string, id: number, comment: string): Promise<string> {
+  const { rows } = await pool.query("SELECT talko_id, merchant, occurred_at FROM bank_inbox WHERE id = $1 AND user_id = $2 AND status = 'saved'", [id, userId]);
+  const it = rows[0];
+  if (!it?.talko_id) return '⚠️ Не знайшов цю операцію в TALKO — коментар не додано.';
+  const c = comment.replace(/\s+/g, ' ').trim().slice(0, 300);
+  const desc = `${c}${it.merchant ? ' — ' + it.merchant : ''} (${kyivTime(new Date(it.occurred_at))})`;
+  try { await TK.editTransaction(userId, String(it.talko_id), { description: desc }); return `✅ Коментар додано: ${c}`; }
+  catch (e: any) { return '⚠️ Коментар не додано: ' + (e?.message ?? e); }
 }
 
 export async function inbox(userId: string) {
@@ -491,10 +507,32 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
     if (!b.chat_id || chat !== String(b.chat_id)) return;
     const [kind, id, cat, folderArg] = String(q.data ?? '').split(':');
     // folder buttons only change the keyboard of the same message
-    if (kind === 'f' || kind === 'b' || kind === 'noop') {
+    if (kind === 'f' || kind === 'b' || kind === 's' || kind === 'x' || kind === 'm' || kind === 'noop') {
       await botCall(token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
       if (kind === 'noop') return;
       const type = cat === 'i' ? 'income' : 'expense';
+      if (kind === 's') {
+        // income ↔ expense: the payment waits with the other type; its text and keyboard change
+        const up = await pool.query("UPDATE bank_inbox SET type = $3 WHERE id = $1 AND user_id = $2 AND status = 'pending' RETURNING amount, merchant, raw", [Number(id), userId, type]);
+        const row = up.rows[0]; if (!row) return;
+        const cats = (await TK.categories(userId).catch(() => [])).filter((c: any) => c.type === type);
+        await botCall(token, 'editMessageText', { chat_id: chat, message_id: q.message.message_id,
+          text: resultLine({ status: 'pending', type, amount: row.amount, merchant: row.merchant, raw: row.raw }), reply_markup: await catKeyboard(userId, Number(id), cats) }).catch(() => {});
+        return;
+      }
+      if (kind === 'x') {
+        // money between Юрій's own cards is a «Переказ», not an expense or income: not written from here
+        await pool.query("UPDATE bank_inbox SET status = 'ignored' WHERE id = $1 AND user_id = $2 AND status = 'pending'", [Number(id), userId]);
+        await botCall(token, 'editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        await botCall(token, 'sendMessage', { chat_id: chat, text: '🔁 Це переказ між вашими рахунками — як витрату чи дохід не записую. Сам переказ внесіть у застосунку (Переказ) або напишіть Claude.' });
+        return;
+      }
+      if (kind === 'm') {
+        // «✍️ Коментар»: the next text from Юрій becomes the comment of this operation
+        await pool.query('UPDATE bank_bots SET await_comment = $2 WHERE user_id = $1', [userId, Number(id)]);
+        await botCall(token, 'sendMessage', { chat_id: chat, text: '✍️ Напишіть коментар — що це було (і від кого / кому).', reply_markup: { force_reply: true } });
+        return;
+      }
       const cats = (await TK.categories(userId).catch(() => [])).filter((c: any) => c.type === type);
       const fid = kind === 'f' ? cats.find((c: any) => String(c.id).startsWith(folderArg ?? ''))?.id : undefined;
       const markup = await catKeyboard(userId, Number(id), cats, fid ? String(fid) : undefined);
@@ -512,7 +550,8 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
     } catch (e: any) { text = '⚠️ Не записано: ' + (e?.message ?? e); }
     await botCall(token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
     await botCall(token, 'editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
-    await botCall(token, 'sendMessage', { chat_id: chat, text });
+    // after the category: a button to add a comment (Юрій, 07.12)
+    await botCall(token, 'sendMessage', { chat_id: chat, text, ...(text.startsWith('✅') ? { reply_markup: { inline_keyboard: [[{ text: '✍️ Додати коментар', callback_data: `m:${id}` }]] } } : {}) });
     return;
   }
   const m = u.message; if (!m) return;
@@ -528,6 +567,13 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   }
   if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
   if (!text) return;
+  // the comment asked for with «✍️ Додати коментар»
+  const wait = (await pool.query('SELECT await_comment FROM bank_bots WHERE user_id = $1', [userId]).catch(() => ({ rows: [] as any[] }))).rows[0]?.await_comment;
+  if (wait && !m.forward_origin && !m.forward_date && !/^\s*[-+]?\d[\d\s.,]*\s*(₴|грн|uah|\$|€)/iu.test(text)) {
+    await pool.query('UPDATE bank_bots SET await_comment = NULL WHERE user_id = $1', [userId]);
+    await botCall(token, 'sendMessage', { chat_id: chat, text: await addComment(userId, Number(wait), text) });
+    return;
+  }
   // a correction of a payment already recorded: «88 Анжеліка», or a reply to «✅ 88 ₴ — Здоров'я…» with the right category (Юрій, 05.12)
   if (text.length <= 60 && !m.forward_origin && !m.forward_date) {
     const fixed = await correctByText(userId, token, chat, text, String(m.reply_to_message?.text ?? ''));
