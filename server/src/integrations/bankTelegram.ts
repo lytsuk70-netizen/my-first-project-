@@ -336,7 +336,8 @@ function countUse(userId: string, categoryId: string) {
 const ASK_ALWAYS = /кондитерськ/i;
 
 /** Internet card *0169 is ignored altogether (Юрій, 07.12): transfers to it, money arriving on it («Переказ зі своєї») and its purchases (card mask «X*69»). */
-const INTERNET_CARD = (t: string) => /переказ\s+з[іо]\s+сво(єї|ей)/i.test(t) || /(^|[^\d*])\d\*69(?!\d)/.test(t) || /\*?0169(?!\d)/.test(t);
+// only the card's own marks: «*0169» and Privat's card mask «5*69» — never a bare «0169» (a balance like 10 169 ₴ matched it, 07.12)
+const INTERNET_CARD = (t: string) => /\*0169(?!\d)/.test(t) || /(^|[^\d*.,])\d\*69(?![\d.,])/.test(t);
 
 async function processItem(userId: string, id: number, text: string, at: Date) {
   const [acc, cats] = await Promise.all([TK.accounts(userId), TK.categories(userId)]);
@@ -344,7 +345,7 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   const p = parseSms(text, accounts, cats.map((c: any) => ({ id: c.id, name: c.name, type: c.type })), { now: at });
   if (!p.amount) { await pool.query("UPDATE bank_inbox SET status = 'skip' WHERE id = $1", [id]); return { status: 'skip' as const }; } // not a payment (codes, news…)
   // Юрій's internet card *0169 (07.12): ignored — money put on it is recorded once, from Приват, with what it was for
-  if (INTERNET_CARD(text)) { await pool.query("UPDATE bank_inbox SET status = 'skip' WHERE id = $1", [id]); return { status: 'skip' as const }; }
+  if (INTERNET_CARD(text)) { await pool.query("UPDATE bank_inbox SET status = 'card' WHERE id = $1", [id]); return { status: 'skip' as const }; }
   const currency = p.currency ?? 'UAH';
   const privat = accounts.filter((a) => /^приват$/i.test(a.name.trim()) && a.currency === currency);
   const accountId = p.accountId && accounts.some((a) => a.id === p.accountId && BANK_RE.test(a.name)) ? p.accountId : privat[0]?.id ?? null;
@@ -472,8 +473,6 @@ export async function removeBot(userId: string) {
 }
 
 export async function startAllBots() {
-  // internet card *0169 notices that were waiting before the rule (07.12) — left out
-  await pool.query(`UPDATE bank_inbox SET status = 'skip' WHERE status = 'pending' AND (raw ~* 'переказ\\s+з[іо]\\s+сво(єї|ей)' OR raw ~ '(^|[^0-9*])[0-9]\\*69([^0-9]|$)' OR raw ~ '0169([^0-9]|$)')`).catch(() => {});
   const { rows } = await pool.query('SELECT user_id FROM bank_bots');
   for (const r of rows) startBot(r.user_id);
 }
