@@ -335,9 +335,9 @@ function countUse(userId: string, categoryId: string) {
 
 const ASK_ALWAYS = /кондитерськ/i;
 
-/** Internet card *0169 is ignored altogether (Юрій, 07.12): transfers to it, money arriving on it («Переказ зі своєї») and its purchases (card mask «X*69»). */
-// only the card's own marks: «*0169» and Privat's card mask «5*69» — never a bare «0169» (a balance like 10 169 ₴ matched it, 07.12)
-const INTERNET_CARD = (t: string) => /\*0169(?!\d)/.test(t) || /(^|[^\d*.,])\d\*69(?![\d.,])/.test(t);
+// Юрій (07.12, 14:57): everything from card 5655 is recorded (a transfer 5655 → *0169 too, he says what it was for);
+// only the internet card's own notices are ignored — Privat marks the card as «5*69» (money arriving on it, its purchases)
+const INTERNET_CARD = (t: string) => /(^|[^\d*.,])\d\*69(?![\d.,])/.test(t) && !/(^|[^\d*.,])\d\*55(?![\d.,])/.test(t);
 
 async function processItem(userId: string, id: number, text: string, at: Date) {
   const [acc, cats] = await Promise.all([TK.accounts(userId), TK.categories(userId)]);
