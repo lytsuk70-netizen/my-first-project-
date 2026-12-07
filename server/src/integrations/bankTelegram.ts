@@ -335,8 +335,8 @@ function countUse(userId: string, categoryId: string) {
 
 const ASK_ALWAYS = /кондитерськ/i;
 
-/** Notices of the internet card *0169 itself: money arriving on it («Переказ зі своєї») and its own purchases (card mask «X*69»). */
-const INTERNET_CARD = (t: string) => /переказ\s+з[іо]\s+сво(єї|ей)/i.test(t) || /(^|[^\d*])\d\*69(?!\d)/.test(t);
+/** Internet card *0169 is ignored altogether (Юрій, 07.12): transfers to it, money arriving on it («Переказ зі своєї») and its purchases (card mask «X*69»). */
+const INTERNET_CARD = (t: string) => /переказ\s+з[іо]\s+сво(єї|ей)/i.test(t) || /(^|[^\d*])\d\*69(?!\d)/.test(t) || /\*?0169(?!\d)/.test(t);
 
 async function processItem(userId: string, id: number, text: string, at: Date) {
   const [acc, cats] = await Promise.all([TK.accounts(userId), TK.categories(userId)]);
@@ -473,7 +473,7 @@ export async function removeBot(userId: string) {
 
 export async function startAllBots() {
   // internet card *0169 notices that were waiting before the rule (07.12) — left out
-  await pool.query(`UPDATE bank_inbox SET status = 'skip' WHERE status = 'pending' AND (raw ~* 'переказ\\s+з[іо]\\s+сво(єї|ей)' OR raw ~ '(^|[^0-9*])[0-9]\\*69([^0-9]|$)')`).catch(() => {});
+  await pool.query(`UPDATE bank_inbox SET status = 'skip' WHERE status = 'pending' AND (raw ~* 'переказ\\s+з[іо]\\s+сво(єї|ей)' OR raw ~ '(^|[^0-9*])[0-9]\\*69([^0-9]|$)' OR raw ~ '0169([^0-9]|$)')`).catch(() => {});
   const { rows } = await pool.query('SELECT user_id FROM bank_bots');
   for (const r of rows) startBot(r.user_id);
 }
