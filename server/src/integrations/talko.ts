@@ -345,7 +345,7 @@ export async function addTransaction(userId: string, input: TalkoTxInput, confir
     type: input.type, amount: Number(input.amount), accountId: input.accountId, categoryId: input.categoryId,
     description: input.description || '—', date: input.date ? input.date.slice(0, 10) : undefined,
     ...(input.projectId ? { projectId: input.projectId } : {}), ...(input.counterparty ? { counterparty: input.counterparty } : {}),
-    ...(confirmationToken ? { confirmationToken } : {}),
+    ...(confirmationToken ? { confirmationToken, confirmationReason: 'Підтверджено в застосунку «Гроші ОК»' } : {}),
   };
   const r = await talko(userId, 'talko_add_transaction', args);
   const token = confirmationOf(r);
@@ -353,6 +353,8 @@ export async function addTransaction(userId: string, input: TalkoTxInput, confir
   let id: string | null = r.id ?? r.transactionId ?? r.transaction?.id ?? findId(r);
   // TALKO did not say the new id: find the operation just written (same day, account, category, amount, comment)
   if (!id) id = await findNewTransaction(userId, input).catch(() => null);
+  // no id and not found: TALKO did not really write it. Say so, so the phone keeps the entry and sends it again later.
+  if (!id) { console.error('talko add: not written', JSON.stringify(r).slice(0, 500)); throw new IntegrationError('TALKO не провів запис — він на телефоні, повторю', 503); }
   return { status: 'saved' as const, id, result: r };
 }
 
@@ -371,7 +373,7 @@ function findId(r: Json): string | null {
   return walk(r) ?? (typeof r.message === 'string' ? r.message.match(/(?:transactionId|ID)[\s:="']+([A-Za-z0-9_-]{15,40})/)?.[1] ?? null : null);
 }
 
-async function findNewTransaction(userId: string, input: TalkoTxInput): Promise<string | null> {
+export async function findNewTransaction(userId: string, input: TalkoTxInput): Promise<string | null> {
   const day = (input.date ?? new Date().toISOString()).slice(0, 10);
   const r = await talko(userId, 'talko_list_finance_transactions', { dateFrom: day, dateTo: day, accountId: input.accountId, categoryId: input.categoryId, type: input.type, limit: 200 });
   const desc = input.description || '—';

@@ -37,7 +37,8 @@ async function once(user: string, clientId: string | undefined, fn: () => Promis
   if (!ins.rowCount) {
     const { rows } = await pool.query('SELECT status, result, created_at FROM talko_client_ops WHERE user_id = $1 AND client_id = $2', [user, clientId]);
     const row = rows[0];
-    if (row?.status === 'done') return row.result;
+    // an «add» once taken as saved without an id never reached TALKO: it is sent again
+    if (row?.status === 'done' && !(row.result && row.result.status === 'saved' && row.result.id === null)) return row.result;
     if (row && Date.now() - new Date(row.created_at).getTime() < 10 * 60_000) { const e: any = new IntegrationError('Ще записується в TALKO', 503); throw e; }
     await pool.query('UPDATE talko_client_ops SET created_at = now() WHERE user_id = $1 AND client_id = $2', [user, clientId]);
   }
@@ -400,10 +401,15 @@ export function createApp() {
   api.post('/talko/transactions', h(async (req, res) => {
     const b = z.object({ type: z.enum(['income', 'expense']), amount: amount, accountId: text(200).min(1), categoryId: text(200).min(1), projectId: text(200).nullable().optional(),
       date: text(40).optional(), description: text(500).default(''), counterparty: text(200).optional(), confirmationToken: text(500).optional(), autoConfirm: z.boolean().optional(),
-      clientId: text(80).optional(), clientTime: text(40).optional() }).parse(req.body);
+      clientId: text(80).optional(), clientTime: text(40).optional(), retry: z.boolean().optional() }).parse(req.body);
     const n = b.amount.replace(/\s/g, '').replace(',', '.');
     if (!/^\d+(\.\d{1,2})?$/.test(n) || Number(n) <= 0) return res.status(400).json({ error: 'invalid', message: 'Невірна сума' });
     const r = await once(uid(req), b.clientId, async () => {
+      // sent again by the phone: if an earlier try did reach TALKO, use that entry instead of writing a second one
+      if (b.retry) {
+        const had = await TK.findNewTransaction(uid(req), { ...b, amount: n }).catch(() => null);
+        if (had) return { status: 'saved', id: had };
+      }
       let x: any = await TK.addTransaction(uid(req), { ...b, amount: n }, b.confirmationToken);
       // one-tap entry: the tap is the confirmation, so confirm on the server in the same request (one round trip from the phone)
       if (b.autoConfirm && x.status === 'needs_confirmation') x = await TK.addTransaction(uid(req), { ...b, amount: n }, x.confirmationToken);

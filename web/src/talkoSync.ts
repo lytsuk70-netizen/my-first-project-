@@ -20,7 +20,7 @@ export type Op = OpBase & (
   | { id: string; kind: 'filedel'; txId: string; fileId: number; at: string; tries: number });
 /** A change TALKO did not take stays on the phone (Юрій, 09.12: the phone first, TALKO only the archive): it keeps counting
  *  in the app, is marked, and is offered to TALKO again later; it never blocks the changes after it. */
-interface OpBase { stuck?: string; stuckAt?: number }
+interface OpBase { stuck?: string; stuckAt?: number; readd?: boolean }
 export interface EditBody { description?: string; date?: string; categoryId?: string; amount?: string; time?: string; day?: string }
 export type SyncEvent =
   | { type: 'done'; op: Op; realId?: string }
@@ -66,6 +66,13 @@ function nextOp(): Op | undefined {
   }
   return undefined;
 }
+/** Is an entry made on the phone still waiting in the queue? */
+export const hasAdd = (tmpId: string) => queue.some((o) => o.kind === 'add' && o.tmpId === tmpId);
+/** An entry shown on the phone whose «add» left the queue without reaching TALKO: send it again (first in line). */
+export function readd(op: Extract<Op, { kind: 'add' }>) {
+  if (hasAdd(op.tmpId) || realIdOf(op.tmpId) !== op.tmpId) return;
+  queue = [{ ...op, readd: true }, ...queue]; save(); emit({ type: 'change' }); kick();
+}
 export function subscribe(fn: (e: SyncEvent) => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
 
 export function enqueue(op: Op) {
@@ -98,9 +105,11 @@ export function kick(delay = 0) {
 async function send(op: Op): Promise<string | undefined> {
   switch (op.kind) {
     case 'add': {
-      const r = await api('POST', '/talko/transactions', { ...op.body, categoryId: realIdOf(op.body.categoryId), autoConfirm: true, clientId: op.id, clientTime: op.at });
+      const r = await api('POST', '/talko/transactions', { ...op.body, categoryId: realIdOf(op.body.categoryId), autoConfirm: true, clientId: op.id, clientTime: op.at, retry: (op.tries ?? 0) > 0 || !!op.stuckAt || !!op.readd });
       if (r.status !== 'saved') throw new ApiError(422, 'TALKO не підтвердив запис');
-      return r.id ? String(r.id) : undefined;
+      // without TALKO's id the entry is not archived yet: it stays on the phone and goes again
+      if (!r.id) throw new ApiError(503, 'TALKO не повернув запис');
+      return String(r.id);
     }
     case 'category': {
       const r = await api('POST', '/talko/categories', { ...op.body, parentId: op.body.parentId ? realIdOf(op.body.parentId) : null, clientId: op.id });
@@ -141,11 +150,11 @@ async function run() {
       if (!op) break;
       const drop = () => { queue = queue.filter((o) => o !== op); };
       const replace = (n: Op) => { queue = queue.map((o) => (o === op ? n : o)); };
-      // an edit/delete of an entry whose «add» failed and was dropped has nothing to change
+      // an edit/delete of an entry that is not in TALKO yet waits for it (the phone never refuses it)
       if ('txId' in op && op.txId.startsWith('tmp-')) {
         const real = realIdOf(op.txId);
         if (real !== op.txId) { replace({ ...op, txId: real } as Op); save(); continue; }
-        drop(); save(); emit({ type: 'failed', op, message: 'запис не знайдено в TALKO' }); emit({ type: 'change' }); continue;
+        replace({ ...op, stuck: 'чекає, поки запис потрапить в архів TALKO', stuckAt: Date.now() } as Op); save(); emit({ type: 'change' }); continue;
       }
       inflight = op.id; emit({ type: 'change' });
       try {
@@ -157,7 +166,8 @@ async function run() {
           try { localStorage.setItem('gok.realIds', JSON.stringify(Object.fromEntries(Object.entries(realIds).slice(-200)))); } catch { /* ignore */ }
         }
         if (op.kind === 'add' && realId) {
-          queue = queue.map((o) => ('txId' in o && o.txId === op.tmpId ? { ...o, txId: realId } : o));
+          // changes that waited for this entry go now
+          queue = queue.map((o) => ('txId' in o && o.txId === op.tmpId ? { ...o, txId: realId, stuck: undefined, stuckAt: undefined } : o));
           realIds[op.tmpId] = realId;
           try { localStorage.setItem('gok.realIds', JSON.stringify(Object.fromEntries(Object.entries(realIds).slice(-200)))); } catch { /* ignore */ }
         }

@@ -351,10 +351,23 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const cacheKey = 'gok.today.' + type;
   const [base, setBaseRaw] = useState<TTx[]>(() => { const c = readCache<{ d: string; items: TTx[] }>(cacheKey, { d: '', items: [] }); return c.items; }); // offline: the last list is shown even on the next day
   const setBase = useCallback((f: (b: TTx[]) => TTx[]) => setBaseRaw((b) => { const n = f(b); writeCache(cacheKey, { d: todayISO(), items: n }); return n; }), [cacheKey]);
+  // an entry kept on the phone whose sending once ended without TALKO's id: it goes to the archive again (never lost, never refused)
+  useEffect(() => {
+    const lost = base.filter((x) => x.id.startsWith('tmp-') && SY.realIdOf(x.id) === x.id && !SY.hasAdd(x.id));
+    if (!lost.length || !categories.length) return;
+    for (const x of lost) {
+      const cat = categories.find((c) => c.name === x.categoryName && (!c.type || c.type === x.type));
+      if (!cat) continue;
+      SY.readd({ id: SY.uid(), kind: 'add', tmpId: x.id, at: x.occurredAt || new Date().toISOString(), tries: 0,
+        body: { type: x.type, amount: x.amount, accountId: x.accountId, categoryId: cat.id, projectId: null, description: x.comment ?? '', date: x.localDate }, item: x });
+    }
+    setBase((b) => b.filter((x) => !(x.id.startsWith('tmp-') && SY.hasAdd(x.id))));
+  }, [base, categories, setBase]);
   useEffect(() => {
     let alive = true;
     get('/talko/transactions' + qs({ from: isoDay(-1), to: todayISO(), type }))
-      .then((r) => { if (alive && !SY.busy()) setBase(() => r.items ?? []); })
+      // entries that live only on the phone (not in TALKO yet) stay in the list
+      .then((r) => { if (alive && !SY.busy()) setBase((old) => [...old.filter((x) => x.id.startsWith('tmp-') && SY.realIdOf(x.id) === x.id && !SY.hasAdd(x.id)), ...(r.items ?? [])]); })
       .catch(() => { /* offline: keep what we have */ });
     return () => { alive = false; };
   }, [version, type, setBase]);
