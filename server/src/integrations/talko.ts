@@ -459,6 +459,20 @@ export async function transfer(userId: string, input: { fromAccountId: string; t
   const r = await talko(userId, 'talko_transfer_between_accounts', confirmationToken === 'dry-run-ok' ? base : { ...base, confirmationToken, confirmationReason: 'Підтверджено в застосунку «Гроші ОК»' });
   const token = confirmationOf(r);
   if (token && token !== confirmationToken && !r.id && !r.transferId) return { status: 'needs_confirmation' as const, confirmationToken: token, preview: r };
+  // TALKO said nothing about a new transfer (Юрій, 09.12: two transfers showed in the app but never reached TALKO):
+  // look for it in TALKO before calling it saved
+  if (!(r.id ?? r.transferId ?? r.transfer?.id)) {
+    forgetTransfers(userId);
+    const w = await talko(userId, 'talko_get_cash_workspace', { view: 'transfers', accountId: input.fromAccountId, limit: 50 }).catch(() => null);
+    const day = (input.date ?? new Date().toISOString()).slice(0, 10);
+    const hit = (w?.transfers ?? []).find((t: Json) => String(t.toAccountId) === input.toAccountId && Math.abs(Number(t.amount) - Number(input.amount)) < 0.005
+      && new Date(String(t.date)).toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' }) === day);
+    if (!hit) {
+      console.error('[talko] transfer not created', JSON.stringify(r).slice(0, 500));
+      throw new IntegrationError('TALKO не провів переказ: ' + String(r.message ?? r.note ?? 'немає підтвердження').slice(0, 200), 503);
+    }
+    return { status: 'saved' as const, result: { ...r, id: hit.id } };
+  }
   return { status: 'saved' as const, result: r };
 }
 

@@ -528,7 +528,9 @@ export function createApp() {
       const twin = out.find((t) => !used.has(t.id) && ((r.talko_id && t.talkoId === String(r.talko_id)) ||
         (t.fromAccountId === r.from_account_id && t.toAccountId === r.to_account_id && Number(t.amount) === Number(r.amount) && t.date === r.date)));
       if (twin) { used.add(twin.id); continue; }
-      out.push({ id: 'log:' + r.id, talkoId: r.talko_id ? String(r.talko_id) : '', fromAccountId: r.from_account_id, toAccountId: r.to_account_id, amount: r.amount, amountTo: r.amount_to, description: r.description ?? '', date: r.date });
+      // in the app's log but not in TALKO: shown, marked, so it is never taken for a posted transfer (09.12)
+      out.push({ id: 'log:' + r.id, talkoId: r.talko_id ? String(r.talko_id) : '', fromAccountId: r.from_account_id, toAccountId: r.to_account_id, amount: r.amount, amountTo: r.amount_to,
+        description: '⚠️ не проведено в TALKO' + (r.description ? ' · ' + r.description : ''), date: r.date });
     }
     return out.sort((a, b) => b.date.localeCompare(a.date));
   }
