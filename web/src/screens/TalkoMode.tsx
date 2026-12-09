@@ -1267,10 +1267,11 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   const acc = accounts.find((a) => a.id === tx.accountId);
   const exp = tx.type === 'expense';
   const [queued, setQueued] = useState<FQ.QFile[]>(() => FQ.pendingFor(tx.id));
+  const [lost, setLost] = useState<FQ.QFile[]>(() => FQ.orphans());
   // a just-entered expense opens with the comment field ready to type in
   useEffect(() => { if (pending && !note) noteRef.current?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => FQ.subscribe((e) => {
-    setQueued(FQ.pendingFor(tx.id));
+    setQueued(FQ.pendingFor(tx.id)); setLost(FQ.orphans());
     if (e.type === 'sent' && e.txId === SY.realIdOf(tx.id)) setFiles((x) => (x ?? []).some((f) => f.id === e.result.id) ? x : [...(x ?? []), e.result]);
     if (e.type === 'failed' && FQ.pendingFor(tx.id).some((f) => f.id === e.file.id)) toast('TALKO не прийняв файл: ' + e.message + ' — він збережений у телефоні', true);
   }), [tx.id]);
@@ -1476,6 +1477,15 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
               <button className="m-efile-share" onClick={() => shareBlob(f.name, f.contentType, b64ToBlob(f.data, f.contentType))} aria-label="Поділитися">{ShareIcon}</button>
             </div>
             </SwipeDel>
+          ))}
+          {lost.map((f) => (
+            <div className="m-efile" key={'lost' + f.id}>
+              <button className="m-efile-open" onClick={() => window.open(FQ.previewUrl(f), '_blank')}>
+                {f.contentType.startsWith('image/') ? <img src={'data:' + f.contentType + ';base64,' + f.data} alt="" /> : <span className="m-edoc">📄</span>}
+                <span className="m-efile-name"><span className="ellipsis">{f.name}</span><small>Документ без запису ({new Date(f.at).toLocaleDateString('uk-UA')})</small></span>
+              </button>
+              <button className="m-efile-st" onClick={() => { FQ.relink(f.id, tx.id); toast('Документ прикріплено'); }}>📎 Сюди</button>
+            </div>
           ))}
           {room > 0 ? <>
             <button className="m-erow m-eadd" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? 'Завантажую…' : `📷 Додати фото або файли (ще ${room} з ${MAX_FILES})`}</button>

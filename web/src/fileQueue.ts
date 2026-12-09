@@ -4,7 +4,7 @@
  * in TALKO and there is a connection. Survives closing the app.
  */
 import { ApiError, api } from './api';
-import { realIdOf, subscribe as subscribeOutbox } from './talkoSync';
+import { hasAdd, realIdOf, subscribe as subscribeOutbox } from './talkoSync';
 
 export interface QFile { id: string; txId: string; name: string; contentType: string; data: string; at: string; tries: number; error?: string }
 export interface SentFile { id: number; name: string; url: string; contentType: string }
@@ -38,6 +38,15 @@ ready = tx<QFile[]>('readonly', (s) => s.getAll()).then((r) => { items = (r ?? [
 export const subscribe = (fn: (e: Ev) => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 export const pendingFor = (txId: string) => items.filter((f) => f.txId === txId || realIdOf(f.txId) === realIdOf(txId));
 export const count = () => items.length;
+/** Files whose entry was lost before it reached TALKO (its id never became real and it is no longer waiting): they can be attached to another entry. */
+export const orphans = () => items.filter((f) => f.txId.startsWith('tmp-') && realIdOf(f.txId) === f.txId && !hasAdd(f.txId) && Date.now() - Date.parse(f.at) > 120_000);
+/** Attach a lost file to this entry; it goes to TALKO with it. */
+export async function relink(id: string, txId: string) {
+  const f = items.find((x) => x.id === id); if (!f) return;
+  f.txId = txId; f.error = undefined; f.tries = 0;
+  await tx('readwrite', (s) => s.put(f)).catch(() => {});
+  emit({ type: 'change' }); kick();
+}
 
 export async function add(txId: string, file: { name: string; contentType: string; data: string }) {
   await ready;
