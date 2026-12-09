@@ -9,7 +9,7 @@ export interface TxItem {
   id: string; type: 'income' | 'expense'; amount: string; currency: string; accountId: string; categoryName: string | null;
   comment: string; counterparty: string; occurredAt: string; localDate: string; time?: string | null;
 }
-export type Op =
+export type Op = OpBase & (
   | { id: string; kind: 'add'; tmpId: string; at: string; tries: number; body: { type: 'income' | 'expense'; amount: string; accountId: string; categoryId: string; projectId: string | null; description: string; date: string }; item: TxItem }
   | { id: string; kind: 'delete'; txId: string; at: string; tries: number; item: TxItem }
   | { id: string; kind: 'edit'; txId: string; at: string; tries: number; body: EditBody; prev?: { amount: string; type: 'income' | 'expense'; accountId: string }; categoryName?: string }
@@ -17,7 +17,10 @@ export type Op =
   | { id: string; kind: 'category'; tmpCatId: string; at: string; tries: number; body: { name: string; type: 'income' | 'expense'; parentId: string | null } }
   | { id: string; kind: 'catdel'; catId: string; name: string; moveTo?: string; at: string; tries: number }
   | { id: string; kind: 'catmove'; catId: string; at: string; tries: number; parentId?: string | null; name?: string }
-  | { id: string; kind: 'filedel'; txId: string; fileId: number; at: string; tries: number };
+  | { id: string; kind: 'filedel'; txId: string; fileId: number; at: string; tries: number });
+/** A change TALKO did not take stays on the phone (Юрій, 09.12: the phone first, TALKO only the archive): it keeps counting
+ *  in the app, is marked, and is offered to TALKO again later; it never blocks the changes after it. */
+interface OpBase { stuck?: string; stuckAt?: number }
 export interface EditBody { description?: string; date?: string; categoryId?: string; amount?: string; time?: string; day?: string }
 export type SyncEvent =
   | { type: 'done'; op: Op; realId?: string }
@@ -41,8 +44,28 @@ function emit(e: SyncEvent) { for (const l of listeners) l(e); }
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 export function ops() { return queue; }
-export function syncError() { return lastError; }
+export function syncError() {
+  const n = queue.filter((o) => o.stuck).length;
+  return lastError ?? (n ? `Не в TALKO: ${n} — збережено на телефоні, повторю пізніше. ${queue.find((o) => o.stuck)?.stuck ?? ''}` : null);
+}
+/** Changes being sent now (stuck ones wait aside and do not count). */
+export function busy() { return queue.some((o) => !o.stuck); }
 export function isInflight(id: string) { return inflight === id; }
+/** Takes a change out of the phone's queue for good (the user's choice, e.g. a stuck transfer entered by mistake). */
+export function discard(id: string) { queue = queue.filter((o) => o.id !== id); save(); emit({ type: 'change' }); }
+const RETRY_STUCK_MS = 15 * 60_000;
+const tmpIdsOf = (o: Op): string[] => o.kind === 'add' ? [o.tmpId] : o.kind === 'category' ? [o.tmpCatId] : [];
+/** The next change to send: stuck ones (and those that wait for a stuck one's id) are passed over. */
+function nextOp(): Op | undefined {
+  const blocked = new Set<string>();
+  for (const o of queue) {
+    if (o.stuck) { tmpIdsOf(o).forEach((t) => blocked.add(t)); continue; }
+    const js = JSON.stringify(o);
+    if ([...blocked].some((t) => js.includes(t))) { tmpIdsOf(o).forEach((t) => blocked.add(t)); continue; }
+    return o;
+  }
+  return undefined;
+}
 export function subscribe(fn: (e: SyncEvent) => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
 
 export function enqueue(op: Op) {
@@ -108,18 +131,26 @@ async function run() {
   if (running) return;
   running = true;
   try {
-    while (queue.length) {
-      const op = queue[0];
+    // stuck changes are offered to TALKO again after a while
+    const now = Date.now();
+    let woke = false;
+    queue = queue.map((o) => (o.stuck && now - (o.stuckAt ?? 0) > RETRY_STUCK_MS ? (woke = true, { ...o, stuck: undefined, stuckAt: undefined }) : o));
+    if (woke) save();
+    for (;;) {
+      const op = nextOp();
+      if (!op) break;
+      const drop = () => { queue = queue.filter((o) => o !== op); };
+      const replace = (n: Op) => { queue = queue.map((o) => (o === op ? n : o)); };
       // an edit/delete of an entry whose «add» failed and was dropped has nothing to change
       if ('txId' in op && op.txId.startsWith('tmp-')) {
         const real = realIdOf(op.txId);
-        if (real !== op.txId) { queue[0] = { ...op, txId: real } as Op; save(); continue; }
-        queue = queue.slice(1); save(); emit({ type: 'failed', op, message: 'запис не знайдено в TALKO' }); emit({ type: 'change' }); continue;
+        if (real !== op.txId) { replace({ ...op, txId: real } as Op); save(); continue; }
+        drop(); save(); emit({ type: 'failed', op, message: 'запис не знайдено в TALKO' }); emit({ type: 'change' }); continue;
       }
       inflight = op.id; emit({ type: 'change' });
       try {
         const realId = await send(op);
-        queue = queue.slice(1);
+        drop();
         if (op.kind === 'category' && realId) {
           // the new category has its TALKO id now: everything waiting for it uses that id
           realIds[op.tmpCatId] = realId;
@@ -137,12 +168,18 @@ async function run() {
         inflight = null;
         const status = e instanceof ApiError ? e.status : 0;
         if (status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 409 && status !== 429) {
-          // TALKO rejected this change: drop it (the app rolls it back) and go on with the rest
-          queue = queue.slice(1); save(); lastError = null;
+          // TALKO rejected this change: it stays on the phone, marked, and is offered again later; the rest go on
+          replace({ ...op, tries: (op.tries ?? 0) + 1, stuck: e.message || 'TALKO не прийняв', stuckAt: Date.now() }); save(); lastError = null;
           emit({ type: 'failed', op, message: e.message || 'помилка' }); emit({ type: 'change' });
           continue;
         }
-        op.tries = (op.tries ?? 0) + 1; save();
+        op.tries = (op.tries ?? 0) + 1;
+        if (op.tries >= 4 && status !== 401) {
+          // keeps failing: put it aside so the changes after it are not held up
+          replace({ ...op, stuck: e.message || 'немає зв’язку з TALKO', stuckAt: Date.now() }); save(); emit({ type: 'change' });
+          continue;
+        }
+        save();
         lastError = status === 401 ? 'Увійдіть знову, щоб синхронізувати' : 'Немає зв’язку з TALKO — повторю';
         emit({ type: 'change' });
         if (status !== 401) kick([3, 8, 20, 45, 90][Math.min(op.tries - 1, 4)] * 1000);
@@ -153,5 +190,6 @@ async function run() {
 }
 
 window.addEventListener('online', () => kick());
+window.setInterval(() => { if (queue.some((o) => o.stuck)) kick(); }, RETRY_STUCK_MS);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') kick(); });
 kick(500);

@@ -95,7 +95,7 @@ export function TalkoShell() {
     try {
       const [a, c, p] = await Promise.all([get('/talko/accounts'), get('/talko/categories'), get('/talko/projects')]);
       // while changes wait in the queue TALKO's balances are behind; keep ours and refresh after the queue is sent
-      if (SY.ops().length) setData((d) => ({ ...d, categories: c, projects: p }));
+      if (SY.busy()) setData((d) => ({ ...d, categories: c, projects: p }));
       else setData(() => ({ accounts: a.accounts, totals: a.totalsByCurrency, totalBase: a.totalBase, baseCurrency: a.baseCurrency, categories: c, projects: p }));
       setError(null);
     } catch (e: any) { if (!readCache<BaseData>('gok.base', EMPTY).accounts.length) setError(e.message); }
@@ -103,7 +103,7 @@ export function TalkoShell() {
   const loadAccounts = useCallback(async () => {
     try {
       const a = await get('/talko/accounts');
-      if (SY.ops().length) return;
+      if (SY.busy()) return;
       setData((d) => ({ ...d, accounts: a.accounts, totals: a.totalsByCurrency, totalBase: a.totalBase, baseCurrency: a.baseCurrency })); setError(null);
     } catch { /* keep the cached balances */ }
   }, [setData]);
@@ -131,8 +131,8 @@ export function TalkoShell() {
     }
     if (e.type === 'done' && e.op.kind === 'catmove') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.map((c) => (c.id === SY.realIdOf(o.catId) ? { ...c, ...(o.parentId !== undefined ? { parentId: o.parentId ? SY.realIdOf(o.parentId) : null } : {}), ...(o.name ? { name: o.name } : {}) } : c)) })); }
     if (e.type === 'done' && e.op.kind === 'catdel') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.filter((c) => c.id !== SY.realIdOf(o.catId)) })); }
-    if (e.type === 'failed') toast('TALKO не прийняв зміну: ' + e.message, true);
-    if (e.type !== 'change' && !SY.ops().length) {
+    if (e.type === 'failed') toast('TALKO не прийняв: ' + e.message + ' — збережено на телефоні, повторю пізніше', true);
+    if (e.type !== 'change' && !SY.busy()) {
       window.clearTimeout(refreshTimer.current);
       refreshTimer.current = window.setTimeout(() => { setVersion((v) => v + 1); loadAccounts(); }, 1500);
     }
@@ -354,7 +354,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   useEffect(() => {
     let alive = true;
     get('/talko/transactions' + qs({ from: isoDay(-1), to: todayISO(), type }))
-      .then((r) => { if (alive && !SY.ops().length) setBase(() => r.items ?? []); })
+      .then((r) => { if (alive && !SY.busy()) setBase(() => r.items ?? []); })
       .catch(() => { /* offline: keep what we have */ });
     return () => { alive = false; };
   }, [version, type, setBase]);
@@ -879,7 +879,7 @@ function TTransferList({ days }: { days?: number }) {
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
   const cur = (id: string) => accounts.find((a) => a.id === id)?.currency ?? 'UAH';
   // queued transfers (not in TALKO yet) on top, marked ⟳
-  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: '⟳ ' + (o.body.description ?? 'ще не в TALKO'), date: o.body.date ?? todayISO() }] : []);
+  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: (o.stuck ? '⚠️ не в TALKO: ' + o.stuck : '⟳ ' + (o.body.description ?? 'ще не в TALKO')), opId: o.id, date: o.body.date ?? todayISO() }] : []);
   const items = [...queued, ...(list.data ?? cached)].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
   const groups: Array<[string, TTr[]]> = [];
   // like «Деньги ОК»: «Сьогодні» is always there, even without transfers
@@ -903,7 +903,7 @@ function TTransferList({ days }: { days?: number }) {
           {xs.map((x) => {
             const fx = x.amountTo && cur(x.fromAccountId) !== cur(x.toAccountId);
             const row = (
-              <div className="m-tr" onClick={() => !x.id.startsWith('q:') && setOpen(x)}>
+              <div className="m-tr" onClick={() => { if (!x.id.startsWith('q:')) setOpen(x); else if ((x as any).opId && confirm('Прибрати цей переказ із телефона? У TALKO його немає.')) SY.discard((x as any).opId); }}>
                 <div><div>{name(x.fromAccountId)} → {name(x.toAccountId)}</div><small>{fx ? fxRateText(Number(x.amount), cur(x.fromAccountId), Number(x.amountTo), cur(x.toAccountId)) + (x.description ? ' · ' + x.description : '') : (x.description || fmtDay(d, lang, t))}</small></div>
                 <div className="num c-expense">{money(x.amount, cur(x.fromAccountId))}{fx && ` (${money(x.amountTo!, cur(x.toAccountId))})`}</div>
               </div>
