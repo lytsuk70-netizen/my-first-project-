@@ -39,6 +39,7 @@ TK.setTalkoFactory(async (_url, key) => ({
         assert.equal(args.confirmationToken, 'tok-1');
         return reply({ ok: true, id: 'new-tx' });
       case 'talko_transfer_between_accounts':
+        if (args.date) return reply({ ok: false, code: 'ACTION_FAILED', message: 'Помилка: Перекази заднім числом вимкнені або цей проєкт не дозволений.' }, true);
         if (args.dryRun) return reply({ dryRun: true, before: 20021, after: 19021 });
         return reply({ ok: true, transferId: 'tr-1' });
       default: return reply({ ok: false, code: 'UNKNOWN', message: 'unknown tool' }, true);
@@ -101,6 +102,13 @@ test('writes: nothing is recorded in TALKO without the second, confirmed call', 
   const ts = await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '1000', amountTo: '23.80', confirmationToken: tp.confirmationToken });
   assert.equal(ts.status, 'saved');
   assert.equal(calls.at(-1)!.args.amountTo, 23.8);
+  // today's transfer goes without a date; an older one refused by TALKO goes as of now, its day kept in the comment
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
+  assert.equal((await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '5', amountTo: '0.12', date: today, confirmationToken: 'dry-run-ok' })).status, 'saved');
+  assert.equal(calls.at(-1)!.args.date, undefined);
+  assert.equal((await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '5', amountTo: '0.12', date: '2026-11-03', description: 'Обмін', confirmationToken: 'dry-run-ok' })).status, 'saved');
+  assert.equal(calls.at(-1)!.args.date, undefined);
+  assert.equal(calls.at(-1)!.args.description, 'Обмін (від 03.11)');
   assert.equal((await api('POST', '/talko/transactions', { type: 'expense', amount: '-5', accountId: 'acc_privat', categoryId: 'food' })).status, 400);
 });
 
