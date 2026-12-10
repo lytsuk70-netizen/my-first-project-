@@ -4,7 +4,7 @@ import { pool } from './db.js';
 import { startAllTelegram } from './integrations/telegram.js';
 import { startMonobankScheduler } from './integrations/monobank.js';
 import { startScheduler as startBackups } from './backup.js';
-import { startAll as startBankTelegram, startAllBots as startBankBots } from './integrations/bankTelegram.js';
+import { startAll as startBankTelegram, startAllBots as startBankBots, startArchiver as startBankArchiver } from './integrations/bankTelegram.js';
 
 const port = Number(process.env.PORT ?? 3000);
 
@@ -14,6 +14,7 @@ if (process.env.DISABLE_INTEGRATIONS !== 'true') {
   startMonobankScheduler();
   startBankTelegram().catch((e) => console.error('bank telegram start failed', e));
   startBankBots().catch((e) => console.error('bank bot start failed', e));
+  startBankArchiver();
   startBackups();
 }
 const server = createApp().listen(port, () => console.log(`Гроші ОК: http://localhost:${port}`));

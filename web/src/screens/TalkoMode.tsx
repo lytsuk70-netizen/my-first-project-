@@ -30,6 +30,8 @@ interface Ctx {
   version: number; changed: () => Promise<void>; changedAll: () => Promise<void>; error: string | null;
   outbox: Op[]; syncErr: string | null; enqueue: (op: Op) => void;
   toast: (m: string, err?: boolean) => void;
+  /** payments the Privat bot recorded in the app that are not in the TALKO archive yet */
+  bankLocal: TTx[];
 }
 const TC = createContext<Ctx>(null as unknown as Ctx);
 const useTalko = () => useContext(TC);
@@ -72,7 +74,7 @@ function applyCatOps(cats: TCategory[], ops: Op[]): TCategory[] {
   }
   return out;
 }
-type BaseData = Omit<Ctx, 'version' | 'changed' | 'changedAll' | 'toast' | 'error' | 'outbox' | 'syncErr' | 'enqueue'>;
+type BaseData = Omit<Ctx, 'version' | 'changed' | 'changedAll' | 'toast' | 'error' | 'outbox' | 'syncErr' | 'enqueue' | 'bankLocal'>;
 const EMPTY: BaseData = { accounts: [], totals: {}, totalBase: null, baseCurrency: 'UAH', categories: [], projects: [] };
 /** State that survives a reload (pull to refresh keeps the user on the same page); forgotten when the app is closed. */
 function useSticky<T>(key: string, init: T): [T, (v: T | ((p: T) => T)) => void] {
@@ -145,21 +147,35 @@ export function TalkoShell() {
       refreshTimer.current = window.setTimeout(() => { setVersion((v) => v + 1); loadAccounts(); }, 1500);
     }
   }), [setData, loadAccounts, toast]);
+  // payments the bot recorded: in the app at once, even before (or without) the TALKO archive
+  const [bankRaw, setBankRaw] = useState<any[]>(() => readCache<any[]>('gok.banklocal', []));
+  const loadBank = useCallback(() => get('/bank-inbox').then((r: any[]) => {
+    const l = (r ?? []).filter((x) => x.status === 'saved' && !x.talkoId && x.accountId && x.categoryId);
+    setBankRaw(l); writeCache('gok.banklocal', l);
+  }).catch(() => { /* offline: keep the last list */ }), []);
   // entries made elsewhere (the Privat bot, another device) show up by themselves: every 30 s while the app is open and on return to it
   useEffect(() => {
-    const tick = () => { if (document.visibilityState === 'visible' && navigator.onLine) { setVersion((v) => v + 1); loadAccounts(); } };
+    loadBank();
+    const tick = () => { if (document.visibilityState === 'visible' && navigator.onLine) { setVersion((v) => v + 1); loadAccounts().then(loadBank); } };
     const t = window.setInterval(tick, 30_000);
     document.addEventListener('visibilitychange', tick);
     return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', tick); };
-  }, [loadAccounts]);
-  const pendingDeltas = outbox.flatMap(opDeltas);
+  }, [loadAccounts, loadBank]);
+  const bankLocal: TTx[] = bankRaw.map((x) => {
+    const at = new Date(x.occurredAt);
+    return { id: 'bank-' + x.id, type: x.type, amount: String(x.amount).replace(/\s/g, '').replace(',', '.'), currency: x.currency || 'UAH', accountId: x.accountId,
+      categoryId: x.categoryId, categoryName: data.categories.find((c) => c.id === x.categoryId)?.name ?? null,
+      comment: x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? ''), counterparty: '', occurredAt: x.occurredAt,
+      localDate: at.toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' }), time: at.toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' }) };
+  });
+  const pendingDeltas = [...outbox.flatMap(opDeltas), ...bankLocal.map((x): [string, number] => [x.accountId, (x.type === 'expense' ? -1 : 1) * Number(x.amount)])];
   const ctx: Ctx = {
     ...data, accounts: byOrder(applyDeltas(data.accounts, pendingDeltas), order.a), categories: byOrder(applyCatOps(data.categories, outbox), order.c), version, error, outbox, syncErr,
     enqueue: (op) => { countUse(op); SY.enqueue(op); },
     // after a write only balances and lists change; categories/projects are reloaded only when they were edited
     changed: async () => { setVersion((v) => v + 1); await loadAccounts(); },
     changedAll: async () => { await load(); setVersion((v) => v + 1); },
-    toast,
+    toast, bankLocal,
   };
   const nav: Array<[Tab, string, JSX.Element, string]> = [
     ['expense', t.expenses, Icons.minus, 'expense'], ['income', t.income, Icons.plus, 'income'], ['accounts', t.accounts, Icons.wallet, ''],
@@ -347,9 +363,10 @@ function sumByCurrency(list: TTx[]) {
 }
 
 let sharedExpr = '';
+const BANK_WAIT = 'Запис від бота вже в застосунку. Змінити його можна, щойно він потрапить в архів TALKO';
 function TEntry({ type }: { type: 'income' | 'expense' }) {
   const { t } = useT();
-  const { accounts, categories, version, toast, outbox, syncErr, enqueue } = useTalko();
+  const { accounts, categories, version, toast, outbox, syncErr, enqueue, bankLocal } = useTalko();
   // the typed amount stays when switching between «Витрати» and «Доходи»
   const [expr, setExpr] = useState(() => sharedExpr);
   useEffect(() => { sharedExpr = expr; }, [expr]);
@@ -407,9 +424,10 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   }), [type, setBase]);
   const deleting = new Set<string>(outbox.flatMap((o) => o.kind === 'delete' ? [o.txId] : []));
   const editsOf = (id: string) => outbox.filter((o): o is Extract<Op, { kind: 'edit' }> => o.kind === 'edit' && o.txId === id);
-  const pendingIds = new Set<string>(outbox.flatMap((o) => o.kind === 'add' ? [o.tmpId] : 'txId' in o ? [o.txId] : []));
+  const pendingIds = new Set<string>([...outbox.flatMap((o) => o.kind === 'add' ? [o.tmpId] : 'txId' in o ? [o.txId] : []), ...bankLocal.map((x) => x.id)]);
   const items: TTx[] = [
     ...outbox.flatMap((o) => o.kind === 'add' && o.item.type === type ? [{ ...o.item, id: o.tmpId }] : []),
+    ...bankLocal.filter((x) => x.type === type),
     ...base,
   ].filter((x) => !deleting.has(x.id))
     .map((x) => editsOf(x.id).reduce((a, o) => applyEdit(a, o), x))
@@ -607,14 +625,14 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           </div>
         ) : (
           <div>
-          <TxList items={items} compact dayHeads selected={sel} pending={pendingIds} onSelect={(id) => { setSel(id); const it = items.find((x) => x.id === id); if (it) setOpenTx(it); }}
+          <TxList items={items} compact dayHeads selected={sel} pending={pendingIds} onSelect={(id) => { setSel(id); if (id.startsWith('bank-')) { toast(BANK_WAIT); return; } const it = items.find((x) => x.id === id); if (it) setOpenTx(it); }}
             onYesterday={(i) => {
-              const d = new Date(); d.setDate(d.getDate() - 1);
+              if (i.id.startsWith('bank-')) { toast(BANK_WAIT); return; } const d = new Date(); d.setDate(d.getDate() - 1);
               moveDate(i, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
             }}
-            onDate={(i) => setEdit({ id: i.id, kind: 'date', value: i.localDate ?? todayISO() })}
+            onDate={(i) => { if (i.id.startsWith('bank-')) { toast(BANK_WAIT); return; } setEdit({ id: i.id, kind: 'date', value: i.localDate ?? todayISO() }); }}
             onDelete={async (i) => {
-              if (sel === i.id) setSel(null);
+              if (i.id.startsWith('bank-')) { toast(BANK_WAIT); return; } if (sel === i.id) setSel(null);
               enqueue({ id: SY.uid(), kind: 'delete', txId: i.id, at: new Date().toISOString(), tries: 0, item: i });
             }}
             />

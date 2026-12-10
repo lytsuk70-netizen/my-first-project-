@@ -401,39 +401,81 @@ export async function save(userId: string, id: number, choice: { categoryId: str
     await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
     return { status: 'dup' };
   }
-  const list = await TK.transactions(userId, { from: day, to: day, accountId, type, max: 200 });
-  const there = list.items.filter((x: any) => Math.floor(num(x.amount)) === whole).length;
-  const { rows: mine } = await pool.query(`SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status = ANY($3)
-    AND account_id = $4 AND type = $5 AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $6 AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = $7::date`,
-    [userId, id, ['saved'], accountId, type, whole, day]);
-  if (there > mine[0].n) {
-    await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
-    return { status: 'dup' };
+  // the same sum already in the archive that day (e.g. entered by hand). TALKO being down never holds the entry back.
+  const list = await TK.transactions(userId, { from: day, to: day, accountId, type, max: 200 }).catch(() => null);
+  if (list) {
+    const there = list.items.filter((x: any) => Math.floor(num(x.amount)) === whole).length;
+    const { rows: mine } = await pool.query(`SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status = ANY($3) AND talko_id IS NOT NULL
+      AND account_id = $4 AND type = $5 AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $6 AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = $7::date`,
+      [userId, id, ['saved'], accountId, type, whole, day]);
+    if (there > mine[0].n) {
+      await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
+      return { status: 'dup' };
+    }
   }
   let projectId: string | null = null;
   if (choice.projectName) projectId = (await TK.projects(userId).catch(() => [])).find((p: any) => same(String(p.name), choice.projectName!))?.id ?? null;
-  const input: TK.TalkoTxInput = { type, amount, accountId, categoryId: choice.categoryId, projectId, date: day, description: `${it.merchant ? it.merchant + ' ' : ''}(${kyivTime(at)})` };
-  let r: any = await TK.addTransaction(userId, input);
-  if (r.status === 'needs_confirmation') r = await TK.addTransaction(userId, input, r.confirmationToken);
-  await pool.query("UPDATE bank_inbox SET status = 'saved', talko_id = $2, category_id = $3, type = $4, account_id = $5, error = NULL WHERE id = $1",
-    [id, r.id ?? null, choice.categoryId, type, accountId]);
-  if (r.id) await pool.query('INSERT INTO talko_tx_time (user_id, talko_id, at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [userId, String(r.id), at]).catch(() => {});
-  return { status: 'saved', talkoId: r.id ?? null };
+  // 10.12 Юрій: the app first — the entry is in the app now; TALKO gets it as the archive right after (or later, if it fails)
+  await pool.query("UPDATE bank_inbox SET status = 'saved', category_id = $2, type = $3, account_id = $4, error = NULL, archive_error = NULL WHERE id = $1",
+    [id, choice.categoryId, type, accountId]);
+  const talkoId = await archiveOne(userId, id, projectId).catch(() => null);
+  return { status: 'saved', talkoId };
+}
+
+function descOf(it: any) {
+  const at = kyivTime(new Date(it.occurred_at));
+  return it.note ? `${it.note}${it.merchant ? ' — ' + it.merchant : ''} (${at})` : `${it.merchant ? it.merchant + ' ' : ''}(${at})`;
+}
+
+/** Puts one recorded bank payment into the TALKO archive (once: an earlier write is looked for first). */
+async function archiveOne(userId: string, id: number, projectId: string | null = null): Promise<string | null> {
+  const { rows } = await pool.query("SELECT * FROM bank_inbox WHERE id = $1 AND user_id = $2 AND status = 'saved' AND talko_id IS NULL", [id, userId]);
+  const it = rows[0]; if (!it) return null;
+  const at = new Date(it.occurred_at);
+  const input: TK.TalkoTxInput = { type: it.type, amount: (Math.round(num(it.amount) * 100) / 100).toFixed(2), accountId: it.account_id, categoryId: it.category_id, projectId, date: kyivDay(at), description: descOf(it) };
+  try {
+    let tid = it.archive_error ? await TK.findNewTransaction(userId, input).catch(() => null) : null;
+    if (!tid) {
+      let r: any = await TK.addTransaction(userId, input);
+      if (r.status === 'needs_confirmation') r = await TK.addTransaction(userId, input, r.confirmationToken);
+      tid = r.id ?? null;
+    }
+    if (!tid) throw new Error('TALKO не повернув запис');
+    await pool.query('UPDATE bank_inbox SET talko_id = $2, archive_error = NULL WHERE id = $1', [id, tid]);
+    await pool.query('INSERT INTO talko_tx_time (user_id, talko_id, at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [userId, String(tid), at]).catch(() => {});
+    return String(tid);
+  } catch (e: any) {
+    await pool.query('UPDATE bank_inbox SET archive_error = $2 WHERE id = $1', [id, String(e?.message ?? e).slice(0, 300)]);
+    throw e;
+  }
+}
+
+/** Recorded bank payments not yet in the TALKO archive are sent again (every 15 minutes). */
+export async function archivePending() {
+  const { rows } = await pool.query("SELECT id, user_id FROM bank_inbox WHERE status = 'saved' AND talko_id IS NULL AND created_at > now() - interval '30 days' ORDER BY id LIMIT 50");
+  for (const r of rows) await archiveOne(r.user_id, r.id).catch((e) => console.error('[bank] archive', r.id, e?.message ?? e));
+}
+export function startArchiver() {
+  setTimeout(() => { archivePending(); setInterval(archivePending, 15 * 60_000).unref(); }, 90_000).unref();
 }
 
 /** Puts Юрій's comment in front of the recorded operation's description: what it was for first, then the payee and the bank's time. */
 async function addComment(userId: string, id: number, comment: string): Promise<string> {
   const { rows } = await pool.query("SELECT talko_id, merchant, occurred_at FROM bank_inbox WHERE id = $1 AND user_id = $2 AND status = 'saved'", [id, userId]);
   const it = rows[0];
-  if (!it?.talko_id) return '⚠️ Не знайшов цю операцію в TALKO — коментар не додано.';
+  if (!it) return '⚠️ Не знайшов цю операцію — коментар не додано.';
   const c = comment.replace(/\s+/g, ' ').trim().slice(0, 300);
+  // the comment is kept with the entry in the app; the archive gets it now or when the entry reaches it
+  await pool.query('UPDATE bank_inbox SET note = $2 WHERE id = $1', [id, c]);
+  if (!it.talko_id) return `✅ Коментар додано: ${c}`;
   const desc = `${c}${it.merchant ? ' — ' + it.merchant : ''} (${kyivTime(new Date(it.occurred_at))})`;
   try { await TK.editTransaction(userId, String(it.talko_id), { description: desc }); return `✅ Коментар додано: ${c}`; }
   catch (e: any) { return '⚠️ Коментар не додано: ' + (e?.message ?? e); }
 }
 
 export async function inbox(userId: string) {
-  const { rows } = await pool.query(`SELECT id, raw, type, amount, currency, merchant, occurred_at AS "occurredAt", account_id AS "accountId", category_id AS "categoryId", status, error
+  const { rows } = await pool.query(`SELECT id, raw, type, amount, currency, merchant, occurred_at AS "occurredAt", account_id AS "accountId", category_id AS "categoryId", status, error,
+    talko_id AS "talkoId", note, archive_error AS "archiveError"
     FROM bank_inbox WHERE user_id = $1 AND (status = 'pending' OR (status IN ('saved','dup') AND created_at > now() - interval '3 days')) ORDER BY occurred_at DESC LIMIT 100`, [userId]);
   return rows;
 }
@@ -723,14 +765,8 @@ async function correctByText(userId: string, token: string, chat: string, text: 
   if (!cat) { await botCall(token, 'sendMessage', { chat_id: chat, text: `Не знайшов статтю «${name.trim()}» для ${what}. Напишіть назву статті ще раз.` }); return true; }
   if (cat.id === it.category_id) { await botCall(token, 'sendMessage', { chat_id: chat, text: `${what} вже в статті «${cat.name}».` }); return true; }
   try {
-    let talkoId: string | null = it.talko_id ? String(it.talko_id) : null;
-    if (!talkoId) {
-      const day = kyivDay(new Date(it.occurred_at));
-      const list = await TK.transactions(userId, { from: day, to: day, accountId: it.account_id, type, max: 200 });
-      talkoId = list.items.find((x: any) => Math.floor(num(x.amount)) === whole && String(x.categoryId) === String(it.category_id))?.id ?? null;
-    }
-    if (!talkoId) throw new IntegrationError('не знайшов цю операцію в TALKO');
-    await TK.editTransaction(userId, talkoId, { categoryId: cat.id });
+    // the app's entry changes now; the archive too if it already holds it (else it gets the new category when archived)
+    if (it.talko_id) await TK.editTransaction(userId, String(it.talko_id), { categoryId: cat.id });
     await pool.query('UPDATE bank_inbox SET category_id = $2 WHERE id = $1', [it.id, cat.id]);
     countUse(userId, cat.id);
     await botCall(token, 'sendMessage', { chat_id: chat, text: `✏️ ${what}: стаття змінена на «${cat.name}»` });

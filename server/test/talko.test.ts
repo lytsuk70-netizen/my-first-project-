@@ -12,6 +12,7 @@ const { createApp } = await import('../src/app.ts');
 const TK = await import('../src/integrations/talko.ts');
 
 // ---- fake TALKO ----
+let talkoDown = false; // simulates TALKO refusing writes
 const calls: Array<{ name: string; args: any }> = [];
 const accounts = [
   { id: 'acc_privat', name: 'Приват', type: 'card', currency: 'UAH', balance: 20021, openingBalance: 22419 },
@@ -23,6 +24,7 @@ TK.setTalkoFactory(async (_url, key) => ({
   close: async () => {},
   callTool: async (name, args) => {
     calls.push({ name, args });
+    if (talkoDown && name === 'talko_add_transaction') return reply({ ok: false, code: 'ACTION_FAILED', message: 'TALKO недоступний' }, true);
     if (key !== 'talko-key-1234567890') return reply({ ok: false, code: 'UNAUTHORIZED', message: 'Невірний ключ' }, true);
     switch (name) {
       case 'talko_whoami': return reply({ companyId: 'c1', companyName: 'Правильний вибір', baseCurrency: 'UAH', role: 'owner' });
@@ -148,4 +150,26 @@ test('backup to Google Drive: script with the key, link checked, copy holds TALK
   const st2 = await ok('GET', '/backup');
   assert.equal(st2.connected, true); assert.ok(st2.lastAt); assert.equal(st2.lastError, null);
   g.close();
+});
+
+test('bank payment goes into the app first; TALKO down never holds it back, the archive gets it later once', async () => {
+  const BTG = await import('../src/integrations/bankTelegram.ts');
+  const uid = (await pool.query('SELECT id FROM users LIMIT 1')).rows[0].id;
+  await ok('POST', '/talko/connect', { url: 'https://talko.example.com/mcp', apiKey: 'talko-key-1234567890' });
+  const add = async (msg: number, amount: string) => (await pool.query("INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, type, amount, currency, merchant, account_id) VALUES ($1,'c',$2,$3,'expense',$4,'UAH','Zeekr','acc_privat') RETURNING id", [uid, msg, 'raw ' + msg, amount])).rows[0].id;
+  talkoDown = true;
+  const id = await add(901, '100.00');
+  const r = await BTG.save(uid, id, { categoryId: 'food' });
+  assert.equal(r.status, 'saved'); assert.equal(r.talkoId, null);
+  let inbox = await ok('GET', '/bank-inbox');
+  let it = inbox.find((x: any) => x.id === id);
+  assert.equal(it.status, 'saved'); assert.equal(it.talkoId, null); assert.ok(it.archiveError);
+  talkoDown = false;
+  const before = calls.filter((c) => c.name === 'talko_add_transaction').length;
+  await BTG.archivePending();
+  await BTG.archivePending(); // a second run writes nothing more
+  inbox = await ok('GET', '/bank-inbox');
+  it = inbox.find((x: any) => x.id === id);
+  assert.equal(it.talkoId, 'new-tx'); assert.equal(it.archiveError, null);
+  assert.equal(calls.filter((c) => c.name === 'talko_add_transaction' && c.args.confirmationToken).length - calls.slice(0, before).filter((c) => c.name === 'talko_add_transaction' && c.args.confirmationToken).length, 1);
 });
