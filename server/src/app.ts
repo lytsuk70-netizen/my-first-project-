@@ -357,6 +357,11 @@ export function createApp() {
     const b = z.object({ categoryId: text(200).min(1), accountId: text(200).optional(), type: z.enum(['income', 'expense']).optional(), remember: z.boolean().optional() }).parse(req.body);
     res.json(await BTG.save(uid(req), Number(req.params.id), b));
   }));
+  // transfers entered on the phone (sent or still waiting): bank notices that are their sides are not asked about
+  api.post('/bank-inbox/cover', h(async (req, res) => {
+    const b = z.object({ transfers: z.array(z.object({ fromAccountId: text(200), toAccountId: text(200), amount, amountTo: amount.optional(), date: isoDate.optional() })).max(100) }).parse(req.body);
+    res.json({ covered: await BTG.coverByTransfers(uid(req), b.transfers) });
+  }));
   api.post('/bank-inbox/:id/ignore', h(async (req, res) => { await BTG.ignore(uid(req), Number(req.params.id)); res.json({ ok: true }); }));
   api.get('/talko/categories', h(async (req, res) => res.json(await TK.categories(uid(req)))));
   api.post('/talko/categories', h(async (req, res) => {
@@ -502,6 +507,7 @@ export function createApp() {
       const cf = accs.find((a) => String(a.id) === b.fromAccountId)?.currency, ct = accs.find((a) => String(a.id) === b.toAccountId)?.currency;
       if (cf && ct && cf !== ct) return res.status(400).json({ error: 'rate_required', message: 'Вкажіть курс: скільки зараховано на рахунок у його валюті' });
     }
+    BTG.coverByTransfers(uid(req), [b]).catch((e) => console.error('cover', e));
     const r = await once(uid(req), b.clientId, async () => {
     let r: any = await TK.transfer(uid(req), b, b.confirmationToken);
     // the ✓ on the transfers screen is the confirmation: finish the preview → confirm steps here, in one request

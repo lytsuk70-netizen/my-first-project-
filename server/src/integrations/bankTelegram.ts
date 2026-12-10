@@ -365,6 +365,11 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   }
   await pool.query('UPDATE bank_inbox SET type = $2, amount = $3, currency = $4, merchant = $5, account_id = $6, category_id = $7 WHERE id = $1',
     [id, type, p.amount, currency, merchant, accountId, categoryId]);
+  // money moved between Юрій's own accounts and already entered in the app as a transfer: not asked about (Юрій, 10.12)
+  if (type && await transferCovers(userId, { type, accountId, amount: p.amount, at })) {
+    await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = $1", [id]);
+    return { status: 'skip' as const };
+  }
   if (type && accountId && categoryId) {
     const r = await save(userId, id, { categoryId, projectName });
     return { status: r.status as string, amount: p.amount, merchant, type, categoryName: cats.find((c: any) => c.id === categoryId)?.name as string | undefined };
@@ -431,6 +436,41 @@ export async function inbox(userId: string) {
   const { rows } = await pool.query(`SELECT id, raw, type, amount, currency, merchant, occurred_at AS "occurredAt", account_id AS "accountId", category_id AS "categoryId", status, error
     FROM bank_inbox WHERE user_id = $1 AND (status = 'pending' OR (status IN ('saved','dup') AND created_at > now() - interval '3 days')) ORDER BY occurred_at DESC LIMIT 100`, [userId]);
   return rows;
+}
+
+/** Is there a transfer (entered in the app) that this bank notice is one side of? Same account, sum and day (±1). */
+async function transferCovers(userId: string, x: { type: string; accountId: string | null; amount: string; at: Date }) {
+  const { rows } = await pool.query(
+    "SELECT from_account_id, to_account_id, amount::text, amount_to::text FROM talko_transfer_log WHERE user_id = $1 AND op_date BETWEEN ($2::timestamptz AT TIME ZONE 'Europe/Kyiv')::date - 1 AND ($2::timestamptz AT TIME ZONE 'Europe/Kyiv')::date + 1",
+    [userId, x.at.toISOString()]);
+  const a = num(x.amount);
+  return rows.some((t: any) => x.type === 'income'
+    ? (!x.accountId || t.to_account_id === x.accountId) && num(t.amount_to ?? t.amount) === a
+    : (!x.accountId || t.from_account_id === x.accountId) && num(t.amount) === a);
+}
+/**
+ * Transfers made in the app (also ones still on the phone, not in TALKO yet): bank notices that are their two sides
+ * stop waiting for a category. Returns how many were taken off the list.
+ */
+export async function coverByTransfers(userId: string, list: Array<{ fromAccountId: string; toAccountId: string; amount: string; amountTo?: string; date?: string }>) {
+  const { rows } = await pool.query("SELECT id, type, amount, account_id, occurred_at FROM bank_inbox WHERE user_id = $1 AND status = 'pending' AND occurred_at > now() - interval '10 days'", [userId]);
+  const done: Array<{ id: number; amount: string }> = [];
+  for (const it of rows) {
+    const day = new Date(it.occurred_at).getTime();
+    const hit = list.some((t) => {
+      const td = t.date ? Date.parse(t.date + 'T12:00:00Z') : Date.now();
+      if (Math.abs(td - day) > 1.5 * 86400_000) return false;
+      return it.type === 'income'
+        ? (!it.account_id || it.account_id === t.toAccountId) && num(t.amountTo ?? t.amount) === num(it.amount)
+        : (!it.account_id || it.account_id === t.fromAccountId) && num(t.amount) === num(it.amount);
+    });
+    if (hit) { await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = $1 AND status = 'pending'", [it.id]); done.push({ id: it.id, amount: it.amount }); }
+  }
+  if (done.length) {
+    const { rows: b } = await pool.query('SELECT token_enc, chat_id FROM bank_bots WHERE user_id = $1', [userId]);
+    if (b[0]?.chat_id) for (const d of done) await botCall(decrypt(b[0].token_enc), 'sendMessage', { chat_id: b[0].chat_id, text: `🔁 ${money0(d.amount)} — це ваш переказ між рахунками, вже є в застосунку. Не питаю.` }).catch(() => {});
+  }
+  return done.length;
 }
 
 export async function ignore(userId: string, id: number) {

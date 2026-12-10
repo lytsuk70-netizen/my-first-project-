@@ -505,7 +505,8 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const [bankTick, setBankTick] = useState(0);
   useEffect(() => {
     let alive = true;
-    const f = () => get('/bank-tg').then((r) => alive && setBankPending(r.pending ?? 0)).catch(() => {});
+    // transfers entered on the phone first take their bank notices off the list, so nothing already done is asked about
+    const f = () => coverTransfers().finally(() => get('/bank-tg').then((r) => alive && setBankPending(r.pending ?? 0)).catch(() => {}));
     f(); const t = window.setInterval(f, 60_000);
     return () => { alive = false; window.clearInterval(t); };
   }, [bankTick, version]);
@@ -2332,12 +2333,27 @@ function TBankTg() {
   );
 }
 
+/** Transfers still on the phone (not in TALKO yet) — the server marks the bank notices they explain. */
+const phoneTransfers = () => SY.ops().flatMap((o) => o.kind === 'transfer' ? [{ fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, ...(o.body.amountTo ? { amountTo: o.body.amountTo } : {}), date: o.body.date ?? o.at.slice(0, 10) }] : []);
+function coverTransfers(): Promise<unknown> {
+  const t = phoneTransfers();
+  return t.length ? post('/bank-inbox/cover', { transfers: t }).catch(() => {}) : Promise.resolve();
+}
+/** Offline too: a bank notice that is one side of a transfer on the phone is not shown. */
+function coveredByPhone(x: any) {
+  const n = (v: unknown) => Number(String(v ?? '').replace(/\s/g, '').replace(',', '.'));
+  const day = Date.parse(x.occurredAt);
+  return phoneTransfers().some((t) => Math.abs(Date.parse(t.date + 'T12:00:00Z') - day) < 1.5 * 86400_000 && (x.type === 'income'
+    ? (!x.accountId || x.accountId === t.toAccountId) && n(t.amountTo ?? t.amount) === n(x.amount)
+    : (!x.accountId || x.accountId === t.fromAccountId) && n(t.amount) === n(x.amount)));
+}
+
 /** Payments from PrivatBank that wait for a category («На яку статтю?»); the choice is remembered for the payee. */
 function TBankInbox({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { categories, accounts, toast, changed } = useTalko();
   const [items, setItems] = useState<any[] | null>(null);
   const [cur, setCur] = useState<any>(null);
-  const load = () => get('/bank-inbox').then((r) => setItems(r.filter((x: any) => x.status === 'pending'))).catch(() => setItems([]));
+  const load = () => coverTransfers().finally(() => get('/bank-inbox').then((r) => setItems(r.filter((x: any) => x.status === 'pending' && !coveredByPhone(x)))).catch(() => setItems([])));
   useEffect(() => { load(); }, []);
   async function choose(categoryId: string) {
     const it = cur; setCur(null);
