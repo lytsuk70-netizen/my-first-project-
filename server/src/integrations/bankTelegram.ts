@@ -450,10 +450,23 @@ async function archiveOne(userId: string, id: number, projectId: string | null =
   }
 }
 
-/** Recorded bank payments not yet in the TALKO archive are sent again (every 15 minutes). */
+/** A comment or category changed in the app after the entry was archived: the archive gets the change. */
+async function syncArchived(userId: string, id: number) {
+  const { rows } = await pool.query("SELECT * FROM bank_inbox WHERE id = $1 AND user_id = $2 AND talko_id IS NOT NULL AND archive_dirty", [id, userId]);
+  const it = rows[0]; if (!it) return;
+  try {
+    await TK.editTransaction(userId, String(it.talko_id), { categoryId: it.category_id, description: descOf(it) });
+    await pool.query('UPDATE bank_inbox SET archive_dirty = false, archive_error = NULL WHERE id = $1', [id]);
+  } catch (e: any) {
+    await pool.query('UPDATE bank_inbox SET archive_error = $2 WHERE id = $1', [id, String(e?.message ?? e).slice(0, 300)]);
+    throw e;
+  }
+}
+
+/** Recorded bank payments (or their later changes) not yet in the TALKO archive are sent again (every 15 minutes). */
 export async function archivePending() {
-  const { rows } = await pool.query("SELECT id, user_id FROM bank_inbox WHERE status = 'saved' AND talko_id IS NULL AND created_at > now() - interval '30 days' ORDER BY id LIMIT 50");
-  for (const r of rows) await archiveOne(r.user_id, r.id).catch((e) => console.error('[bank] archive', r.id, e?.message ?? e));
+  const { rows } = await pool.query("SELECT id, user_id, talko_id FROM bank_inbox WHERE status = 'saved' AND (talko_id IS NULL OR archive_dirty) AND created_at > now() - interval '30 days' ORDER BY id LIMIT 50");
+  for (const r of rows) await (r.talko_id ? syncArchived(r.user_id, r.id) : archiveOne(r.user_id, r.id)).catch((e) => console.error('[bank] archive', r.id, e?.message ?? e));
 }
 export function startArchiver() {
   setTimeout(() => { archivePending(); setInterval(archivePending, 15 * 60_000).unref(); }, 90_000).unref();
@@ -466,16 +479,14 @@ async function addComment(userId: string, id: number, comment: string): Promise<
   if (!it) return '⚠️ Не знайшов цю операцію — коментар не додано.';
   const c = comment.replace(/\s+/g, ' ').trim().slice(0, 300);
   // the comment is kept with the entry in the app; the archive gets it now or when the entry reaches it
-  await pool.query('UPDATE bank_inbox SET note = $2 WHERE id = $1', [id, c]);
-  if (!it.talko_id) return `✅ Коментар додано: ${c}`;
-  const desc = `${c}${it.merchant ? ' — ' + it.merchant : ''} (${kyivTime(new Date(it.occurred_at))})`;
-  try { await TK.editTransaction(userId, String(it.talko_id), { description: desc }); return `✅ Коментар додано: ${c}`; }
-  catch (e: any) { return '⚠️ Коментар не додано: ' + (e?.message ?? e); }
+  await pool.query('UPDATE bank_inbox SET note = $2, archive_dirty = (talko_id IS NOT NULL) WHERE id = $1', [id, c]);
+  if (it.talko_id) await syncArchived(userId, id).catch(() => { /* the archive gets it on the next round */ });
+  return `✅ Коментар додано: ${c}`;
 }
 
 export async function inbox(userId: string) {
   const { rows } = await pool.query(`SELECT id, raw, type, amount, currency, merchant, occurred_at AS "occurredAt", account_id AS "accountId", category_id AS "categoryId", status, error,
-    talko_id AS "talkoId", note, archive_error AS "archiveError"
+    talko_id AS "talkoId", note, archive_error AS "archiveError", archive_dirty AS "archiveDirty"
     FROM bank_inbox WHERE user_id = $1 AND (status = 'pending' OR (status IN ('saved','dup') AND created_at > now() - interval '3 days')) ORDER BY occurred_at DESC LIMIT 100`, [userId]);
   return rows;
 }
@@ -766,8 +777,8 @@ async function correctByText(userId: string, token: string, chat: string, text: 
   if (cat.id === it.category_id) { await botCall(token, 'sendMessage', { chat_id: chat, text: `${what} вже в статті «${cat.name}».` }); return true; }
   try {
     // the app's entry changes now; the archive too if it already holds it (else it gets the new category when archived)
-    if (it.talko_id) await TK.editTransaction(userId, String(it.talko_id), { categoryId: cat.id });
-    await pool.query('UPDATE bank_inbox SET category_id = $2 WHERE id = $1', [it.id, cat.id]);
+    await pool.query('UPDATE bank_inbox SET category_id = $2, archive_dirty = (talko_id IS NOT NULL) WHERE id = $1', [it.id, cat.id]);
+    if (it.talko_id) await syncArchived(userId, it.id).catch(() => { /* the archive gets it on the next round */ });
     countUse(userId, cat.id);
     await botCall(token, 'sendMessage', { chat_id: chat, text: `✏️ ${what}: стаття змінена на «${cat.name}»` });
   } catch (e: any) { await botCall(token, 'sendMessage', { chat_id: chat, text: '⚠️ Не виправлено: ' + (e?.message ?? e) }); }

@@ -40,6 +40,7 @@ TK.setTalkoFactory(async (_url, key) => ({
         if (!args.confirmationToken) return reply({ needsConfirmation: true, confirmationToken: 'tok-1', preview: `Витрата ${args.amount} UAH` });
         assert.equal(args.confirmationToken, 'tok-1');
         return reply({ ok: true, id: 'new-tx' });
+      case 'talko_edit_transaction': return reply({ ok: true, id: args.transactionId });
       case 'talko_transfer_between_accounts':
         if (args.date) return reply({ ok: false, code: 'ACTION_FAILED', message: 'Помилка: Перекази заднім числом вимкнені або цей проєкт не дозволений.' }, true);
         if (args.dryRun) return reply({ dryRun: true, before: 20021, after: 19021 });
@@ -172,4 +173,12 @@ test('bank payment goes into the app first; TALKO down never holds it back, the 
   it = inbox.find((x: any) => x.id === id);
   assert.equal(it.talkoId, 'new-tx'); assert.equal(it.archiveError, null);
   assert.equal(calls.filter((c) => c.name === 'talko_add_transaction' && c.args.confirmationToken).length - calls.slice(0, before).filter((c) => c.name === 'talko_add_transaction' && c.args.confirmationToken).length, 1);
+  // a comment/category changed in the app after archiving reaches the archive too
+  await pool.query("UPDATE bank_inbox SET note = 'мийка', category_id = 'inc', archive_dirty = true WHERE id = $1", [id]);
+  it = (await ok('GET', '/bank-inbox')).find((x: any) => x.id === id);
+  assert.equal(it.archiveDirty, true);
+  await BTG.archivePending();
+  const ed = calls.filter((c) => c.name === 'talko_edit_transaction').at(-1)!;
+  assert.equal(ed.args.transactionId, 'new-tx'); assert.equal(ed.args.categoryId, 'inc'); assert.match(ed.args.description, /^мийка — Zeekr \(\d\d:\d\d\)$/);
+  assert.equal((await ok('GET', '/bank-inbox')).find((x: any) => x.id === id).archiveDirty, false);
 });

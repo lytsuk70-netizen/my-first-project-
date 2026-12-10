@@ -32,6 +32,8 @@ interface Ctx {
   toast: (m: string, err?: boolean) => void;
   /** payments the Privat bot recorded in the app that are not in the TALKO archive yet */
   bankLocal: TTx[];
+  /** bot changes (comment, category) made in the app that the archive has not got yet, by TALKO id */
+  bankOver: Record<string, { categoryId: string; comment: string }>;
 }
 const TC = createContext<Ctx>(null as unknown as Ctx);
 const useTalko = () => useContext(TC);
@@ -74,7 +76,7 @@ function applyCatOps(cats: TCategory[], ops: Op[]): TCategory[] {
   }
   return out;
 }
-type BaseData = Omit<Ctx, 'version' | 'changed' | 'changedAll' | 'toast' | 'error' | 'outbox' | 'syncErr' | 'enqueue' | 'bankLocal'>;
+type BaseData = Omit<Ctx, 'version' | 'changed' | 'changedAll' | 'toast' | 'error' | 'outbox' | 'syncErr' | 'enqueue' | 'bankLocal' | 'bankOver'>;
 const EMPTY: BaseData = { accounts: [], totals: {}, totalBase: null, baseCurrency: 'UAH', categories: [], projects: [] };
 /** State that survives a reload (pull to refresh keeps the user on the same page); forgotten when the app is closed. */
 function useSticky<T>(key: string, init: T): [T, (v: T | ((p: T) => T)) => void] {
@@ -150,7 +152,7 @@ export function TalkoShell() {
   // payments the bot recorded: in the app at once, even before (or without) the TALKO archive
   const [bankRaw, setBankRaw] = useState<any[]>(() => readCache<any[]>('gok.banklocal', []));
   const loadBank = useCallback(() => get('/bank-inbox').then((r: any[]) => {
-    const l = (r ?? []).filter((x) => x.status === 'saved' && !x.talkoId && x.accountId && x.categoryId);
+    const l = (r ?? []).filter((x) => x.status === 'saved' && (!x.talkoId || x.archiveDirty) && x.accountId && x.categoryId);
     setBankRaw(l); writeCache('gok.banklocal', l);
   }).catch(() => { /* offline: keep the last list */ }), []);
   // entries made elsewhere (the Privat bot, another device) show up by themselves: every 30 s while the app is open and on return to it
@@ -161,7 +163,9 @@ export function TalkoShell() {
     document.addEventListener('visibilitychange', tick);
     return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', tick); };
   }, [loadAccounts, loadBank]);
-  const bankLocal: TTx[] = bankRaw.map((x) => {
+  const bankOver: Ctx['bankOver'] = Object.fromEntries(bankRaw.filter((x) => x.talkoId).map((x) => [String(x.talkoId),
+    { categoryId: x.categoryId, comment: x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? '') }]));
+  const bankLocal: TTx[] = bankRaw.filter((x) => !x.talkoId).map((x) => {
     const at = new Date(x.occurredAt);
     return { id: 'bank-' + x.id, type: x.type, amount: String(x.amount).replace(/\s/g, '').replace(',', '.'), currency: x.currency || 'UAH', accountId: x.accountId,
       categoryId: x.categoryId, categoryName: data.categories.find((c) => c.id === x.categoryId)?.name ?? null,
@@ -175,7 +179,7 @@ export function TalkoShell() {
     // after a write only balances and lists change; categories/projects are reloaded only when they were edited
     changed: async () => { setVersion((v) => v + 1); await loadAccounts(); },
     changedAll: async () => { await load(); setVersion((v) => v + 1); },
-    toast, bankLocal,
+    toast, bankLocal, bankOver,
   };
   const nav: Array<[Tab, string, JSX.Element, string]> = [
     ['expense', t.expenses, Icons.minus, 'expense'], ['income', t.income, Icons.plus, 'income'], ['accounts', t.accounts, Icons.wallet, ''],
@@ -366,7 +370,7 @@ let sharedExpr = '';
 const BANK_WAIT = 'Запис від бота вже в застосунку. Змінити його можна, щойно він потрапить в архів TALKO';
 function TEntry({ type }: { type: 'income' | 'expense' }) {
   const { t } = useT();
-  const { accounts, categories, version, toast, outbox, syncErr, enqueue, bankLocal } = useTalko();
+  const { accounts, categories, version, toast, outbox, syncErr, enqueue, bankLocal, bankOver } = useTalko();
   // the typed amount stays when switching between «Витрати» and «Доходи»
   const [expr, setExpr] = useState(() => sharedExpr);
   useEffect(() => { sharedExpr = expr; }, [expr]);
@@ -428,7 +432,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const items: TTx[] = [
     ...outbox.flatMap((o) => o.kind === 'add' && o.item.type === type ? [{ ...o.item, id: o.tmpId }] : []),
     ...bankLocal.filter((x) => x.type === type),
-    ...base,
+    ...base.map((x) => { const o = bankOver[x.id]; return o ? { ...x, categoryId: o.categoryId, categoryName: categories.find((c) => c.id === o.categoryId)?.name ?? x.categoryName, comment: o.comment } : x; }),
   ].filter((x) => !deleting.has(x.id))
     .map((x) => editsOf(x.id).reduce((a, o) => applyEdit(a, o), x))
     .filter((x) => x.localDate >= isoDay(-1))
