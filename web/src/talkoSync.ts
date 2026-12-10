@@ -39,7 +39,17 @@ const realIds: Record<string, string> = (() => { try { return JSON.parse(localSt
 export const realIdOf = (id: string) => realIds[id] ?? id;
 
 function load(): Op[] { try { return JSON.parse(localStorage.getItem(KEY) ?? '[]'); } catch { return []; } }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(queue)); } catch { /* storage full: keep in memory */ } }
+function save() { try { localStorage.setItem(KEY, JSON.stringify(queue)); } catch { /* storage full: keep in memory */ } mirror(); }
+// what is only on the phone also goes into the Google Drive backup (sent a little later, quietly; offline it waits)
+let mirrorTimer: number | undefined; let mirrored = '';
+function mirror() {
+  window.clearTimeout(mirrorTimer);
+  mirrorTimer = window.setTimeout(() => {
+    const js = JSON.stringify(queue);
+    if (js === mirrored) return;
+    api('POST', '/backup/phone', { ops: queue }).then(() => { mirrored = js; }).catch(() => { /* next change or start tries again */ });
+  }, 4000);
+}
 function emit(e: SyncEvent) { for (const l of listeners) l(e); }
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
@@ -207,3 +217,4 @@ window.addEventListener('online', wake);
 window.setInterval(() => { if (queue.some((o) => o.stuck)) kick(); }, RETRY_STUCK_MS);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
 kick(500);
+window.setTimeout(mirror, 3000);

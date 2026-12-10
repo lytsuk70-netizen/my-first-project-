@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL_3 ?? 'postgres://finance:finance@localhost:5432/finance_test3';
 process.env.APP_SECRET = 'test-secret-talko';
+process.env.TALKO_ENTITY_IDS = 'all'; // test fixture accounts carry no legal entity
 const { pool } = await import('../src/db.ts');
 const { migrate } = await import('../src/migrate.ts');
 const { createApp } = await import('../src/app.ts');
@@ -107,4 +108,36 @@ test('disconnect returns the app to local mode', async () => {
   await ok('DELETE', '/talko');
   assert.equal((await ok('GET', '/settings')).data_source, 'local');
   assert.equal((await api('GET', '/talko/accounts')).status, 400);
+});
+
+test('backup to Google Drive: script with the key, link checked, copy holds TALKO operations and the phone queue', async () => {
+  const http = await import('node:http');
+  const got: any[] = [];
+  // like Google: POST runs the script and answers 302 → the result is read with GET
+  const g = http.createServer((q, r) => {
+    if (q.method === 'POST') { let b = ''; q.on('data', (c) => (b += c)); q.on('end', () => { got.push(JSON.parse(b)); r.writeHead(302, { Location: '/result' }); r.end(); }); return; }
+    r.writeHead(200, { 'Content-Type': 'application/json' }); r.end(JSON.stringify({ ok: true, files: got.length }));
+  }).listen(0);
+  const port = (g.address() as AddressInfo).port;
+  await ok('POST', '/talko/connect', { url: 'https://talko.example.com/mcp', apiKey: 'talko-key-1234567890' });
+  const st = await ok('GET', '/backup');
+  assert.equal(st.connected, false);
+  const key = st.script.match(/TOKEN = '([^']+)'/)[1];
+  assert.equal((await api('POST', '/backup', { url: 'https://evil.example.com/x' })).status, 400);
+  await ok('POST', '/backup/phone', { ops: [{ id: 'op1', kind: 'transfer', body: { amount: '4900' } }] });
+  // the real link is script.google.com; here it points at the fake Google
+  await pool.query("UPDATE drive_backup SET url = $1", [`http://127.0.0.1:${port}/exec`]);
+  const r = await ok('POST', '/backup/now');
+  assert.equal(r.ok, true);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].token, key);
+  assert.match(got[0].name, /^groshi-ok_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.json$/);
+  const data = JSON.parse(got[0].content);
+  assert.equal(data.transactions.length, r.operations);
+  assert.ok(data.transactions.length >= 250);
+  assert.equal(data.phoneQueue[0].body.amount, '4900');
+  assert.ok(data.accounts.accounts.length >= 2);
+  const st2 = await ok('GET', '/backup');
+  assert.equal(st2.connected, true); assert.ok(st2.lastAt); assert.equal(st2.lastError, null);
+  g.close();
 });

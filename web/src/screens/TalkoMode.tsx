@@ -2177,14 +2177,14 @@ function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose
 
 function TMenu() {
   const { t } = useT();
-  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats'>('menu', null);
+  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup'>('menu', null);
   const [companyName, setCompanyName] = useState('');
   useEffect(() => { get('/talko/status').then((s) => setCompanyName(s.companyName ?? '')).catch(() => {}); }, []);
   return (
     <>
       <div className="topbar">
         {screen && <button className="icon-btn" onClick={() => setScreen(null)} aria-label="back">{Icons.back}</button>}
-        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват у Telegram' : t.menu}</h1>
+        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват у Telegram' : screen === 'backup' ? 'Копії на Google Диск' : t.menu}</h1>
       </div>
       {!screen && (
         <>
@@ -2196,6 +2196,7 @@ function TMenu() {
             <button className="item" onClick={() => setScreen('cats')}><span className="ic">🗂️</span><div className="main"><div className="t1">Статті</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('reports')}><span className="ic">📊</span><div className="main"><div className="t1">{t.reports}</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('talko')}><span className="ic">🔗</span><div className="main"><div className="t1">Підключення TALKO</div></div>{Icons.chevR}</button>
+            <button className="item" onClick={() => setScreen('backup')}><span className="ic">💾</span><div className="main"><div className="t1">Резервні копії на Google Диск</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Сповіщення Привату з Telegram</div></div>{Icons.chevR}</button>
           </div>
           <button className="btn danger block" style={{ marginTop: 16 }} onClick={async () => { await post('/auth/logout'); try { localStorage.removeItem('gok.me'); } catch { /* ignore */ } location.reload(); }}>{t.logout}</button>
@@ -2204,6 +2205,7 @@ function TMenu() {
       {screen === 'cats' && <TCategories onClose={() => setScreen(null)} />}
       {screen === 'reports' && <TReports />}
       {screen === 'talko' && <TalkoConnect />}
+      {screen === 'backup' && <TBackup />}
       {screen === 'bank' && <>
         <div className="faint" style={{ margin: '0 4px 8px' }}><b>1. Автоматично:</b> сервер бачить нові сповіщення Привату й сам записує витрати.</div>
         <TBankTg />
@@ -2211,6 +2213,44 @@ function TMenu() {
         <TBankBot />
       </>}
     </>
+  );
+}
+
+/** Backup copies on the user's own Google Drive (10.12): for restoring everything if the app breaks; nothing to read there. */
+function TBackup() {
+  const { toast } = useTalko();
+  const [st, setSt] = useState<any>(null);
+  const [url, setUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [edit, setEdit] = useState(false);
+  const load = () => get('/backup').then(setSt).catch((e) => toast(e.message, true));
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const go = async (fn: () => Promise<any>, ok: string) => { setBusy(true); try { const r = await fn(); toast(ok + (r?.operations != null ? ` — ${r.operations} операцій` : '')); setEdit(false); } catch (e: any) { toast(e.message, true); } finally { setBusy(false); load(); } };
+  if (!st) return <div className="empty">…</div>;
+  const when = st.lastAt ? new Date(st.lastAt).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : null;
+  return (
+    <div>
+      <div className="card" style={{ marginBottom: 12 }}>
+        {st.connected
+          ? <><b style={{ color: st.lastError ? '#ff9f0a' : '#30d158' }}>{st.lastError ? '⚠️ Остання спроба не вдалася' : '✅ Копії зберігаються'}</b>
+              <div className="faint" style={{ marginTop: 6 }}>Папка на Диску: «{st.folder}». {when ? `Остання копія: ${when}.` : 'Копій ще немає.'}</div>
+              {st.lastError && <div className="error" style={{ marginTop: 6 }}>{st.lastError}</div>}
+              <div className="faint" style={{ marginTop: 6 }}>Копія робиться сама після змін (раз на 20 хвилин) і щонайменше раз на день. Зберігаються останні 90.</div>
+              <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy} onClick={() => go(() => post('/backup/now'), 'Копію збережено на Диск')}>{busy ? 'Зберігаю…' : '💾 Зробити копію зараз'}</button>
+              {!edit && <button className="btn block" style={{ marginTop: 8 }} onClick={() => setEdit(true)}>Змінити підключення</button>}</>
+          : <div className="faint">Застосунок зберігатиме копії всіх ваших даних у ваш Google Диск, щоб усе можна було відновити, якщо з застосунком щось трапиться.</div>}
+      </div>
+      {(!st.connected || edit) && <div className="card">
+        <b>1.</b> Скопіюйте скрипт:
+        <button className="btn block" style={{ marginTop: 8 }} onClick={async () => { try { await navigator.clipboard.writeText(st.script); toast('Скрипт скопійовано'); } catch { toast('Не вдалося скопіювати — виділіть текст нижче', true); } }}>📋 Скопіювати скрипт</button>
+        <textarea className="input" readOnly value={st.script} style={{ marginTop: 8, height: 90, fontSize: 11, fontFamily: 'monospace' }} onFocus={(e) => e.currentTarget.select()} />
+        <div style={{ marginTop: 12 }}><b>2.</b> Відкрийте <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com</a> (увійдіть у свій Google), видаліть увесь текст і вставте скрипт. Натисніть 💾 «Зберегти».</div>
+        <div style={{ marginTop: 12 }}><b>3.</b> «Розгорнути» → «Нове розгортання» → тип «Веб-застосунок». «Виконувати від імені»: <b>Я</b>. «Хто має доступ»: <b>Усі</b>. Натисніть «Розгорнути» і дозвольте доступ до Диска.</div>
+        <div style={{ marginTop: 12 }}><b>4.</b> Скопіюйте «URL веб-застосунку» і вставте сюди:</div>
+        <input className="input" style={{ marginTop: 8 }} placeholder="https://script.google.com/macros/s/…/exec" value={url} onChange={(e) => setUrl(e.target.value.trim())} />
+        <button className="btn primary block" style={{ marginTop: 10 }} disabled={busy || !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)} onClick={() => go(() => post('/backup', { url }), 'Підключено, перша копія вже на Диску')}>{busy ? 'Перевіряю…' : 'Підключити'}</button>
+      </div>}
+    </div>
   );
 }
 

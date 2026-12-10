@@ -19,6 +19,7 @@ import * as MONO from './integrations/monobank.js';
 import * as HOOK from './integrations/webhook.js';
 import { deleteIntegration } from './integrations/store.js';
 import * as MCP from './integrations/mcp.js';
+import * as BK from './backup.js';
 import * as TK from './integrations/talko.js';
 import * as BTG from './integrations/bankTelegram.js';
 import { IntegrationError } from './integrations/http.js';
@@ -159,6 +160,16 @@ export function createApp() {
 
   // everything below requires a session
   api.use(auth.requireAuth);
+
+  // any change (not a read) means the next backup copy on Google Drive is due
+  api.use((req, _res, next) => { if (req.method !== 'GET' && !req.path.startsWith('/backup')) BK.markDirty(uid(req)); next(); });
+  api.get('/backup', h(async (req, res) => res.json(await BK.status(uid(req)))));
+  api.post('/backup', h(async (req, res) => {
+    const b = z.object({ url: z.string().url().max(500).refine((u) => /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u), 'Посилання має бути на кшталт https://script.google.com/macros/s/…/exec') }).parse(req.body);
+    res.json(await BK.setUrl(uid(req), b.url));
+  }));
+  api.post('/backup/now', h(async (req, res) => res.json(await BK.run(uid(req)))));
+  api.post('/backup/phone', h(async (req, res) => { const b = z.object({ ops: z.array(z.any()).max(2000) }).parse(req.body); await BK.savePhone(uid(req), b.ops); res.json({ ok: true }); }));
 
   api.post('/auth/password', h(async (req, res) => {
     const body = z.object({ current: z.string(), next: z.string().min(8).max(200) }).parse(req.body);
