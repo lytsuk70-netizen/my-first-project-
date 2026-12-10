@@ -500,3 +500,8 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-histbody .item .amt { font-size: 21px; align-self: flex-start; }
 .m-histbody .item .amt small { font-size: 17px; margin-top: 2px; color: var(--text-2); }
 .m-histbody .item .amt .amt-acc { font-size: 18px; }
+/* 10.12 Юрій: screens must not slide left/right. A scroller with overflow-y:auto also scrolls sideways
+   when anything inside (a chart tooltip, a long label) sticks out by a pixel: sideways is switched off. */
+html, body, .app { overflow-x: clip; overscroll-behavior-x: none; }
+.m-mid, .m-histbody, .m-hist > .m-picker, .m-scrollwrap, .m-catgrid, .m-iconlist, .m-icongrid, .sheet { overflow-x: hidden; overscroll-behavior-x: none; }
+.card, .donut-wrap, .legend, .chart-wrap { max-width: 100%; min-width: 0; }
