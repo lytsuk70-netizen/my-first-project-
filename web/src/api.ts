@@ -3,14 +3,16 @@ export class ApiError extends Error {
 }
 
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+  // no request may hang for ever (a change stuck «on its way» froze the app's lists): 2 minutes at most
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 120_000);
   const res = await fetch('/api' + path, {
-    method,
+    method, signal: ctl.signal,
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'groshi-ok' },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const isJson = res.headers.get('content-type')?.includes('json');
-  const data = isJson ? await res.json() : await res.text();
+  const data = await (isJson ? res.json() : res.text()).finally(() => clearTimeout(timer));
   if (!res.ok) throw new ApiError(res.status, (isJson && (data as any).message) || res.statusText);
   return data as T;
 }

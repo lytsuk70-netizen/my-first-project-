@@ -407,7 +407,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
     let alive = true;
     get('/talko/transactions' + qs({ from: isoDay(-1), to: todayISO(), type }))
       // entries that live only on the phone (not in TALKO yet) stay in the list
-      .then((r) => { if (alive && !SY.sending()) setBase((old) => [...old.filter((x) => x.id.startsWith('tmp-') && SY.realIdOf(x.id) === x.id && !SY.hasAdd(x.id)), ...(r.items ?? [])]); })
+      .then((r) => { if (alive && !SY.sendingAdd()) setBase((old) => [...old.filter((x) => x.id.startsWith('tmp-') && SY.realIdOf(x.id) === x.id && !SY.hasAdd(x.id)), ...(r.items ?? [])]); })
       .catch(() => { /* offline: keep what we have */ });
     return () => { alive = false; };
   }, [version, type, setBase]);
