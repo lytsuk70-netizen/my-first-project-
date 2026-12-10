@@ -192,6 +192,7 @@ function TxSheet({ type, amount, accountId, categoryId, comment, onClose, title 
   const cats = categories.filter((c) => c.type === f.type);
   // personal categories (and ПВ) first, like the entry screen; «Усі статті» shows the business ones too
   const [allCats, setAllCats] = useState(false);
+  const [openFolder, setOpenFolder] = useState<string | null>(null);
   const mine = mainCategories(categories, f.type).filter(shownCat);
   const mineIds = new Set(mine.map((c) => c.id));
   const ordered = allCats
@@ -237,7 +238,14 @@ function TxSheet({ type, amount, accountId, categoryId, comment, onClose, title 
           </div>
           <Field label={t.category}>
             <div className="chips" style={{ flexWrap: 'wrap' }}>
-              {ordered.map((c) => <button key={c.id} className={'chip' + (f.categoryId === c.id ? ' on' : '')} onClick={() => setF({ ...f, categoryId: c.id })}>{allCats && c.parentId ? '↳ ' : ''}{c.name}</button>)}
+              {/* folders open on a tap, like everywhere in the app */}
+              {ordered.filter((c) => !(c.parentId && ordered.some((p) => p.id === c.parentId))).flatMap((c) => {
+                const kids = ordered.filter((x) => x.parentId === c.id);
+                if (!kids.length) return [<button key={c.id} className={'chip' + (f.categoryId === c.id ? ' on' : '')} onClick={() => setF({ ...f, categoryId: c.id })}>{c.name}</button>];
+                const isOpen = openFolder === c.id || (openFolder === null && kids.some((k) => k.id === f.categoryId));
+                return [<button key={c.id} className={'chip' + (kids.some((k) => k.id === f.categoryId) ? ' on' : '')} onClick={() => setOpenFolder(isOpen ? '' : c.id)}>📁 {c.name} {isOpen ? '⌄' : '›'}</button>,
+                  ...(isOpen ? kids.map((k) => <button key={k.id} className={'chip' + (f.categoryId === k.id ? ' on' : '')} onClick={() => setF({ ...f, categoryId: k.id })}>↳ {k.name}</button>) : [])];
+              })}
               <button className="chip" onClick={() => setAllCats(!allCats)}>{allCats ? 'Лише мої' : 'Усі статті…'}</button>
             </div>
           </Field>
@@ -380,7 +388,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
       setSel((s) => s === op.tmpId ? id : s);
     }
     if (op.kind === 'delete') setBase((b) => b.filter((x) => x.id !== op.txId));
-    if (op.kind === 'edit') setBase((b) => b.map((x) => x.id !== op.txId ? x : { ...x, ...(op.body.description !== undefined ? { comment: op.body.description } : {}), ...(op.body.date ? { localDate: op.body.date } : {}) }).filter((x) => x.localDate >= isoDay(-1)));
+    if (op.kind === 'edit') setBase((b) => b.map((x) => x.id !== op.txId ? x : { ...x, ...(op.body.description !== undefined ? { comment: op.body.description } : {}), ...(op.body.date ? { localDate: op.body.date } : {}), ...(op.body.categoryId ? { categoryId: op.body.categoryId, ...(op.categoryName ? { categoryName: op.categoryName } : {}) } : {}), ...(op.body.amount ? { amount: op.body.amount } : {}) }).filter((x) => x.localDate >= isoDay(-1)));
   }), [type, setBase]);
   const deleting = new Set<string>(outbox.flatMap((o) => o.kind === 'delete' ? [o.txId] : []));
   const editsOf = (id: string) => outbox.filter((o): o is Extract<Op, { kind: 'edit' }> => o.kind === 'edit' && o.txId === id);
@@ -1574,9 +1582,9 @@ function ListPicker({ title, items, value, onPick, onClose }: { title: string; i
       <div className="m-picker-top"><button onClick={onClose} aria-label="Назад">‹</button><b>{title}</b><span /></div>
       <div className="list acc-list m-histbody">
         {items.filter((x) => !x.parent || open.has(x.parent)).map((x) => (
-          <div key={x.id} className="item" onClick={() => { if (x.folder) { toggle(x.id); return; } onPick(x.id); onClose(); }}>
+          <div key={x.id + (x.parent ?? '') + (x.folder ? 'f' : '')} className="item" onClick={() => { if (x.folder) { toggle(x.id); return; } onPick(x.id); onClose(); }}>
             <div className="main"><div className="t1" style={x.parent ? { paddingLeft: 22 } : undefined}>{x.folder && <span style={{ color: '#d63ad6' }}>📁 </span>}{x.label}</div></div>
-            <div className="amt num c-balance">{x.folder ? (open.has(x.id) ? '⌄' : '›') : ''}{x.id === value && <span className="m-check"> ✓</span>}</div>
+            <div className="amt num c-balance">{x.folder ? (open.has(x.id) ? '⌄' : '›') : ''}{x.id === value && !x.folder && <span className="m-check"> ✓</span>}</div>
           </div>
         ))}
       </div>
@@ -1641,7 +1649,11 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   if (pick === 'account') return <ListPicker title="Рахунок" value={accountId} onClose={() => setPick(null)}
     items={[{ id: '', label: 'Усі рахунки' }, ...accounts.map((a) => ({ id: a.id, label: a.name, sub: money(a.balance, a.currency) }))]} onPick={setAccountId} />;
   if (pick === 'category') return <ListPicker title="Стаття" value={categoryId} onClose={() => setPick(null)}
-    items={[{ id: '', label: 'Усі статті' }, ...ordered.map((c) => ({ id: c.id, label: (c.parentId ? '   ↳ ' : '') + c.name, folder: !c.parentId && cats.some((x) => x.parentId === c.id) }))]} onPick={setCategoryId} />;
+    items={[{ id: '', label: 'Усі статті' }, ...ordered.filter((c) => !(c.parentId && cats.some((x) => x.id === c.parentId))).flatMap((c) => {
+      const k = cats.filter((x) => x.parentId === c.id);
+      // a folder opens on a tap; inside, «Уся папка» shows everything in it
+      return k.length ? [{ id: c.id, label: c.name, folder: true }, { id: c.id, label: 'Уся папка «' + c.name + '»', parent: c.id }, ...k.map((x) => ({ id: x.id, label: x.name, parent: c.id }))] : [{ id: c.id, label: c.name }];
+    })]} onPick={setCategoryId} />;
   return (
     <div className="m-hist">
       <div className="m-picker-top">
