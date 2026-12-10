@@ -113,5 +113,6 @@ export function startScheduler() {
     const { rows } = await pool.query("SELECT user_id FROM drive_backup WHERE url IS NOT NULL AND (dirty OR last_at IS NULL OR last_at < now() - interval '24 hours')").catch(() => ({ rows: [] as any[] }));
     for (const x of rows) await run(x.user_id).catch((e) => console.error('[backup]', e?.message ?? e));
   };
-  setTimeout(() => { tick(); setInterval(tick, 20 * 60_000).unref(); }, 60_000).unref();
+  const safe = () => { tick().catch((e) => console.error('[backup] round', e?.message ?? e)); };
+  setTimeout(() => { safe(); setInterval(safe, 20 * 60_000).unref(); }, 60_000).unref();
 }

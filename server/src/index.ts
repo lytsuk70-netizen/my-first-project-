@@ -6,6 +6,8 @@ import { startMonobankScheduler } from './integrations/monobank.js';
 import { startScheduler as startBackups } from './backup.js';
 import { startAll as startBankTelegram, startAllBots as startBankBots, startArchiver as startBankArchiver } from './integrations/bankTelegram.js';
 
+// a forgotten promise in a background job must not stop the whole app for Юрій
+process.on('unhandledRejection', (e: any) => console.error('[unhandled]', e?.message ?? e));
 const port = Number(process.env.PORT ?? 3000);
 
 await migrate();

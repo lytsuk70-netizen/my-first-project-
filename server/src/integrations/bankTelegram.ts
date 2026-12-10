@@ -469,7 +469,9 @@ export async function archivePending() {
   for (const r of rows) await (r.talko_id ? syncArchived(r.user_id, r.id) : archiveOne(r.user_id, r.id)).catch((e) => console.error('[bank] archive', r.id, e?.message ?? e));
 }
 export function startArchiver() {
-  setTimeout(() => { archivePending(); setInterval(archivePending, 15 * 60_000).unref(); }, 90_000).unref();
+  // a failure here must never take the server down (10.12: a missing column crashed it every 90 s)
+  const tick = () => { archivePending().catch((e) => console.error('[bank] archive round', e?.message ?? e)); };
+  setTimeout(() => { tick(); setInterval(tick, 15 * 60_000).unref(); }, 90_000).unref();
 }
 
 /** Puts Юрій's comment in front of the recorded operation's description: what it was for first, then the payee and the bank's time. */
