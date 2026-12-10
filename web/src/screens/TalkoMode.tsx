@@ -1983,7 +1983,7 @@ function TCategories({ onClose, onPick, initialType }: { onClose: () => void; on
         <button className={type === 'expense' ? 'on' : ''} onClick={() => { setType('expense'); setFolder(null); }}>Витрати</button>
         <button className={type === 'income' ? 'on' : ''} onClick={() => { setType('income'); setFolder(null); }}>Доходи</button>
       </div>}
-      <div className="m-catgrid">
+      <div className={'m-catgrid' + (editMode ? ' editing' : '')}>
         <div className="m-cats">{grid.map(tile)}</div>
       </div>
       {editMode && <div className="m-cathint">Статті можна об'єднувати в папки. Для цього натисніть на статтю, не відпускайте її 1 секунду й перетягніть на іншу статтю чи папку.</div>}
