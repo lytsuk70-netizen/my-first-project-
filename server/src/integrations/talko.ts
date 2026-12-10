@@ -451,14 +451,27 @@ export async function transfer(userId: string, input: { fromAccountId: string; t
   const base: Json = {
     fromAccountId: input.fromAccountId, toAccountId: input.toAccountId, amount: Number(input.amount),
     ...(input.amountTo ? { amountTo: Number(input.amountTo) } : {}), ...(input.description ? { description: input.description } : {}),
-    ...(input.date ? { date: input.date.slice(0, 10) } : {}),
+  };
+  // TALKO may forbid backdated transfers (10.12: «Перекази заднім числом вимкнені»): today's transfer goes without a date;
+  // an older one is tried with its date, and if refused, goes as of now with the real day in the comment.
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
+  const day = input.date?.slice(0, 10);
+  if (day && day < today) base.date = day;
+  const call = async (args: Json) => {
+    try { return await talko(userId, 'talko_transfer_between_accounts', args); }
+    catch (e: any) {
+      if (!args.date || !/заднім числом|backdat/i.test(String(e?.message ?? ''))) throw e;
+      const { date: _d, ...rest } = args;
+      const note = `від ${day!.slice(8, 10)}.${day!.slice(5, 7)}`;
+      return talko(userId, 'talko_transfer_between_accounts', { ...rest, description: rest.description ? `${rest.description} (${note})` : `Переказ ${note}` });
+    }
   };
   if (!confirmationToken) {
     // dry run: balances before/after, nothing is written
-    const preview = await talko(userId, 'talko_transfer_between_accounts', { ...base, dryRun: true });
+    const preview = await call({ ...base, dryRun: true });
     return { status: 'needs_confirmation' as const, confirmationToken: confirmationOf(preview) ?? 'dry-run-ok', preview };
   }
-  const r = await talko(userId, 'talko_transfer_between_accounts', confirmationToken === 'dry-run-ok' ? base : { ...base, confirmationToken, confirmationReason: 'Підтверджено в застосунку «Гроші ОК»' });
+  const r = await call(confirmationToken === 'dry-run-ok' ? base : { ...base, confirmationToken, confirmationReason: 'Підтверджено в застосунку «Гроші ОК»' });
   const token = confirmationOf(r);
   if (token && token !== confirmationToken && !r.id && !r.transferId) return { status: 'needs_confirmation' as const, confirmationToken: token, preview: r };
   // TALKO said nothing about a new transfer (Юрій, 09.12: two transfers showed in the app but never reached TALKO):
@@ -480,12 +493,14 @@ export async function transfer(userId: string, input: { fromAccountId: string; t
  * so several pages are read (a retry from the phone must never write a second copy).
  */
 export async function findTransfer(userId: string, input: { fromAccountId: string; toAccountId: string; amount: string; date?: string }): Promise<Json | null> {
-  const day = (input.date ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' })).slice(0, 10);
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
+  const day = (input.date ?? today).slice(0, 10);
   let cursor: string | undefined;
   for (let page = 0; page < 6; page++) {
     const w = await talko(userId, 'talko_get_cash_workspace', { view: 'transfers', accountId: input.fromAccountId, limit: 200, ...(cursor ? { cursor } : {}) });
     const hit = ((w.transfers ?? []) as Json[]).find((t) => String(t.fromAccountId) === input.fromAccountId && String(t.toAccountId) === input.toAccountId
-      && Math.abs(Number(t.amount) - Number(input.amount)) < 0.005 && new Date(String(t.date)).toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' }) === day);
+      && Math.abs(Number(t.amount) - Number(input.amount)) < 0.005 && ((d) => d >= day && d <= today)(new Date(String(t.date)).toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' })));
+    // (a backdated transfer TALKO refused to backdate was written as of a later day, so any day from its own to today counts)
     if (hit) return hit;
     if (!w.hasMore || !w.nextCursor) return null;
     cursor = String(w.nextCursor);
