@@ -61,6 +61,8 @@ export function syncError() {
 /** Changes being sent now (stuck ones wait aside and do not count). */
 export function busy() { return queue.some((o) => !o.stuck); }
 export function isInflight(id: string) { return inflight === id; }
+/** A change is being sent right now: TALKO's numbers read at this moment may or may not hold it yet. */
+export function sending() { return inflight !== null; }
 /** Takes a change out of the phone's queue for good (the user's choice, e.g. a stuck transfer entered by mistake). */
 export function discard(id: string) { queue = queue.filter((o) => o.id !== id); save(); emit({ type: 'change' }); }
 const RETRY_STUCK_MS = 15 * 60_000;

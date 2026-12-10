@@ -100,8 +100,10 @@ export function TalkoShell() {
   const load = useCallback(async () => {
     try {
       const [a, c, p] = await Promise.all([get('/talko/accounts'), get('/talko/categories'), get('/talko/projects')]);
-      // while changes wait in the queue TALKO's balances are behind; keep ours and refresh after the queue is sent
-      if (SY.busy()) setData((d) => ({ ...d, categories: c, projects: p }));
+      // TALKO's balances hold every change already sent; queued ones are laid on top (pendingDeltas).
+      // Only while a change is on its way is the moment unclear — then the old balances stay (10.12: a waiting
+      // transfer used to freeze balances and lists for hours, so entries made by the bot did not show up)
+      if (SY.sending()) setData((d) => ({ ...d, categories: c, projects: p }));
       else setData(() => ({ accounts: a.accounts, totals: a.totalsByCurrency, totalBase: a.totalBase, baseCurrency: a.baseCurrency, categories: c, projects: p }));
       setError(null);
     } catch (e: any) { if (!readCache<BaseData>('gok.base', EMPTY).accounts.length) setError(e.message); }
@@ -109,7 +111,7 @@ export function TalkoShell() {
   const loadAccounts = useCallback(async () => {
     try {
       const a = await get('/talko/accounts');
-      if (SY.busy()) return;
+      if (SY.sending()) return;
       setData((d) => ({ ...d, accounts: a.accounts, totals: a.totalsByCurrency, totalBase: a.totalBase, baseCurrency: a.baseCurrency })); setError(null);
     } catch { /* keep the cached balances */ }
   }, [setData]);
@@ -143,6 +145,13 @@ export function TalkoShell() {
       refreshTimer.current = window.setTimeout(() => { setVersion((v) => v + 1); loadAccounts(); }, 1500);
     }
   }), [setData, loadAccounts, toast]);
+  // entries made elsewhere (the Privat bot, another device) show up by themselves: every 30 s while the app is open and on return to it
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === 'visible' && navigator.onLine) { setVersion((v) => v + 1); loadAccounts(); } };
+    const t = window.setInterval(tick, 30_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', tick); };
+  }, [loadAccounts]);
   const pendingDeltas = outbox.flatMap(opDeltas);
   const ctx: Ctx = {
     ...data, accounts: byOrder(applyDeltas(data.accounts, pendingDeltas), order.a), categories: byOrder(applyCatOps(data.categories, outbox), order.c), version, error, outbox, syncErr,
@@ -381,7 +390,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
     let alive = true;
     get('/talko/transactions' + qs({ from: isoDay(-1), to: todayISO(), type }))
       // entries that live only on the phone (not in TALKO yet) stay in the list
-      .then((r) => { if (alive && !SY.busy()) setBase((old) => [...old.filter((x) => x.id.startsWith('tmp-') && SY.realIdOf(x.id) === x.id && !SY.hasAdd(x.id)), ...(r.items ?? [])]); })
+      .then((r) => { if (alive && !SY.sending()) setBase((old) => [...old.filter((x) => x.id.startsWith('tmp-') && SY.realIdOf(x.id) === x.id && !SY.hasAdd(x.id)), ...(r.items ?? [])]); })
       .catch(() => { /* offline: keep what we have */ });
     return () => { alive = false; };
   }, [version, type, setBase]);
