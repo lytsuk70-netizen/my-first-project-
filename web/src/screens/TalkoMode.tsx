@@ -1267,11 +1267,13 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   const acc = accounts.find((a) => a.id === tx.accountId);
   const exp = tx.type === 'expense';
   const [queued, setQueued] = useState<FQ.QFile[]>(() => FQ.pendingFor(tx.id));
-  const [lost, setLost] = useState<FQ.QFile[]>(() => FQ.orphans());
+  // a document whose own entry was lost is offered only on entries of the same day (the 09.12 scan belongs to МебТех, not to every entry)
+  const lostHere = () => FQ.orphans().filter((f) => { const d = new Date(f.at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` === tx.localDate; });
+  const [lost, setLost] = useState<FQ.QFile[]>(lostHere);
   // a just-entered expense opens with the comment field ready to type in
   useEffect(() => { if (pending && !note) noteRef.current?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => FQ.subscribe((e) => {
-    setQueued(FQ.pendingFor(tx.id)); setLost(FQ.orphans());
+    setQueued(FQ.pendingFor(tx.id)); setLost(lostHere());
     if (e.type === 'sent' && e.txId === SY.realIdOf(tx.id)) setFiles((x) => (x ?? []).some((f) => f.id === e.result.id) ? x : [...(x ?? []), e.result]);
     if (e.type === 'failed' && FQ.pendingFor(tx.id).some((f) => f.id === e.file.id)) toast('TALKO не прийняв файл: ' + e.message + ' — він збережений у телефоні', true);
   }), [tx.id]);
@@ -1411,11 +1413,16 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   const cats = categories.filter((c) => c.type === tx.type);
   const mine = mainCategories(categories, tx.type);
   const mineIds = new Set(mine.map((c) => c.id));
-  const catList = [...mine, ...cats.filter((c) => c.parentId && mineIds.has(c.parentId) && !mineIds.has(c.id))];
+  // like «Деньги ОК»: a folder (Сім'я, Дім…) opens to show its categories; a category is picked with one tap
+  const kids = (id: string) => cats.filter((c) => c.parentId === id);
+  const catTree = mine.filter((c) => !(c.parentId && mineIds.has(c.parentId) && kids(c.parentId).length)).flatMap((c) => {
+    const k = kids(c.id);
+    return k.length ? [{ id: c.id, label: c.name, folder: true }, ...k.map((x) => ({ id: x.id, label: x.name, parent: c.id }))] : [{ id: c.id, label: c.name }];
+  });
   if (mode === 'account') return <ListPicker title="Рахунок" value={tx.accountId} onClose={() => setMode(null)}
     items={accounts.map((a) => ({ id: a.id, label: a.name, sub: money(a.balance, a.currency) }))} onPick={moveAccount} />;
   if (mode === 'category') return <ListPicker title="Стаття" value={tx.categoryId ?? ''} onClose={() => setMode(null)}
-    items={catList.map((c) => ({ id: c.id, label: c.name }))} onPick={(id) => { if (id !== tx.categoryId) edit({ categoryId: id }, { categoryName: categories.find((c) => c.id === id)?.name }); }} />;
+    items={catTree} onPick={(id) => { if (id !== tx.categoryId) edit({ categoryId: id }, { categoryName: categories.find((c) => c.id === id)?.name }); }} />;
   const comment = cleanComment(tx.comment, tx.categoryName, acc?.name);
   const noteDirty = note.trim() !== comment.trim();
   const saveNote = () => { if (noteDirty) { saveComment(note); toast('Коментар збережено'); } };
@@ -1482,7 +1489,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
             <div className="m-efile" key={'lost' + f.id}>
               <button className="m-efile-open" onClick={() => window.open(FQ.previewUrl(f), '_blank')}>
                 {f.contentType.startsWith('image/') ? <img src={'data:' + f.contentType + ';base64,' + f.data} alt="" /> : <span className="m-edoc">📄</span>}
-                <span className="m-efile-name"><span className="ellipsis">{f.name}</span><small>Документ без запису ({new Date(f.at).toLocaleDateString('uk-UA')})</small></span>
+                <span className="m-efile-name"><span className="ellipsis">{f.name}</span><small>Скан від {new Date(f.at).toLocaleDateString('uk-UA')}, загубився від свого запису. Це від цього запису?</small></span>
               </button>
               <button className="m-efile-st" onClick={() => { FQ.relink(f.id, tx.id); toast('Документ прикріплено'); }}>📎 Сюди</button>
             </div>
@@ -1557,7 +1564,24 @@ const periodName = (p: Period) => {
   return `${s.charAt(0).toUpperCase() + s.slice(1)} ${y}`;
 };
 
-function ListPicker({ title, items, value, onPick, onClose }: { title: string; items: Array<{ id: string; label: string; sub?: string; folder?: boolean }>; value: string; onPick: (id: string) => void; onClose: () => void }) {
+function ListPicker({ title, items, value, onPick, onClose }: { title: string; items: Array<{ id: string; label: string; sub?: string; folder?: boolean; parent?: string }>; value: string; onPick: (id: string) => void; onClose: () => void }) {
+  // items with a parent sit inside a folder: tapping the folder opens or closes it (the folder holding the current choice starts open)
+  const nested = items.some((x) => x.parent);
+  const [open, setOpen] = useState<Set<string>>(() => new Set(items.filter((x) => x.id === value && x.parent).map((x) => x.parent!)));
+  const toggle = (id: string) => setOpen((o) => { const n = new Set(o); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  if (nested) return (
+    <div className="m-hist">
+      <div className="m-picker-top"><button onClick={onClose} aria-label="Назад">‹</button><b>{title}</b><span /></div>
+      <div className="list acc-list m-histbody">
+        {items.filter((x) => !x.parent || open.has(x.parent)).map((x) => (
+          <div key={x.id} className="item" onClick={() => { if (x.folder) { toggle(x.id); return; } onPick(x.id); onClose(); }}>
+            <div className="main"><div className="t1" style={x.parent ? { paddingLeft: 22 } : undefined}>{x.folder && <span style={{ color: '#d63ad6' }}>📁 </span>}{x.label}</div></div>
+            <div className="amt num c-balance">{x.folder ? (open.has(x.id) ? '⌄' : '›') : ''}{x.id === value && <span className="m-check"> ✓</span>}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
   return (
     <div className="m-hist">
       <div className="m-picker-top"><button onClick={onClose} aria-label="Назад">‹</button><b>{title}</b><span /></div>
