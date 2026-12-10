@@ -465,10 +465,7 @@ export async function transfer(userId: string, input: { fromAccountId: string; t
   // look for it in TALKO before calling it saved
   if (!(r.id ?? r.transferId ?? r.transfer?.id)) {
     forgetTransfers(userId);
-    const w = await talko(userId, 'talko_get_cash_workspace', { view: 'transfers', accountId: input.fromAccountId, limit: 50 }).catch(() => null);
-    const day = (input.date ?? new Date().toISOString()).slice(0, 10);
-    const hit = (w?.transfers ?? []).find((t: Json) => String(t.toAccountId) === input.toAccountId && Math.abs(Number(t.amount) - Number(input.amount)) < 0.005
-      && new Date(String(t.date)).toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' }) === day);
+    const hit = await findTransfer(userId, input).catch(() => null);
     if (!hit) {
       console.error('[talko] transfer not created', JSON.stringify(r).slice(0, 500));
       throw new IntegrationError('TALKO не провів переказ: ' + String(r.message ?? r.note ?? 'немає підтвердження').slice(0, 200), 503);
@@ -476,6 +473,24 @@ export async function transfer(userId: string, input: { fromAccountId: string; t
     return { status: 'saved' as const, result: { ...r, id: hit.id } };
   }
   return { status: 'saved' as const, result: r };
+}
+
+/**
+ * A transfer already in TALKO: same accounts, sum and Kyiv day. TALKO lists an account's transfers in no date order,
+ * so several pages are read (a retry from the phone must never write a second copy).
+ */
+export async function findTransfer(userId: string, input: { fromAccountId: string; toAccountId: string; amount: string; date?: string }): Promise<Json | null> {
+  const day = (input.date ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' })).slice(0, 10);
+  let cursor: string | undefined;
+  for (let page = 0; page < 6; page++) {
+    const w = await talko(userId, 'talko_get_cash_workspace', { view: 'transfers', accountId: input.fromAccountId, limit: 200, ...(cursor ? { cursor } : {}) });
+    const hit = ((w.transfers ?? []) as Json[]).find((t) => String(t.fromAccountId) === input.fromAccountId && String(t.toAccountId) === input.toAccountId
+      && Math.abs(Number(t.amount) - Number(input.amount)) < 0.005 && new Date(String(t.date)).toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' }) === day);
+    if (hit) return hit;
+    if (!w.hasMore || !w.nextCursor) return null;
+    cursor = String(w.nextCursor);
+  }
+  return null;
 }
 
 /** Change a transfer in TALKO (date, amounts, comment); both accounts move together. */

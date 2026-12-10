@@ -129,7 +129,7 @@ async function send(op: Op): Promise<string | undefined> {
     case 'delete': await api('DELETE', '/talko/transactions/' + encodeURIComponent(op.txId) + '?clientId=' + op.id); return;
     case 'edit': await api('PATCH', '/talko/transactions/' + encodeURIComponent(op.txId), op.body.categoryId ? { ...op.body, categoryId: realIdOf(op.body.categoryId) } : op.body); return;
     case 'transfer': {
-      const r = await api('POST', '/talko/transfers', { ...op.body, autoConfirm: true, clientId: op.id });
+      const r = await api('POST', '/talko/transfers', { ...op.body, date: op.body.date ?? (() => { const d = new Date(op.at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })(), autoConfirm: true, clientId: op.id, retry: (op.tries ?? 0) > 0 || !!op.stuckAt });
       if (r.status !== 'saved') throw new ApiError(422, 'TALKO не підтвердив переказ');
       return;
     }
@@ -143,7 +143,8 @@ async function run() {
     // stuck changes are offered to TALKO again after a while
     const now = Date.now();
     let woke = false;
-    queue = queue.map((o) => (o.stuck && now - (o.stuckAt ?? 0) > RETRY_STUCK_MS ? (woke = true, { ...o, stuck: undefined, stuckAt: undefined }) : o));
+    const all = wakeAll; wakeAll = false;
+    queue = queue.map((o) => (o.stuck && (all || now - (o.stuckAt ?? 0) > RETRY_STUCK_MS) ? (woke = true, { ...o, stuck: undefined, stuckAt: undefined }) : o));
     if (woke) save();
     for (;;) {
       const op = nextOp();
@@ -199,7 +200,10 @@ async function run() {
   } finally { running = false; }
 }
 
-window.addEventListener('online', () => kick());
+// opening the app, coming back to it or getting the connection back: changes put aside are tried again at once
+let wakeAll = true;
+const wake = () => { wakeAll = true; kick(); };
+window.addEventListener('online', wake);
 window.setInterval(() => { if (queue.some((o) => o.stuck)) kick(); }, RETRY_STUCK_MS);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') kick(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
 kick(500);

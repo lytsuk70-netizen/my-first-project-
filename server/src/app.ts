@@ -499,7 +499,7 @@ export function createApp() {
     res.json({ command: cmd, answer });
   }));
   api.post('/talko/transfers', h(async (req, res) => {
-    const b = z.object({ fromAccountId: text(200).min(1), toAccountId: text(200).min(1), amount, amountTo: amount.optional(), description: text(500).optional(), date: isoDate.optional(), confirmationToken: text(500).optional(), autoConfirm: z.boolean().optional(), clientId: text(80).optional() }).parse(req.body);
+    const b = z.object({ fromAccountId: text(200).min(1), toAccountId: text(200).min(1), amount, amountTo: amount.optional(), description: text(500).optional(), date: isoDate.optional(), confirmationToken: text(500).optional(), autoConfirm: z.boolean().optional(), clientId: text(80).optional(), retry: z.boolean().optional() }).parse(req.body);
     if (b.fromAccountId === b.toAccountId) return res.status(400).json({ error: 'invalid', message: 'Рахунки мають відрізнятися' });
     // a USD/EUR account on one side and another currency on the other: the rate (= the received sum) is required, nothing is assumed (Юрій, 05.12)
     if (!b.amountTo) {
@@ -509,6 +509,16 @@ export function createApp() {
     }
     BTG.coverByTransfers(uid(req), [b]).catch((e) => console.error('cover', e));
     const r = await once(uid(req), b.clientId, async () => {
+    // sent again by the phone: an earlier try may have reached TALKO although the answer was lost — never a second copy
+    if (b.retry) {
+      const had = await TK.findTransfer(uid(req), b);
+      if (had) {
+        await pool.query('INSERT INTO talko_transfer_log (user_id, talko_id, from_account_id, to_account_id, amount, amount_to, description, op_date) SELECT $1,$2,$3,$4,$5,$6,$7,COALESCE($8::date, CURRENT_DATE) WHERE NOT EXISTS (SELECT 1 FROM talko_transfer_log WHERE user_id = $1 AND talko_id = $2)',
+          [uid(req), String(had.id), b.fromAccountId, b.toAccountId, b.amount, b.amountTo ?? null, b.description ?? '', b.date ?? null]).catch((e) => console.error('transfer log', e));
+        TK.forgetTransfers(uid(req));
+        return { status: 'saved' };
+      }
+    }
     let r: any = await TK.transfer(uid(req), b, b.confirmationToken);
     // the ✓ on the transfers screen is the confirmation: finish the preview → confirm steps here, in one request
     for (let i = 0; i < 2 && b.autoConfirm && r.status === 'needs_confirmation'; i++) r = await TK.transfer(uid(req), b, r.confirmationToken);
