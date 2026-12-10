@@ -74,12 +74,18 @@ function applyCatOps(cats: TCategory[], ops: Op[]): TCategory[] {
 }
 type BaseData = Omit<Ctx, 'version' | 'changed' | 'changedAll' | 'toast' | 'error' | 'outbox' | 'syncErr' | 'enqueue'>;
 const EMPTY: BaseData = { accounts: [], totals: {}, totalBase: null, baseCurrency: 'UAH', categories: [], projects: [] };
+/** State that survives a reload (pull to refresh keeps the user on the same page); forgotten when the app is closed. */
+function useSticky<T>(key: string, init: T): [T, (v: T | ((p: T) => T)) => void] {
+  const [v, setV] = useState<T>(() => { try { const x = sessionStorage.getItem('gok.page.' + key); return x === null ? init : JSON.parse(x); } catch { return init; } });
+  const set = useCallback((n: T | ((p: T) => T)) => setV((p) => { const r = typeof n === 'function' ? (n as (p: T) => T)(p) : n; try { sessionStorage.setItem('gok.page.' + key, JSON.stringify(r)); } catch { /* ignore */ } return r; }), [key]);
+  return [v, set];
+}
 const readCache = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
 const writeCache = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full */ } };
 
 export function TalkoShell() {
   const { t } = useT();
-  const [tab, setTab] = useState<Tab>('expense');
+  const [tab, setTab] = useSticky<Tab>('tab', 'expense');
   // the last known TALKO data is shown at once from the phone's memory, then refreshed in the background
   const [data, setDataRaw] = useState<BaseData>(() => readCache('gok.base', EMPTY));
   const setData = useCallback((f: (d: BaseData) => BaseData) => setDataRaw((d) => { const n = f(d); writeCache('gok.base', n); return n; }), []);
@@ -348,7 +354,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const busy = false;
   const [voice, setVoice] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
-  const [hist, setHist] = useState(false);
+  const [hist, setHist] = useSticky('hist.' + type, false);
   const [accPick, setAccPick] = useState(false);
   const [openTx, setOpenTx] = useState<TTx | null>(null);
   const voiceComment = useRef('');
@@ -2170,7 +2176,7 @@ function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose
 
 function TMenu() {
   const { t } = useT();
-  const [screen, setScreen] = useState<null | 'reports' | 'talko' | 'bank' | 'cats'>(null);
+  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats'>('menu', null);
   const [companyName, setCompanyName] = useState('');
   useEffect(() => { get('/talko/status').then((s) => setCompanyName(s.companyName ?? '')).catch(() => {}); }, []);
   return (
