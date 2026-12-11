@@ -351,6 +351,8 @@ export async function addTransaction(userId: string, input: TalkoTxInput, confir
   const token = confirmationOf(r);
   if (!confirmationToken && token) return { status: 'needs_confirmation' as const, confirmationToken: token, preview: r.preview ?? r.message ?? r.summary ?? null };
   let id: string | null = r.id ?? r.transactionId ?? r.transaction?.id ?? findId(r);
+  // an id in the answer is not proof (it can be another object's id): the entry must really be in TALKO's list
+  if (id && !(await txInTalko(userId, input, id).catch(() => true))) { console.error('talko add: id not in list', id, JSON.stringify(r).slice(0, 500)); id = null; }
   // TALKO did not say the new id: find the operation just written (same day, account, category, amount, comment)
   if (!id) id = await findNewTransaction(userId, input).catch(() => null);
   // no id and not found: TALKO did not really write it. Say so, so the phone keeps the entry and sends it again later.
@@ -371,6 +373,13 @@ function findId(r: Json): string | null {
     return null;
   };
   return walk(r) ?? (typeof r.message === 'string' ? r.message.match(/(?:transactionId|ID)[\s:="']+([A-Za-z0-9_-]{15,40})/)?.[1] ?? null : null);
+}
+
+async function txInTalko(userId: string, input: TalkoTxInput, id: string): Promise<boolean> {
+  const day = (input.date ?? new Date().toISOString()).slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  const r = await talko(userId, 'talko_list_finance_transactions', { dateFrom: day < today ? day : today, dateTo: day > today ? day : today, accountId: input.accountId, type: input.type, limit: 500 });
+  return ((r.transactions ?? []) as Json[]).some((t) => String(t.id) === id);
 }
 
 export async function findNewTransaction(userId: string, input: TalkoTxInput): Promise<string | null> {

@@ -37,6 +37,50 @@ const listeners = new Set<(e: SyncEvent) => void>();
 // entries that were written to TALKO: temporary id on the phone → TALKO id (so later edits reach the right entry)
 const realIds: Record<string, string> = (() => { try { return JSON.parse(localStorage.getItem('gok.realIds') ?? '{}'); } catch { return {}; } })();
 export const realIdOf = (id: string) => realIds[id] ?? id;
+/** Phone journal (Юрій, 11.12: «якщо я ввів — воно нікуди не має дітись»): every entry typed in the app is kept here,
+ *  even after TALKO said «saved», until TALKO's own list really shows it. If it does not, it goes back to the queue. */
+interface JEntry { op: Extract<Op, { kind: 'add' }>; realId?: string; doneAt?: number; checks?: number }
+const JKEY = 'gok.journal';
+let journal: Record<string, JEntry> = (() => { try { return JSON.parse(localStorage.getItem(JKEY) ?? '{}'); } catch { return {}; } })();
+function saveJournal() {
+  const cut = Date.now() - 30 * 86400_000;
+  journal = Object.fromEntries(Object.entries(journal).filter(([, j]) => Date.parse(j.op.at) > cut || !j.realId));
+  try { localStorage.setItem(JKEY, JSON.stringify(journal)); } catch { /* ignore */ }
+}
+/** Entries TALKO said it saved but its list has not shown yet: the app keeps showing them. */
+export function unconfirmed(): TxItem[] { return Object.values(journal).filter((j) => j.realId).map((j) => ({ ...j.op.item, id: j.realId! })); }
+let verifyTimer: number | undefined; let verifying = false;
+async function verify() {
+  if (verifying) return;
+  verifying = true;
+  try { await verifyRound(); } finally { verifying = false; }
+  window.clearTimeout(verifyTimer);
+  if (Object.values(journal).some((j) => j.realId)) verifyTimer = window.setTimeout(verify, 60_000);
+}
+async function verifyRound() {
+  const due = Object.entries(journal).filter(([, j]) => j.realId && Date.now() - (j.doneAt ?? 0) > 4000);
+  for (const [tmpId, j] of due) {
+    const d = j.op.body.date || j.op.item.localDate;
+    let items: any[];
+    try {
+      const r = await api('GET', '/talko/transactions?' + new URLSearchParams({ from: d, to: d, type: j.op.body.type, accountId: j.op.body.accountId }).toString());
+      items = r.items ?? [];
+    } catch { continue; /* offline: next time */ }
+    if (journal[tmpId]?.realId !== j.realId) continue;
+    if (items.some((x) => String(x.id) === j.realId)) { delete journal[tmpId]; saveJournal(); continue; }
+    // TALKO does not have it: the entry goes back into the queue (a new send; the server first looks for an earlier write)
+    delete journal[tmpId]; delete realIds[tmpId];
+    try { localStorage.setItem('gok.realIds', JSON.stringify(realIds)); } catch { /* ignore */ }
+    const op = { ...j.op, id: uid(), tries: 0, stuck: undefined, stuckAt: undefined };
+    journal[tmpId] = { op }; saveJournal();
+    // edits of it are already folded into the entry; they must not go to an id TALKO does not have
+    queue = [{ ...op, readd: true }, ...queue.filter((o) => !(o.kind === 'edit' && o.txId === j.realId))]; save(); emit({ type: 'change' }); kick();
+  }
+}
+function journalEdit(id: string, f: (op: Extract<Op, { kind: 'add' }>) => void, drop = false) {
+  for (const [k, j] of Object.entries(journal)) if (k === id || j.realId === id) { if (drop) delete journal[k]; else f(j.op); }
+  saveJournal();
+}
 
 function load(): Op[] { try { return JSON.parse(localStorage.getItem(KEY) ?? '[]'); } catch { return []; } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(queue)); } catch { /* storage full: keep in memory */ } mirror(); }
@@ -85,12 +129,22 @@ export const hasAdd = (tmpId: string) => queue.some((o) => o.kind === 'add' && o
 /** An entry shown on the phone whose «add» left the queue without reaching TALKO: send it again (first in line). */
 export function readd(op: Extract<Op, { kind: 'add' }>) {
   if (hasAdd(op.tmpId) || realIdOf(op.tmpId) !== op.tmpId) return;
+  if (!journal[op.tmpId]) { journal[op.tmpId] = { op }; saveJournal(); }
   queue = [{ ...op, readd: true }, ...queue]; save(); emit({ type: 'change' }); kick();
 }
 export function subscribe(fn: (e: SyncEvent) => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
 
 export function enqueue(op: Op) {
   if ('txId' in op) op = { ...op, txId: realIdOf(op.txId) } as Op;
+  if (op.kind === 'add') { journal[op.tmpId] = { op: JSON.parse(JSON.stringify(op)) }; saveJournal(); }
+  if (op.kind === 'delete') journalEdit(op.txId, () => {}, true);
+  if (op.kind === 'edit') { const b = op.body; journalEdit(op.txId, (a) => {
+    if (b.description !== undefined) { a.body.description = b.description; a.item = { ...a.item, comment: b.description }; }
+    if (b.date) { a.body.date = b.date; a.item = { ...a.item, localDate: b.date }; }
+    if (b.categoryId) { a.body.categoryId = b.categoryId; a.item = { ...a.item, categoryName: (op as any).categoryName ?? a.item.categoryName }; }
+    if (b.amount) { a.body.amount = b.amount; a.item = { ...a.item, amount: b.amount }; }
+    if (b.time) a.item = { ...a.item, time: b.time };
+  }); }
   // changing an entry that is not in TALKO yet: fold the change into its pending «add»
   if (op.kind === 'delete' || op.kind === 'edit') {
     const add = queue.find((o) => o.kind === 'add' && o.tmpId === op.txId && o.id !== inflight) as Extract<Op, { kind: 'add' }> | undefined;
@@ -185,6 +239,8 @@ async function run() {
           queue = queue.map((o) => ('txId' in o && o.txId === op.tmpId ? { ...o, txId: realId, stuck: undefined, stuckAt: undefined } : o));
           realIds[op.tmpId] = realId;
           try { localStorage.setItem('gok.realIds', JSON.stringify(Object.fromEntries(Object.entries(realIds).slice(-200)))); } catch { /* ignore */ }
+          journal[op.tmpId] = { op: JSON.parse(JSON.stringify({ ...op, stuck: undefined, stuckAt: undefined })), realId, doneAt: Date.now() }; saveJournal();
+          window.clearTimeout(verifyTimer); verifyTimer = window.setTimeout(verify, 5000);
         }
         lastError = null; save(); inflight = null;
         emit({ type: 'done', op, realId });
@@ -220,5 +276,10 @@ const wake = () => { wakeAll = true; kick(); };
 window.addEventListener('online', wake);
 window.setInterval(() => { if (queue.some((o) => o.stuck)) kick(); }, RETRY_STUCK_MS);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
+// an entry in the journal that is neither in the queue nor confirmed (e.g. the app closed at a bad moment) goes back into the queue
+for (const [tmpId, j] of Object.entries(journal)) if (!j.realId && !queue.some((o) => o.kind === 'add' && o.tmpId === tmpId) && realIdOf(tmpId) === tmpId) queue = [...queue, { ...j.op, id: uid(), readd: true }];
+save();
 kick(500);
 window.setTimeout(mirror, 3000);
+window.setTimeout(verify, 6000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') window.setTimeout(verify, 2000); });

@@ -12,6 +12,7 @@ const { createApp } = await import('../src/app.ts');
 const TK = await import('../src/integrations/talko.ts');
 
 // ---- fake TALKO ----
+let ghostAdd = false; // TALKO answers «ok» with an id, but the entry is not there
 let talkoDown = false; // simulates TALKO refusing writes
 const calls: Array<{ name: string; args: any }> = [];
 const accounts = [
@@ -33,13 +34,18 @@ TK.setTalkoFactory(async (_url, key) => ({
       case 'talko_list_projects': return reply({ projects: [{ id: 'pv5', name: 'ПВ-5' }] });
       case 'talko_list_finance_transactions': {
         const start = args.cursor ? Number(args.cursor) : 0;
-        const page = txs.slice(start, start + (args.limit ?? 100));
-        return reply({ transactions: page, hasMore: start + page.length < txs.length, nextCursor: String(start + page.length) });
+        const sel = txs.filter((t) => (!args.accountId || t.accountId === args.accountId) && (!args.type || t.type === args.type) && (!args.categoryId || t.categoryId === args.categoryId)
+          && (!args.dateFrom || t.date.slice(0, 10) >= args.dateFrom) && (!args.dateTo || t.date.slice(0, 10) <= args.dateTo));
+        const page = sel.slice(start, start + (args.limit ?? 100));
+        return reply({ transactions: page, hasMore: start + page.length < sel.length, nextCursor: String(start + page.length) });
       }
       case 'talko_add_transaction':
         if (!args.confirmationToken) return reply({ needsConfirmation: true, confirmationToken: 'tok-1', preview: `Витрата ${args.amount} UAH` });
         assert.equal(args.confirmationToken, 'tok-1');
-        return reply({ ok: true, id: 'new-tx' });
+        if (ghostAdd) return reply({ ok: true, id: 'ghost-tx-0000000' }); // TALKO says ok, but nothing is in its list
+        { const id = txs.some((t) => t.id === 'new-tx') ? 'new-tx-' + txs.length : 'new-tx';
+          txs.push({ id, type: args.type, amount: args.amount, currency: 'UAH', amountBase: args.amount, baseCurrency: 'UAH', description: args.description, accountId: args.accountId, categoryId: args.categoryId, categoryName: '', date: (args.date ?? new Date().toISOString().slice(0, 10)) + 'T00:00:00Z' });
+          return reply({ ok: true, id }); }
       case 'talko_edit_transaction': return reply({ ok: true, id: args.transactionId });
       case 'talko_transfer_between_accounts':
         if (args.date) return reply({ ok: false, code: 'ACTION_FAILED', message: 'Помилка: Перекази заднім числом вимкнені або цей проєкт не дозволений.' }, true);
@@ -171,7 +177,7 @@ test('bank payment goes into the app first; TALKO down never holds it back, the 
   await BTG.archivePending(); // a second run writes nothing more
   inbox = await ok('GET', '/bank-inbox');
   it = inbox.find((x: any) => x.id === id);
-  assert.equal(it.talkoId, 'new-tx'); assert.equal(it.archiveError, null);
+  assert.match(it.talkoId, /^new-tx/); assert.equal(it.archiveError, null);
   assert.equal(calls.filter((c) => c.name === 'talko_add_transaction' && c.args.confirmationToken).length - calls.slice(0, before).filter((c) => c.name === 'talko_add_transaction' && c.args.confirmationToken).length, 1);
   // a comment/category changed in the app after archiving reaches the archive too
   await pool.query("UPDATE bank_inbox SET note = 'мийка', category_id = 'inc', archive_dirty = true WHERE id = $1", [id]);
@@ -179,6 +185,20 @@ test('bank payment goes into the app first; TALKO down never holds it back, the 
   assert.equal(it.archiveDirty, true);
   await BTG.archivePending();
   const ed = calls.filter((c) => c.name === 'talko_edit_transaction').at(-1)!;
-  assert.equal(ed.args.transactionId, 'new-tx'); assert.equal(ed.args.categoryId, 'inc'); assert.match(ed.args.description, /^мийка — Zeekr \(\d\d:\d\d\)$/);
+  assert.equal(ed.args.transactionId, it.talkoId); assert.equal(ed.args.categoryId, 'inc'); assert.match(ed.args.description, /^мийка — Zeekr \(\d\d:\d\d\)$/);
   assert.equal((await ok('GET', '/bank-inbox')).find((x: any) => x.id === id).archiveDirty, false);
+});
+
+test('an entry TALKO says it saved but does not list is NOT «saved»: the phone keeps it and sends again', async () => {
+  ghostAdd = true;
+  const r = await api('POST', '/talko/transactions', { type: 'expense', amount: '777', accountId: 'acc_privat', categoryId: 'food', description: 'ghost', autoConfirm: true, clientId: 'ghost-1' });
+  assert.equal(r.status, 503);
+  ghostAdd = false;
+  const r2 = await ok('POST', '/talko/transactions', { type: 'expense', amount: '777', accountId: 'acc_privat', categoryId: 'food', description: 'ghost', autoConfirm: true, clientId: 'ghost-2', retry: true });
+  assert.equal(r2.status, 'saved');
+  assert.ok(txs.some((t) => t.id === r2.id && t.description === 'ghost'));
+  // sent once more (e.g. answer lost): the same entry, no duplicate
+  const r3 = await ok('POST', '/talko/transactions', { type: 'expense', amount: '777', accountId: 'acc_privat', categoryId: 'food', description: 'ghost', autoConfirm: true, clientId: 'ghost-3', retry: true });
+  assert.equal(r3.id, r2.id);
+  assert.equal(txs.filter((t) => t.description === 'ghost').length, 1);
 });

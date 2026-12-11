@@ -433,7 +433,9 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
     ...outbox.flatMap((o) => o.kind === 'add' && o.item.type === type ? [{ ...o.item, id: o.tmpId }] : []),
     ...bankLocal.filter((x) => x.type === type),
     ...base.map((x) => { const o = bankOver[x.id]; return o ? { ...x, categoryId: o.categoryId, categoryName: categories.find((c) => c.id === o.categoryId)?.name ?? x.categoryName, comment: o.comment } : x; }),
-  ].filter((x) => !deleting.has(x.id))
+    // TALKO said «saved» but its list does not show it yet: the phone keeps showing it (never disappears)
+    ...SY.unconfirmed().filter((x) => x.type === type),
+  ].filter((x, i, a) => !deleting.has(x.id) && a.findIndex((y) => y.id === x.id) === i)
     .map((x) => editsOf(x.id).reduce((a, o) => applyEdit(a, o), x))
     .filter((x) => x.localDate >= isoDay(-1))
     .sort((a, b) => String(b.localDate).localeCompare(String(a.localDate)) || String(b.time ?? '').localeCompare(String(a.time ?? '')));
@@ -1670,9 +1672,16 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   }, [key, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const deleting = new Set<string>(outbox.flatMap((o) => o.kind === 'delete' ? [o.txId] : []));
   const edits = outbox.filter((o): o is Extract<Op, { kind: 'edit' }> => o.kind === 'edit');
-  const shown = (items ?? []).filter((x) => !deleting.has(x.id)).map((x) => edits.filter((o) => o.txId === x.id).reduce((a, o) => applyEdit(a, o), x));
   const acc = accounts.find((a) => a.id === accountId);
   const cat = categories.find((c) => c.id === categoryId);
+  // entries that live on the phone (queued, or not yet seen in TALKO's list) are in the history too
+  const catNames = cat ? new Set([cat.name, ...categories.filter((c) => c.parentId === cat.id).map((c) => c.name)]) : null;
+  const local = [...outbox.flatMap((o) => o.kind === 'add' ? [{ ...o.item, id: o.tmpId }] : []), ...SY.unconfirmed()]
+    .filter((x) => x.type === type && x.localDate >= from && x.localDate <= to && (!accountId || x.accountId === accountId) && (!catNames || catNames.has(x.categoryName ?? ''))
+      && (!query || (x.comment ?? '').toLowerCase().includes(query.toLowerCase())));
+  const shown = [...local, ...(items ?? [])].filter((x, i, a) => !deleting.has(x.id) && a.findIndex((y) => y.id === x.id) === i)
+    .map((x) => edits.filter((o) => o.txId === x.id).reduce((a, o) => applyEdit(a, o), x))
+    .sort((a, b) => String(b.localDate).localeCompare(String(a.localDate)) || String(b.time ?? '').localeCompare(String(a.time ?? '')));
   const total = sumByCurrency(shown) || money('0', acc?.currency ?? 'UAH');
   // months back to the start of last year, then whole years
   const now = new Date();
