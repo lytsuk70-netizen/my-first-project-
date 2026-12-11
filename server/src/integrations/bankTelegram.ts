@@ -743,7 +743,8 @@ async function answerByText(userId: string, token: string, chat: string, text: s
   const own = all.filter((c: any) => c.type === type && !/^(exp|inc)_/.test(String(c.id)) && !/^відрядження$/i.test(String(c.name).trim()));
   const parents = new Set(own.map((c: any) => c.parentId).filter(Boolean));
   const pickable = own.filter((c: any) => !parents.has(c.id) || /пв-?\s*\d/i.test(c.name));
-  const cat = matchCategory(text, pickable.map((c: any) => ({ id: String(c.id), name: String(c.name) })));
+  const sc = splitComment(text);
+  const cat = matchCategory(sc.name || text, pickable.map((c: any) => ({ id: String(c.id), name: String(c.name) })));
   const what = `${money0(it.amount)}${it.merchant ? ` — ${it.merchant}` : ''}`;
   if (!cat) {
     await botCall(token, 'sendMessage', { chat_id: chat, text: `Не знайшов статтю «${text}». ${what}: на яку статтю? Натисніть кнопку або напишіть назву.`, reply_markup: await catKeyboard(userId, it.id, own) });
@@ -752,11 +753,21 @@ async function answerByText(userId: string, token: string, chat: string, text: s
   try {
     const r = await save(userId, it.id, { categoryId: cat.id });
     if (r.status !== 'dup') countUse(userId, cat.id);
-    await botCall(token, 'sendMessage', { chat_id: chat, text: r.status === 'dup' ? `↩︎ ${what} вже є в TALKO — дубль не заношу` : `✅ ${what} — ${cat.name}` });
+    if (r.status !== 'dup' && sc.comment) await addComment(userId, it.id, sc.comment);
+    await botCall(token, 'sendMessage', { chat_id: chat, text: r.status === 'dup' ? `↩︎ ${what} вже є в TALKO — дубль не заношу` : `✅ ${what} — ${cat.name}${sc.comment ? `, коментар: ${sc.comment}` : ''}` });
   } catch (e: any) { await botCall(token, 'sendMessage', { chat_id: chat, text: '⚠️ Не записано: ' + (e?.message ?? e) }); }
   return true;
 }
-/** «88 Анжеліка» / reply «Анжеліка» to the bot's «✅ 88 ₴ — …»: moves the recorded payment to that category. */
+/** «… на ПВ-3 комент (Нова пошта передача доків)»: the category words and the comment, apart. */
+export function splitComment(text: string): { name: string; comment: string } {
+  const strip = (c: string) => c.trim().replace(/^[(«"“'](.*)[)»"”']$/su, '$1').trim();
+  const k = text.match(/^(.*?)[\s,;.]*(?:коментар\w*|комент\w*|коммент\w*|примітк\w*|опис)\s*[:\-–—]?\s*(.+)$/isu);
+  if (k && k[2].trim()) return { name: k[1].trim(), comment: strip(k[2]) };
+  const p = text.match(/^(.*?)\s*\(([^()]+)\)\s*$/su);
+  if (p && p[1].trim()) return { name: p[1].trim(), comment: p[2].trim() };
+  return { name: text, comment: '' };
+}
+/** «88 Анжеліка» / reply «Анжеліка» to the bot's «✅ 88 ₴ — …»: moves the recorded payment to that category (and puts a comment, if one is given). */
 async function correctByText(userId: string, token: string, chat: string, text: string, replied: string): Promise<boolean> {
   const own = text.match(/^\s*(\d[\d\s]*)(?:[.,]\d{1,2})?\s*(?:₴|грн)?\s+(\D.*)$/iu) ?? text.match(/^\s*(\D.*?)\s+(\d[\d\s]*)(?:[.,]\d{1,2})?\s*(?:₴|грн)?\s*$/iu);
   const rep = replied.match(/^\s*✅\s*([\d\s ]+)\s*₴/u);
@@ -764,6 +775,7 @@ async function correctByText(userId: string, token: string, chat: string, text: 
   if (own) { const [n, w] = /^\s*\d/.test(text) ? [own[1], own[2]] : [own[2], own[1]]; whole = Number(n.replace(/\s/g, '')); name = w; }
   else if (rep && !/\d/.test(text)) { whole = Number(rep[1].replace(/[\s ]/g, '')); name = text; }
   if (!whole || !name.trim()) return false;
+  const sc = splitComment(name); name = sc.name || name; const comment = sc.comment;
   // the latest payment of that sum the bot recorded in the last 3 days
   const { rows } = await pool.query(`SELECT id, amount, merchant, type, account_id, category_id, talko_id, occurred_at FROM bank_inbox WHERE user_id = $1 AND status = 'saved'
     AND created_at > now() - interval '3 days' AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $2 ORDER BY occurred_at DESC LIMIT 1`, [userId, whole]);
@@ -776,13 +788,15 @@ async function correctByText(userId: string, token: string, chat: string, text: 
   const cat = matchCategory(name, pickable.map((c: any) => ({ id: String(c.id), name: String(c.name) })));
   const what = `${money0(it.amount)}${it.merchant ? ` — ${it.merchant}` : ''}`;
   if (!cat) { await botCall(token, 'sendMessage', { chat_id: chat, text: `Не знайшов статтю «${name.trim()}» для ${what}. Напишіть назву статті ще раз.` }); return true; }
-  if (cat.id === it.category_id) { await botCall(token, 'sendMessage', { chat_id: chat, text: `${what} вже в статті «${cat.name}».` }); return true; }
+  if (cat.id === it.category_id && !comment) { await botCall(token, 'sendMessage', { chat_id: chat, text: `${what} вже в статті «${cat.name}».` }); return true; }
   try {
-    // the app's entry changes now; the archive too if it already holds it (else it gets the new category when archived)
-    await pool.query('UPDATE bank_inbox SET category_id = $2, archive_dirty = (talko_id IS NOT NULL) WHERE id = $1', [it.id, cat.id]);
+    // the app's entry changes now (category and comment together); the archive too if it already holds it (else it gets them when archived)
+    await pool.query('UPDATE bank_inbox SET category_id = $2, note = COALESCE($3, note), archive_dirty = (talko_id IS NOT NULL) WHERE id = $1',
+      [it.id, cat.id, comment ? comment.replace(/\s+/g, ' ').trim().slice(0, 300) : null]);
     if (it.talko_id) await syncArchived(userId, it.id).catch(() => { /* the archive gets it on the next round */ });
-    countUse(userId, cat.id);
-    await botCall(token, 'sendMessage', { chat_id: chat, text: `✏️ ${what}: стаття змінена на «${cat.name}»` });
+    if (cat.id !== it.category_id) countUse(userId, cat.id);
+    const parts = [cat.id !== it.category_id ? `стаття змінена на «${cat.name}»` : `стаття «${cat.name}»`, ...(comment ? [`коментар: ${comment}`] : [])];
+    await botCall(token, 'sendMessage', { chat_id: chat, text: `✏️ ${what}: ${parts.join(', ')}` });
   } catch (e: any) { await botCall(token, 'sendMessage', { chat_id: chat, text: '⚠️ Не виправлено: ' + (e?.message ?? e) }); }
   return true;
 }
