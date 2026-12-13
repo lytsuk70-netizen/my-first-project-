@@ -4,6 +4,7 @@
  * closing the app, so nothing typed is lost when the network or TALKO is slow.
  */
 import { ApiError, api } from './api';
+import { play } from './sounds';
 
 export interface TxItem {
   id: string; type: 'income' | 'expense'; amount: string; currency: string; accountId: string; categoryName: string | null;
@@ -135,6 +136,8 @@ export function readd(op: Extract<Op, { kind: 'add' }>) {
 export function subscribe(fn: (e: SyncEvent) => void) { listeners.add(fn); return () => { listeners.delete(fn); }; }
 
 export function enqueue(op: Op) {
+  // a sound for a new income / expense / transfer (Юрій, 13.12; chosen in Меню → Звуки)
+  if (op.kind === 'add') play(op.body.type); else if (op.kind === 'transfer') play('transfer');
   if ('txId' in op) op = { ...op, txId: realIdOf(op.txId) } as Op;
   if (op.kind === 'add') { journal[op.tmpId] = { op: JSON.parse(JSON.stringify(op)) }; saveJournal(); }
   if (op.kind === 'delete') journalEdit(op.txId, () => {}, true);

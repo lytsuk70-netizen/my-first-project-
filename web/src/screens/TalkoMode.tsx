@@ -12,6 +12,7 @@ import { money, normalizeAmountInput, todayISO } from '../money';
 import * as FQ from '../fileQueue';
 import * as SY from '../talkoSync';
 import * as US from '../usage';
+import * as SND from '../sounds';
 import { CatIcon, viewBoxOf, iconFromPhoto, getLook, setLook, renameLook, lookColor, PALETTE as CAT_PALETTE } from '../catIcons';
 import { loadPhoto, detectCorners, cropToPage, pagesToPdf, bytesToBase64, type ScanPage, type Pt } from '../scan';
 import type { Op } from '../talkoSync';
@@ -2217,14 +2218,14 @@ function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose
 
 function TMenu() {
   const { t } = useT();
-  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup' | 'own'>('menu', null);
+  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup' | 'own' | 'sounds'>('menu', null);
   const [companyName, setCompanyName] = useState('');
   useEffect(() => { get('/talko/status').then((s) => setCompanyName(s.companyName ?? '')).catch(() => {}); }, []);
   return (
     <>
       <div className="topbar">
         {screen && <button className="icon-btn" onClick={() => setScreen(null)} aria-label="back">{Icons.back}</button>}
-        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват у Telegram' : screen === 'backup' ? 'Копії на Google Диск' : t.menu}</h1>
+        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват у Telegram' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'own' ? 'Власна база' : t.menu}</h1>
       </div>
       {!screen && (
         <>
@@ -2235,6 +2236,7 @@ function TMenu() {
           <div className="list">
             <button className="item" onClick={() => setScreen('cats')}><span className="ic">🗂️</span><div className="main"><div className="t1">Статті</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('reports')}><span className="ic">📊</span><div className="main"><div className="t1">{t.reports}</div></div>{Icons.chevR}</button>
+            <button className="item" onClick={() => setScreen('sounds')}><span className="ic">🔈</span><div className="main"><div className="t1">Звуки</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('own')}><span className="ic">🏠</span><div className="main"><div className="t1">Власна база (без TALKO)</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('backup')}><span className="ic">💾</span><div className="main"><div className="t1">Резервні копії на Google Диск</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Сповіщення Привату з Telegram</div></div>{Icons.chevR}</button>
@@ -2247,6 +2249,7 @@ function TMenu() {
       {screen === 'talko' && <TalkoConnect />}
       {screen === 'backup' && <TBackup />}
       {screen === 'own' && <TOwn />}
+      {screen === 'sounds' && <TSounds />}
       {screen === 'bank' && <>
         <div className="faint" style={{ margin: '0 4px 8px' }}><b>1. Автоматично:</b> сервер бачить нові сповіщення Привату й сам записує витрати.</div>
         <TBankTg />
@@ -2291,6 +2294,30 @@ function TBackup() {
         <input className="input" style={{ marginTop: 8 }} placeholder="https://script.google.com/macros/s/…/exec" value={url} onChange={(e) => setUrl(e.target.value.trim())} />
         <button className="btn primary block" style={{ marginTop: 10 }} disabled={busy || !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)} onClick={() => go(() => post('/backup', { url }), 'Підключено, перша копія вже на Диску')}>{busy ? 'Перевіряю…' : 'Підключити'}</button>
       </div>}
+    </div>
+  );
+}
+
+/** Sounds for a new income, expense and transfer: tap to hear and choose (kept on the phone). */
+function TSounds() {
+  const [ch, setCh] = useState(SND.choice());
+  const pick = (ev: SND.SoundEvent, id: string) => { SND.setChoice(ev, id); setCh(SND.choice()); SND.playId(id); };
+  const rows: Array<[SND.SoundEvent, string]> = [['income', 'Надходження коштів'], ['expense', 'Витрата'], ['transfer', 'Переказ з рахунку на рахунок']];
+  return (
+    <div>
+      <div className="faint" style={{ margin: '0 4px 10px' }}>Натисніть варіант — він прозвучить і стане вибраним. Якщо на iPhone увімкнено беззвучний режим, звуку не буде.</div>
+      {rows.map(([ev, title]) => (
+        <div key={ev} className="card" style={{ marginBottom: 12 }}>
+          <b>{title}</b>
+          <div className="list" style={{ marginTop: 8 }}>
+            {[...SND.OPTIONS[ev], { id: 'off', name: 'Без звуку' }].map((o) => (
+              <button key={o.id} className="item" onClick={() => pick(ev, o.id)}>
+                <span className="ic">{o.id === 'off' ? '🔇' : '▶️'}</span><div className="main"><div className="t1">{o.name}</div></div>{ch[ev] === o.id ? <span style={{ color: '#30d158', fontSize: 20 }}>✓</span> : null}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
