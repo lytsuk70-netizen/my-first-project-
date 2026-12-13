@@ -38,6 +38,9 @@ const S = {
   tap: [0.05, (b) => { noise(b, 0, 0.03, 3200, 2600, 0.5); tone(b, 0, 1800, 1500, 0.025, 'sine', 0.15); }],
   tick: [0.04, (b) => { tone(b, 0, 2600, 2200, 0.018, 'sine', 0.5); }],
   key: [0.08, (b) => { noise(b, 0, 0.02, 2200, 1800, 0.5); noise(b, 0.035, 0.025, 1500, 1200, 0.35); tone(b, 0, 180, 140, 0.04, 'sine', 0.3); }],
+  // calculator ⌫ and comma: own sounds, unlike the digit click
+  erase: [0.07, (b) => { noise(b, 0, 0.055, 1400, 500, 0.55); }],
+  dot: [0.06, (b) => { tone(b, 0, 1200, 1200, 0.035, 'sine', 0.55); }],
   // deleting an entry
   trash: [0.35, (b) => { tone(b, 0, 660, 330, 0.12, 'triangle', 0.45); noise(b, 0.1, 0.15, 900, 400, 0.45); }],
   crumple: [0.3, (b) => { for (let i = 0; i < 7; i++) noise(b, i * 0.035, 0.03, 2500 - i * 200, 1800 - i * 150, 0.45); }],

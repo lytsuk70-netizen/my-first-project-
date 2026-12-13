@@ -510,5 +510,9 @@ html, body, .app { overflow-x: clip; overscroll-behavior-x: none; }
    (Юрій, 13.12). In the installed app the full screen height (100vh) is used instead. */
 @media (display-mode: standalone) {
   html, body { min-height: 100vh; }
-  .m-entry { height: calc(100vh - var(--nav-h) - env(safe-area-inset-bottom) - env(safe-area-inset-top)); }
+  .m-entry { height: calc(100vh - var(--nav-h) - var(--nav-pad) - env(safe-area-inset-top)); }
+  /* the tab bar sits lower, as in iPhone's own apps: labels close to the home bar, no empty strip under them (13.12) */
+  :root { --nav-pad: max(4px, calc(env(safe-area-inset-bottom) - 18px)); }
+  .nav { padding-bottom: var(--nav-pad); }
+  .nav button { padding-bottom: 4px; }
 }

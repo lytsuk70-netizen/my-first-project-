@@ -1,7 +1,7 @@
 /**
  * Short sounds for a new income, expense and transfer (Юрій, 13.12): small WAV files, kept offline. The choice is kept on the phone (localStorage gok.sounds).
  */
-export type SoundEvent = 'income' | 'expense' | 'transfer' | 'keys' | 'delete';
+export type SoundEvent = 'income' | 'expense' | 'transfer' | 'keys' | 'delete' | 'backspace' | 'comma';
 export interface SoundOption { id: string; name: string }
 
 export const OPTIONS: Record<SoundEvent, SoundOption[]> = {
@@ -11,9 +11,11 @@ export const OPTIONS: Record<SoundEvent, SoundOption[]> = {
   // calculator key click (Юрій, 13.12)
   // deleting an entry (Юрій, 13.12)
   delete: [{ id: 'swoosh', name: 'Свуш' }, { id: 'trash', name: 'Кошик' }, { id: 'crumple', name: 'Зім’ятий папір' }, { id: 'pop', name: 'Пуф' }],
+  backspace: [{ id: 'erase', name: 'Стирання' }, { id: 'tick', name: 'Тихе клацання' }, { id: 'key', name: 'Механічна клавіша' }],
+  comma: [{ id: 'dot', name: 'Крапка' }, { id: 'tick', name: 'Тихе клацання' }, { id: 'key', name: 'Механічна клавіша' }],
   keys: [{ id: 'tap', name: 'Клавіатура' }, { id: 'tick', name: 'Тихе клацання' }, { id: 'key', name: 'Механічна клавіша' }],
 };
-const DEFAULTS: Record<SoundEvent, string> = { income: 'coin', expense: 'click', transfer: 'swoosh', keys: 'tap', delete: 'swoosh' };
+const DEFAULTS: Record<SoundEvent, string> = { income: 'coin', expense: 'click', transfer: 'swoosh', keys: 'tap', delete: 'swoosh', backspace: 'erase', comma: 'dot' };
 const KEY = 'gok.sounds';
 
 export function choice(): Record<SoundEvent, string> {

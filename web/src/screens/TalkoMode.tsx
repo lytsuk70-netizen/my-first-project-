@@ -661,7 +661,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
         <div className="m-ops">{['÷', '×', '-', '+', '='].map((k) => <button key={k} onPointerDown={() => SND.play('keys')} onClick={() => press(k)}>{k === '-' ? '−' : k}</button>)}</div>
         <div className="m-keys">
           {[['1', ''], ['2', 'АБВГ'], ['3', 'ҐДЕЄ'], ['4', 'ЖЗИІ'], ['5', 'ЇЙКЛ'], ['6', 'МНОП'], ['7', 'РСТУ'], ['8', 'ФХЦЧ'], ['9', 'ШЩЬЮЯ'], [',', ''], ['0', ''], ['⌫', '']].map(([k, sub]) => (
-            <button key={k} className={k === ',' || k === '⌫' ? 'fn' : ''} onPointerDown={() => SND.play('keys')} onClick={() => press(k)} aria-label={k === '⌫' ? 'Backspace' : k}>
+            <button key={k} className={k === ',' || k === '⌫' ? 'fn' : ''} onPointerDown={() => SND.play(k === '⌫' ? 'backspace' : k === ',' ? 'comma' : 'keys')} onClick={() => press(k)} aria-label={k === '⌫' ? 'Backspace' : k}>
               {k === '⌫' ? <span style={{ display: 'grid', placeItems: 'center' }}>{Icons.backspace}</span> : <><span className="d">{k}</span>{sub && <span className="s">{sub}</span>}</>}
             </button>
           ))}
@@ -2302,7 +2302,7 @@ function TBackup() {
 function TSounds() {
   const [ch, setCh] = useState(SND.choice());
   const [vol, setVol] = useState(SND.volume());
-  const rows: Array<[SND.SoundEvent, string]> = [['income', 'Надходження коштів'], ['expense', 'Витрата'], ['transfer', 'Переказ з рахунку на рахунок'], ['delete', 'Видалення операції'], ['keys', 'Клацання клавіш калькулятора']];
+  const rows: Array<[SND.SoundEvent, string]> = [['income', 'Надходження коштів'], ['expense', 'Витрата'], ['transfer', 'Переказ з рахунку на рахунок'], ['delete', 'Видалення операції'], ['keys', 'Клацання клавіш калькулятора'], ['backspace', 'Клавіша стирання ⌫'], ['comma', 'Клавіша коми']];
   return (
     <div>
       <div className="faint" style={{ margin: '0 4px 10px' }}>Натисніть варіант — він прозвучить і стане вибраним. Якщо на iPhone увімкнено беззвучний режим, звуку не буде.</div>
