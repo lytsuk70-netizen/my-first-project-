@@ -45,3 +45,15 @@ if (location.protocol === 'https:') {
   window.addEventListener('load', () => { setTimeout(checkForUpdate, 1500); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkForUpdate(); });
 }
+
+// iOS 26 on the Home Screen: the page's window ends ~60 pt above the bottom of the screen, so the tab bar «floated» with
+// an empty black strip under it (Юрій, 13.12). The missing height is measured and the bottom-pinned parts move down by it.
+function fitScreenBottom() {
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+  const portrait = window.innerHeight > window.innerWidth;
+  const gap = standalone && portrait ? Math.round(screen.height - window.innerHeight) : 0;
+  document.documentElement.style.setProperty('--vgap', (gap > 0 && gap <= 120 ? gap : 0) + 'px');
+}
+fitScreenBottom();
+window.addEventListener('resize', fitScreenBottom);
+window.addEventListener('orientationchange', () => setTimeout(fitScreenBottom, 300));

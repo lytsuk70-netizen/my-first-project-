@@ -48,6 +48,7 @@ TK.setTalkoFactory(async (_url, key) => ({
           return reply({ ok: true, id }); }
       case 'talko_edit_transaction': return reply({ ok: true, id: args.transactionId });
       case 'talko_transfer_between_accounts':
+        if (args.date && !args.dryRun) return reply({ ok: false, message: 'Прев\u2019ю дії не пройшло: Перекази заднім числом вимкнені або цей проєкт не дозволений.' }); // 13.12: a plain answer, not an error
         if (args.date) return reply({ ok: false, code: 'ACTION_FAILED', message: 'Помилка: Перекази заднім числом вимкнені або цей проєкт не дозволений.' }, true);
         if (args.dryRun) return reply({ dryRun: true, before: 20021, after: 19021 });
         return reply({ ok: true, transferId: 'tr-1' });

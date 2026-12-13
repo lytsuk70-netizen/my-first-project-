@@ -466,10 +466,15 @@ export async function transfer(userId: string, input: { fromAccountId: string; t
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
   const day = input.date?.slice(0, 10);
   if (day && day < today) base.date = day;
+  const backdated = (m: unknown) => /заднім числом|backdat/i.test(String(m ?? ''));
   const call = async (args: Json) => {
-    try { return await talko(userId, 'talko_transfer_between_accounts', args); }
-    catch (e: any) {
-      if (!args.date || !/заднім числом|backdat/i.test(String(e?.message ?? ''))) throw e;
+    try {
+      const r = await talko(userId, 'talko_transfer_between_accounts', args);
+      // 13.12: TALKO also refuses in a plain answer («Прев'ю дії не пройшло: Перекази заднім числом вимкнені…»), not only as an error
+      if (args.date && !r.id && !r.transferId && backdated(r.message ?? r.note ?? r.error)) throw new Error(String(r.message ?? r.note ?? r.error));
+      return r;
+    } catch (e: any) {
+      if (!args.date || !backdated(e?.message)) throw e;
       const { date: _d, ...rest } = args;
       const note = `від ${day!.slice(8, 10)}.${day!.slice(5, 7)}`;
       return talko(userId, 'talko_transfer_between_accounts', { ...rest, description: rest.description ? `${rest.description} (${note})` : `Переказ ${note}` });
