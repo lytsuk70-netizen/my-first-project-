@@ -10,10 +10,10 @@ export const OPTIONS: Record<SoundEvent, SoundOption[]> = {
   transfer: [{ id: 'swoosh', name: 'Свуш' }, { id: 'pingpong', name: 'Туди-сюди' }, { id: 'bubble', name: 'Бульк' }],
   // calculator key click (Юрій, 13.12)
   // deleting an entry (Юрій, 13.12)
-  delete: [{ id: 'trash', name: 'Кошик' }, { id: 'crumple', name: 'Зім’ятий папір' }, { id: 'pop', name: 'Пуф' }],
+  delete: [{ id: 'swoosh', name: 'Свуш' }, { id: 'trash', name: 'Кошик' }, { id: 'crumple', name: 'Зім’ятий папір' }, { id: 'pop', name: 'Пуф' }],
   keys: [{ id: 'tap', name: 'Клавіатура' }, { id: 'tick', name: 'Тихе клацання' }, { id: 'key', name: 'Механічна клавіша' }],
 };
-const DEFAULTS: Record<SoundEvent, string> = { income: 'coin', expense: 'click', transfer: 'swoosh', keys: 'tap', delete: 'trash' };
+const DEFAULTS: Record<SoundEvent, string> = { income: 'coin', expense: 'click', transfer: 'swoosh', keys: 'tap', delete: 'swoosh' };
 const KEY = 'gok.sounds';
 
 export function choice(): Record<SoundEvent, string> {
@@ -22,6 +22,8 @@ export function choice(): Record<SoundEvent, string> {
 export function setChoice(ev: SoundEvent, id: string) {
   try { localStorage.setItem(KEY, JSON.stringify({ ...choice(), [ev]: id })); } catch { /* ignore */ }
 }
+// Юрій 13.12: «Свуш» on deleting too (once, over an earlier pick)
+try { if (typeof localStorage !== 'undefined' && !localStorage.getItem('gok.sounds.del1')) { setChoice('delete', 'swoosh'); localStorage.setItem('gok.sounds.del1', '1'); } } catch { /* ignore */ }
 
 // Volume 0..1 (slider in «🔈 Звуки»), kept on the phone.
 const VKEY = 'gok.sounds.vol';
