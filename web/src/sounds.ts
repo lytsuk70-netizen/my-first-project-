@@ -41,8 +41,8 @@ function context() {
   const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
   if (!AC) return null;
   try {
-    // iOS 17+: short sounds that mix with other audio (music keeps playing)
-    const nav = navigator as any; if (nav.audioSession) nav.audioSession.type = 'transient';
+    // iOS: 'playback' = heard like the old <audio> way, also with the silent switch on (13.12: 'transient' was silent)
+    const nav = navigator as any; if (nav.audioSession) nav.audioSession.type = 'playback';
     ctx = new AC({ latencyHint: 'interactive' }) as AudioContext;
     gain = ctx.createGain(); gain.gain.value = volume(); gain.connect(ctx.destination);
   } catch { ctx = null; }
@@ -64,14 +64,21 @@ export function playId(id: string) {
   if (id === 'off' || !ALL.has(id) || volume() <= 0) return;
   try {
     const c = context(); const b = bufs.get(id);
-    if (c && gain && b && c.state === 'running') { const n = c.createBufferSource(); n.buffer = b; n.connect(gain); n.start(0); return; }
+    if (c && gain && b && unlocked && c.state === 'running') { const n = c.createBufferSource(); n.buffer = b; n.connect(gain); n.start(0); return; }
     if (c && c.state !== 'running') c.resume().catch(() => {});
     load(id); fallback(id);
   } catch { /* ignore */ }
 }
 export function play(ev: SoundEvent) { playId(choice()[ev]); }
 /** Loads every sound and opens the audio on iOS; called on the first touches. */
-function warm() { const c = context(); if (c && c.state !== 'running') c.resume().catch(() => {}); for (const id of ALL) load(id); }
+let unlocked = false;
+function warm() {
+  const c = context(); if (!c) return;
+  if (c.state !== 'running') c.resume().catch(() => {});
+  // iOS opens Web Audio only when a sound is started inside a touch: a silent one-sample sound does it
+  if (!unlocked) { try { const n = c.createBufferSource(); n.buffer = c.createBuffer(1, 1, 22050); n.connect(c.destination); n.start(0); unlocked = true; } catch { /* ignore */ } }
+  for (const id of ALL) load(id);
+}
 if (typeof window !== 'undefined') {
   window.addEventListener('pointerdown', warm, { capture: true, passive: true });
   window.addEventListener('touchend', warm, { capture: true, passive: true });
