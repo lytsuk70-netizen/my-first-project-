@@ -137,7 +137,7 @@ export function subscribe(fn: (e: SyncEvent) => void) { listeners.add(fn); retur
 
 export function enqueue(op: Op) {
   // a sound for a new income / expense / transfer (Юрій, 13.12; chosen in Меню → Звуки)
-  if (op.kind === 'add') play(op.body.type); else if (op.kind === 'transfer') play('transfer');
+  if (op.kind === 'add') play(op.body.type); else if (op.kind === 'transfer') play('transfer'); else if (op.kind === 'delete') play('delete');
   if ('txId' in op) op = { ...op, txId: realIdOf(op.txId) } as Op;
   if (op.kind === 'add') { journal[op.tmpId] = { op: JSON.parse(JSON.stringify(op)) }; saveJournal(); }
   if (op.kind === 'delete') journalEdit(op.txId, () => {}, true);

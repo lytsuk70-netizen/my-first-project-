@@ -444,8 +444,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const amount = /[+\-×÷]/.test(expr) ? (evalExpr(expr) ?? '') : expr;
   const hasAmount = /[1-9]/.test(amount);
   useEffect(() => { if (!hasAmount) setFolder(null); }, [hasAmount]);
-  const press = (k: string) => { SND.play('keys'); pressKey(k); };
-  const pressKey = (k: string) => setExpr((a) => {
+  const press = (k: string) => setExpr((a) => {
     if (k === '⌫') return a.slice(0, -1);
     if (k === '=') return evalExpr(a) ?? a;
     if ('+-×÷'.includes(k)) return !a ? a : /[+\-×÷]$/.test(a) ? a.slice(0, -1) + k : a + k;
@@ -659,10 +658,10 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
         onClickCapture={(e) => { if (Date.now() < padNoClick.current) { e.preventDefault(); e.stopPropagation(); } }}
         style={{ transform: padDy ? `translateY(${padDy}px)` : undefined, transition: padDy ? 'none' : undefined }}>
         <button className="m-padgrip" onClick={() => setPadHidden(true)} aria-label="Сховати калькулятор"><span /></button>
-        <div className="m-ops">{['÷', '×', '-', '+', '='].map((k) => <button key={k} onClick={() => press(k)}>{k === '-' ? '−' : k}</button>)}</div>
+        <div className="m-ops">{['÷', '×', '-', '+', '='].map((k) => <button key={k} onPointerDown={() => SND.play('keys')} onClick={() => press(k)}>{k === '-' ? '−' : k}</button>)}</div>
         <div className="m-keys">
           {[['1', ''], ['2', 'АБВГ'], ['3', 'ҐДЕЄ'], ['4', 'ЖЗИІ'], ['5', 'ЇЙКЛ'], ['6', 'МНОП'], ['7', 'РСТУ'], ['8', 'ФХЦЧ'], ['9', 'ШЩЬЮЯ'], [',', ''], ['0', ''], ['⌫', '']].map(([k, sub]) => (
-            <button key={k} className={k === ',' || k === '⌫' ? 'fn' : ''} onClick={() => press(k)} aria-label={k === '⌫' ? 'Backspace' : k}>
+            <button key={k} className={k === ',' || k === '⌫' ? 'fn' : ''} onPointerDown={() => SND.play('keys')} onClick={() => press(k)} aria-label={k === '⌫' ? 'Backspace' : k}>
               {k === '⌫' ? <span style={{ display: 'grid', placeItems: 'center' }}>{Icons.backspace}</span> : <><span className="d">{k}</span>{sub && <span className="s">{sub}</span>}</>}
             </button>
           ))}
@@ -2302,17 +2301,23 @@ function TBackup() {
 /** Sounds for a new income, expense and transfer: tap to hear and choose (kept on the phone). */
 function TSounds() {
   const [ch, setCh] = useState(SND.choice());
-  const pick = (ev: SND.SoundEvent, id: string) => { SND.setChoice(ev, id); setCh(SND.choice()); SND.playId(id); };
-  const rows: Array<[SND.SoundEvent, string]> = [['income', 'Надходження коштів'], ['expense', 'Витрата'], ['transfer', 'Переказ з рахунку на рахунок'], ['keys', 'Клацання клавіш калькулятора']];
+  const [vol, setVol] = useState(SND.volume());
+  const rows: Array<[SND.SoundEvent, string]> = [['income', 'Надходження коштів'], ['expense', 'Витрата'], ['transfer', 'Переказ з рахунку на рахунок'], ['delete', 'Видалення операції'], ['keys', 'Клацання клавіш калькулятора']];
   return (
     <div>
       <div className="faint" style={{ margin: '0 4px 10px' }}>Натисніть варіант — він прозвучить і стане вибраним. Якщо на iPhone увімкнено беззвучний режим, звуку не буде.</div>
+      <div className="card" style={{ marginBottom: 12 }}>
+        <b>Гучність звуків: {Math.round(vol * 100)}%</b>
+        <input type="range" min={0} max={100} step={5} value={Math.round(vol * 100)} style={{ width: '100%', marginTop: 10, accentColor: '#30d158' }}
+          onChange={(e) => { const v = Number(e.target.value) / 100; SND.setVolume(v); setVol(v); }}
+          onPointerUp={() => SND.play('income')} onTouchEnd={() => SND.play('income')} />
+      </div>
       {rows.map(([ev, title]) => (
         <div key={ev} className="card" style={{ marginBottom: 12 }}>
           <b>{title}</b>
           <div className="list" style={{ marginTop: 8 }}>
             {[...SND.OPTIONS[ev], { id: 'off', name: 'Без звуку' }].map((o) => (
-              <button key={o.id} className="item" onClick={() => pick(ev, o.id)}>
+              <button key={o.id} className="item" onPointerDown={() => { if (o.id !== 'off') SND.playId(o.id); }} onClick={() => { SND.setChoice(ev, o.id); setCh(SND.choice()); }}>
                 <span className="ic">{o.id === 'off' ? '🔇' : '▶️'}</span><div className="main"><div className="t1">{o.name}</div></div>{ch[ev] === o.id ? <span style={{ color: '#30d158', fontSize: 20 }}>✓</span> : null}
               </button>
             ))}
