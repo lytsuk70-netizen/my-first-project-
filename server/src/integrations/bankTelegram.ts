@@ -275,7 +275,7 @@ async function notifyBot(userId: string, id: number, r: any) {
 }
 function resultLine(r: any) {
   if (r.status === 'saved') return `✅ ${money0(r.amount)} — ${r.categoryName ?? ''}${r.merchant ? ` (${r.merchant})` : ''}`;
-  if (r.status === 'dup') return `↩︎ ${money0(r.amount)} вже є в TALKO — дубль не заношу`;
+  if (r.status === 'dup') return `↩︎ ${money0(r.amount)} вже записано — дубль не заношу`;
   if (r.status === 'error') return '⚠️ Не вдалося обробити: ' + r.error + '. Платіж чекає в застосунку.';
   // no payee in the notice: show the bank's own words, so it is clear what the payment is (Юрій, 07.12 «Що за 9 грн»)
   const what = r.merchant || (r.raw ? String(r.raw).replace(/\s+/g, ' ').trim().slice(0, 140) : '');
@@ -440,7 +440,7 @@ async function archiveOne(userId: string, id: number, projectId: string | null =
       if (r.status === 'needs_confirmation') r = await TK.addTransaction(userId, input, r.confirmationToken);
       tid = r.id ?? null;
     }
-    if (!tid) throw new Error('TALKO не повернув запис');
+    if (!tid) throw new Error('запис не збережено');
     await pool.query('UPDATE bank_inbox SET talko_id = $2, archive_error = NULL WHERE id = $1', [id, tid]);
     await pool.query('INSERT INTO talko_tx_time (user_id, talko_id, at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [userId, String(tid), at]).catch(() => {});
     return String(tid);
@@ -647,7 +647,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
       const r = await save(userId, Number(id), { categoryId: catId });
       if (r.status !== 'dup') countUse(userId, String(catId));
       const name = cats.find((c: any) => c.id === catId)?.name ?? '';
-      text = r.status === 'dup' ? 'Вже є в TALKO — дубль не заношу' : `✅ Записано: ${name}. Наступні платежі цьому отримувачу підуть сюди самі.`;
+      text = r.status === 'dup' ? 'Вже записано — дубль не заношу' : `✅ Записано: ${name}. Наступні платежі цьому отримувачу підуть сюди самі.`;
     } catch (e: any) { text = '⚠️ Не записано: ' + (e?.message ?? e); }
     await botCall(token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
     await botCall(token, 'editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
@@ -700,7 +700,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
       const r: any = await processItem(userId, id, part, at);
       if (r.status === 'skip') results.push('Не схоже на платіж — пропускаю.');
       else if (r.status === 'saved') results.push(`✅ ${money0(r.amount)} — ${r.categoryName ?? ''}${r.merchant ? ` (${r.merchant})` : ''}`);
-      else if (r.status === 'dup') results.push(`↩︎ ${money0(r.amount)} вже є в TALKO — дубль не заношу`);
+      else if (r.status === 'dup') results.push(`↩︎ ${money0(r.amount)} вже записано — дубль не заношу`);
       else { results.push(`🔔 ${money0(r.amount)}${r.merchant ? ` — ${r.merchant}` : ''}: на яку статтю?`); keyboardFor = { id, cats: r.cats ?? [] }; }
     } catch (e: any) {
       await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]);
@@ -754,7 +754,7 @@ async function answerByText(userId: string, token: string, chat: string, text: s
     const r = await save(userId, it.id, { categoryId: cat.id });
     if (r.status !== 'dup') countUse(userId, cat.id);
     if (r.status !== 'dup' && sc.comment) await addComment(userId, it.id, sc.comment);
-    await botCall(token, 'sendMessage', { chat_id: chat, text: r.status === 'dup' ? `↩︎ ${what} вже є в TALKO — дубль не заношу` : `✅ ${what} — ${cat.name}${sc.comment ? `, коментар: ${sc.comment}` : ''}` });
+    await botCall(token, 'sendMessage', { chat_id: chat, text: r.status === 'dup' ? `↩︎ ${what} вже записано — дубль не заношу` : `✅ ${what} — ${cat.name}${sc.comment ? `, коментар: ${sc.comment}` : ''}` });
   } catch (e: any) { await botCall(token, 'sendMessage', { chat_id: chat, text: '⚠️ Не записано: ' + (e?.message ?? e) }); }
   return true;
 }

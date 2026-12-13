@@ -100,7 +100,7 @@ export const uid = () => Date.now().toString(36) + Math.random().toString(36).sl
 export function ops() { return queue; }
 export function syncError() {
   const n = queue.filter((o) => o.stuck).length;
-  return lastError ?? (n ? `Не в TALKO: ${n} — збережено на телефоні, повторю пізніше. ${queue.find((o) => o.stuck)?.stuck ?? ''}` : null);
+  return lastError ?? (n ? `Ще не збережено на сервері: ${n} — записи є на телефоні, повторю пізніше. ${queue.find((o) => o.stuck)?.stuck ?? ''}` : null);
 }
 /** Changes being sent now (stuck ones wait aside and do not count). */
 export function busy() { return queue.some((o) => !o.stuck); }
@@ -174,19 +174,19 @@ async function send(op: Op): Promise<string | undefined> {
   switch (op.kind) {
     case 'add': {
       const r = await api('POST', '/talko/transactions', { ...op.body, categoryId: realIdOf(op.body.categoryId), autoConfirm: true, clientId: op.id, clientTime: op.at, retry: (op.tries ?? 0) > 0 || !!op.stuckAt || !!op.readd });
-      if (r.status !== 'saved') throw new ApiError(422, 'TALKO не підтвердив запис');
+      if (r.status !== 'saved') throw new ApiError(422, 'Сервер не підтвердив запис');
       // without TALKO's id the entry is not archived yet: it stays on the phone and goes again
-      if (!r.id) throw new ApiError(503, 'TALKO не повернув запис');
+      if (!r.id) throw new ApiError(503, 'Сервер не повернув запис');
       return String(r.id);
     }
     case 'category': {
       const r = await api('POST', '/talko/categories', { ...op.body, parentId: op.body.parentId ? realIdOf(op.body.parentId) : null, clientId: op.id });
-      if (!r.id) throw new ApiError(422, 'TALKO не повернув нову статтю');
+      if (!r.id) throw new ApiError(422, 'Сервер не повернув нову статтю');
       return String(r.id);
     }
     case 'catmove': {
       const r = await api('PATCH', '/talko/categories/' + encodeURIComponent(realIdOf(op.catId)), { ...(op.parentId !== undefined ? { parentId: op.parentId ? realIdOf(op.parentId) : null } : {}), ...(op.name ? { name: op.name } : {}), autoConfirm: true, clientId: op.id });
-      if (r.status !== 'saved') throw new ApiError(422, 'TALKO не підтвердив перенесення');
+      if (r.status !== 'saved') throw new ApiError(422, 'Сервер не підтвердив перенесення');
       return;
     }
     case 'catdel': {
@@ -198,7 +198,7 @@ async function send(op: Op): Promise<string | undefined> {
     case 'edit': await api('PATCH', '/talko/transactions/' + encodeURIComponent(op.txId), op.body.categoryId ? { ...op.body, categoryId: realIdOf(op.body.categoryId) } : op.body); return;
     case 'transfer': {
       const r = await api('POST', '/talko/transfers', { ...op.body, date: op.body.date ?? (() => { const d = new Date(op.at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })(), autoConfirm: true, clientId: op.id, retry: (op.tries ?? 0) > 0 || !!op.stuckAt });
-      if (r.status !== 'saved') throw new ApiError(422, 'TALKO не підтвердив переказ');
+      if (r.status !== 'saved') throw new ApiError(422, 'Сервер не підтвердив переказ');
       return;
     }
   }
@@ -223,7 +223,7 @@ async function run() {
       if ('txId' in op && op.txId.startsWith('tmp-')) {
         const real = realIdOf(op.txId);
         if (real !== op.txId) { replace({ ...op, txId: real } as Op); save(); continue; }
-        replace({ ...op, stuck: 'чекає, поки запис потрапить в архів TALKO', stuckAt: Date.now() } as Op); save(); emit({ type: 'change' }); continue;
+        replace({ ...op, stuck: 'чекає, поки збережеться сам запис', stuckAt: Date.now() } as Op); save(); emit({ type: 'change' }); continue;
       }
       inflight = op.id; emit({ type: 'change' });
       try {
@@ -250,18 +250,18 @@ async function run() {
         const status = e instanceof ApiError ? e.status : 0;
         if (status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 409 && status !== 429) {
           // TALKO rejected this change: it stays on the phone, marked, and is offered again later; the rest go on
-          replace({ ...op, tries: (op.tries ?? 0) + 1, stuck: e.message || 'TALKO не прийняв', stuckAt: Date.now() }); save(); lastError = null;
+          replace({ ...op, tries: (op.tries ?? 0) + 1, stuck: e.message || 'сервер не прийняв', stuckAt: Date.now() }); save(); lastError = null;
           emit({ type: 'failed', op, message: e.message || 'помилка' }); emit({ type: 'change' });
           continue;
         }
         op.tries = (op.tries ?? 0) + 1;
         if (op.tries >= 4 && status !== 401) {
           // keeps failing: put it aside so the changes after it are not held up
-          replace({ ...op, stuck: e.message || 'немає зв’язку з TALKO', stuckAt: Date.now() }); save(); emit({ type: 'change' });
+          replace({ ...op, stuck: e.message || 'немає зв’язку з сервером', stuckAt: Date.now() }); save(); emit({ type: 'change' });
           continue;
         }
         save();
-        lastError = status === 401 ? 'Увійдіть знову, щоб синхронізувати' : 'Немає зв’язку з TALKO — повторю';
+        lastError = status === 401 ? 'Увійдіть знову, щоб синхронізувати' : 'Немає зв’язку з сервером — повторю';
         emit({ type: 'change' });
         if (status !== 401) kick([3, 8, 20, 45, 90][Math.min(op.tries - 1, 4)] * 1000);
         return;

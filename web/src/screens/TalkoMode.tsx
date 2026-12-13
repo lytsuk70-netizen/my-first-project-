@@ -143,7 +143,7 @@ export function TalkoShell() {
     }
     if (e.type === 'done' && e.op.kind === 'catmove') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.map((c) => (c.id === SY.realIdOf(o.catId) ? { ...c, ...(o.parentId !== undefined ? { parentId: o.parentId ? SY.realIdOf(o.parentId) : null } : {}), ...(o.name ? { name: o.name } : {}) } : c)) })); }
     if (e.type === 'done' && e.op.kind === 'catdel') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.filter((c) => c.id !== SY.realIdOf(o.catId)) })); }
-    if (e.type === 'failed') toast('TALKO не прийняв: ' + e.message + ' — збережено на телефоні, повторю пізніше', true);
+    if (e.type === 'failed') toast('Не вдалося зберегти: ' + e.message + ' — запис є на телефоні, повторю пізніше', true);
     if (e.type !== 'change' && !SY.busy()) {
       window.clearTimeout(refreshTimer.current);
       refreshTimer.current = window.setTimeout(() => { setVersion((v) => v + 1); loadAccounts(); }, 1500);
@@ -367,7 +367,7 @@ function sumByCurrency(list: TTx[]) {
 }
 
 let sharedExpr = '';
-const BANK_WAIT = 'Запис від бота вже в застосунку. Змінити його можна, щойно він потрапить в архів TALKO';
+const BANK_WAIT = 'Запис від бота вже в застосунку. Змінити його можна за хвилину, щойно він збережеться';
 function TEntry({ type }: { type: 'income' | 'expense' }) {
   const { t } = useT();
   const { accounts, categories, version, toast, outbox, syncErr, enqueue, bankLocal, bankOver } = useTalko();
@@ -566,8 +566,8 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
         <button className="m-hbtn" onClick={() => setVoice(true)} aria-label={t.voice}>{Icons.mic}</button>
         <div className="m-title">{exp ? t.expenses : t.income}</div>
         {outbox.length
-          ? <button className={'m-hbtn m-sync' + (syncErr ? ' err' : '')} onClick={() => { SY.kick(); if (syncErr) toast(syncErr, true); }} aria-label="Синхронізація з TALKO">⟳<small>{outbox.length}</small></button>
-          : <span className="m-hbtn m-sync ok" title="Усе в TALKO">✓</span>}
+          ? <button className={'m-hbtn m-sync' + (syncErr ? ' err' : '')} onClick={() => { SY.kick(); if (syncErr) toast(syncErr, true); }} aria-label="Збереження">⟳<small>{outbox.length}</small></button>
+          : <span className="m-hbtn m-sync ok" title="Усе збережено">✓</span>}
       </div>
       {/* like «Деньги ОК»: the amount and accounts scroll away with the history, and the keypad tucks away */}
       <div className={'m-scrollwrap' + (hasAmount ? ' fixed' : '')}
@@ -627,7 +627,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
                 </div>
               </div>
             )}
-            <div className="m-hint">{busy ? 'Записую в TALKO…' : 'Натисніть статтю — витрата запишеться. Утримайте — додати коментар чи дату.'}</div>
+            <div className="m-hint">{busy ? 'Записую…' : 'Натисніть статтю — витрата запишеться. Утримайте — додати коментар чи дату.'}</div>
           </div>
         ) : (
           <div>
@@ -740,7 +740,7 @@ function FolderManager({ type }: { type: 'income' | 'expense' }) {
       </div>
       {pending && (
         <div className="warn" style={{ marginBottom: 8 }}>
-          Перенести «{nameOf(pending.catId)}» у «{pending.parentId === root?.id ? 'Без папки' : nameOf(pending.parentId)}»? Зміниться і в TALKO.
+          Перенести «{nameOf(pending.catId)}» у «{pending.parentId === root?.id ? 'Без папки' : nameOf(pending.parentId)}»?
           <div className="row" style={{ marginTop: 8 }}>
             <button className="btn small" onClick={() => setPending(null)}>Скасувати</button>
             <button className="btn small primary" disabled={busy} onClick={() => move(pending.catId, pending.parentId)}>Підтвердити</button>
@@ -940,7 +940,7 @@ function TTransferList({ days }: { days?: number }) {
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
   const cur = (id: string) => accounts.find((a) => a.id === id)?.currency ?? 'UAH';
   // queued transfers (not in TALKO yet) on top, marked ⟳
-  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: (o.stuck ? '⚠️ не в TALKO: ' + o.stuck : '⟳ ' + (o.body.description ?? 'ще не в TALKO')), opId: o.id, date: o.body.date ?? todayISO() }] : []);
+  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: '⟳ ' + (o.body.description || 'ще зберігається'), opId: o.id, date: o.body.date ?? todayISO() }] : []);
   const items = [...queued, ...(list.data ?? cached)].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
   const groups: Array<[string, TTr[]]> = [];
   // like «Деньги ОК»: «Сьогодні» is always there, even without transfers
@@ -964,7 +964,7 @@ function TTransferList({ days }: { days?: number }) {
           {xs.map((x) => {
             const fx = x.amountTo && cur(x.fromAccountId) !== cur(x.toAccountId);
             const row = (
-              <div className="m-tr" onClick={() => { if (!x.id.startsWith('q:')) setOpen(x); else if ((x as any).opId && confirm('Прибрати цей переказ із телефона? У TALKO його немає.')) SY.discard((x as any).opId); }}>
+              <div className="m-tr" onClick={() => { if (!x.id.startsWith('q:')) setOpen(x); else if ((x as any).opId && confirm('Прибрати цей переказ? Він ще не збережений на сервері.')) SY.discard((x as any).opId); }}>
                 <div><div>{name(x.fromAccountId)} → {name(x.toAccountId)}</div><small>{fx ? fxRateText(Number(x.amount), cur(x.fromAccountId), Number(x.amountTo), cur(x.toAccountId)) + (x.description ? ' · ' + x.description : '') : (x.description || fmtDay(d, lang, t))}</small></div>
                 <div className="num c-expense">{money(x.amount, cur(x.fromAccountId))}{fx && ` (${money(x.amountTo!, cur(x.toAccountId))})`}</div>
               </div>
@@ -1137,7 +1137,7 @@ function TTransfer({ onClose, draft }: { onClose: () => void; draft?: { fromAcco
     <Sheet title={t.transfer} onClose={onClose}>
       {pending ? (
         <>
-          <div className="warn">Перевірте переказ (TALKO, ще не записано):</div>
+          <div className="warn">Перевірте переказ (ще не записано):</div>
           <div className="answer" style={{ marginTop: 10 }}>
             {from?.name}: −{money(normalizeAmountInput(f.amount), from?.currency)} → {to?.name}: +{money(normalizeAmountInput(fx ? f.amountTo : f.amount), to?.currency)}
             {rate && <div className="faint">{t.rate}: {rate}</div>}
@@ -1323,7 +1323,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   useEffect(() => FQ.subscribe((e) => {
     setQueued(FQ.pendingFor(tx.id)); setLost(lostHere());
     if (e.type === 'sent' && e.txId === SY.realIdOf(tx.id)) setFiles((x) => (x ?? []).some((f) => f.id === e.result.id) ? x : [...(x ?? []), e.result]);
-    if (e.type === 'failed' && FQ.pendingFor(tx.id).some((f) => f.id === e.file.id)) toast('TALKO не прийняв файл: ' + e.message + ' — він збережений у телефоні', true);
+    if (e.type === 'failed' && FQ.pendingFor(tx.id).some((f) => f.id === e.file.id)) toast('Не вдалося зберегти файл: ' + e.message + ' — він збережений у телефоні', true);
   }), [tx.id]);
   useEffect(() => {
     if (pending) { setFiles([]); return; }
@@ -1404,7 +1404,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   /** Saved on the phone at once; goes to TALKO in the background. */
   async function keep(body: { name: string; contentType: string; data: string }) {
     setUploading(true);
-    try { await FQ.add(tx.id, body); toast(navigator.onLine ? 'Збережено — надсилаю в TALKO' : 'Збережено в телефоні — надішлю, коли з’явиться зв’язок'); return true; }
+    try { await FQ.add(tx.id, body); toast(navigator.onLine ? 'Збережено — надсилаю' : 'Збережено в телефоні — надішлю, коли з’явиться зв’язок'); return true; }
     catch { toast('Не вдалося зберегти файл у телефоні — мало місця?', true); return false; }
     finally { setUploading(false); }
   }
@@ -1456,7 +1456,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
       catch (e: any) { toast(`${f.name || 'Файл'} не додано: ` + (e?.message ?? 'помилка'), true); }
     }
     setUploading(false);
-    if (ok) toast((ok > 1 ? `Додано ${ok} файлів` : 'Збережено') + (navigator.onLine ? ' — надсилаю в TALKO' : ' в телефоні — надішлю, коли з’явиться зв’язок'));
+    if (ok) toast((ok > 1 ? `Додано ${ok} файлів` : 'Збережено') + (navigator.onLine ? ' — надсилаю' : ' в телефоні — надішлю, коли з’явиться зв’язок'));
   }
   const cats = categories.filter((c) => c.type === tx.type);
   const mine = mainCategories(categories, tx.type);
@@ -1506,7 +1506,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
             </div>
           )}
         </div>
-        {pending && <div className="m-day">⟳ Ще записується в TALKO — зміни підуть услід</div>}
+        {pending && <div className="m-day">⟳ Ще зберігається — зміни підуть услід</div>}
         <div className="m-egroup">
           {(files ?? []).filter((f) => !outbox.some((o) => o.kind === 'filedel' && o.fileId === f.id)).map((f) => (
             <SwipeDel key={f.id} onDelete={() => removeSaved(f)}>
@@ -2147,7 +2147,7 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
           <div className="m-picker-top"><button onClick={() => setMoveAsk(null)}>‹</button><b>Куди перенести?</b><span /></div>
           <div className="m-cathint" style={{ margin: '10px 12px' }}>
             {moveAsk.count === null
-              ? `Немає зв'язку з TALKO, тож не видно, чи є в статті «${cat.name}» операції. Якщо є, на яку статтю їх перенести перед видаленням?`
+              ? `Немає зв'язку з сервером, тож не видно, чи є в статті «${cat.name}» операції. Якщо є, на яку статтю їх перенести перед видаленням?`
               : `У статті «${cat.name}» є операції (${moveAsk.count}). На яку статтю їх перенести перед видаленням?`}
           </div>
           <div className="m-iconlist">
@@ -2229,7 +2229,7 @@ function TMenu() {
       {!screen && (
         <>
           <div className="card" style={{ marginBottom: 12 }}>
-            <div className="faint">Дані з CRM TALKO</div>
+            <div className="faint">Гроші ОК</div>
             <b>{companyName}</b>
           </div>
           <div className="list">
@@ -2481,7 +2481,7 @@ function TBankInbox({ onClose, onDone }: { onClose: () => void; onDone: () => vo
     setItems((x) => (x ?? []).filter((y) => y.id !== it.id));
     try {
       const r = await post('/bank-inbox/' + it.id, { categoryId, type: it.type ?? (categories.find((c) => c.id === categoryId)?.type), accountId: it.accountId ?? undefined });
-      toast(r.status === 'dup' ? 'Вже є в TALKO — дубль не заношу' : 'Записано'); await changed(); onDone();
+      toast(r.status === 'dup' ? 'Вже записано — дубль не заношу' : 'Записано'); await changed(); onDone();
     } catch (e: any) { toast('Не записано: ' + e.message, true); load(); }
   }
   const type = cur?.type ?? 'expense';
