@@ -34,6 +34,10 @@ const S = {
   wood: [0.25, (b) => { tone(b, 0, 300, 240, 0.08, 'sine', 0.6); tone(b, 0.11, 230, 190, 0.1, 'sine', 0.6); }],
   swoosh: [0.4, (b) => { noise(b, 0, 0.35, 400, 3500, 0.5); }],
   pingpong: [0.45, (b) => { tone(b, 0, 659, 659, 0.1, 'sine', 0.45); tone(b, 0.11, 988, 988, 0.1, 'sine', 0.45); tone(b, 0.22, 659, 659, 0.18, 'sine', 0.4); }],
+  // calculator keys: very short, so fast typing stays clean
+  tap: [0.05, (b) => { noise(b, 0, 0.03, 3200, 2600, 0.5); tone(b, 0, 1800, 1500, 0.025, 'sine', 0.15); }],
+  tick: [0.04, (b) => { tone(b, 0, 2600, 2200, 0.018, 'sine', 0.5); }],
+  key: [0.08, (b) => { noise(b, 0, 0.02, 2200, 1800, 0.5); noise(b, 0.035, 0.025, 1500, 1200, 0.35); tone(b, 0, 180, 140, 0.04, 'sine', 0.3); }],
   bubble: [0.3, (b) => { tone(b, 0, 500, 1100, 0.12, 'sine', 0.55); tone(b, 0.1, 700, 1400, 0.12, 'sine', 0.3); }],
 };
 for (const [name, [sec, fn]] of Object.entries(S)) {

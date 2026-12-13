@@ -444,7 +444,8 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const amount = /[+\-×÷]/.test(expr) ? (evalExpr(expr) ?? '') : expr;
   const hasAmount = /[1-9]/.test(amount);
   useEffect(() => { if (!hasAmount) setFolder(null); }, [hasAmount]);
-  const press = (k: string) => setExpr((a) => {
+  const press = (k: string) => { SND.play('keys'); pressKey(k); };
+  const pressKey = (k: string) => setExpr((a) => {
     if (k === '⌫') return a.slice(0, -1);
     if (k === '=') return evalExpr(a) ?? a;
     if ('+-×÷'.includes(k)) return !a ? a : /[+\-×÷]$/.test(a) ? a.slice(0, -1) + k : a + k;
@@ -2302,7 +2303,7 @@ function TBackup() {
 function TSounds() {
   const [ch, setCh] = useState(SND.choice());
   const pick = (ev: SND.SoundEvent, id: string) => { SND.setChoice(ev, id); setCh(SND.choice()); SND.playId(id); };
-  const rows: Array<[SND.SoundEvent, string]> = [['income', 'Надходження коштів'], ['expense', 'Витрата'], ['transfer', 'Переказ з рахунку на рахунок']];
+  const rows: Array<[SND.SoundEvent, string]> = [['income', 'Надходження коштів'], ['expense', 'Витрата'], ['transfer', 'Переказ з рахунку на рахунок'], ['keys', 'Клацання клавіш калькулятора']];
   return (
     <div>
       <div className="faint" style={{ margin: '0 4px 10px' }}>Натисніть варіант — він прозвучить і стане вибраним. Якщо на iPhone увімкнено беззвучний режим, звуку не буде.</div>
