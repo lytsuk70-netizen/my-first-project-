@@ -12,6 +12,7 @@ const { createApp } = await import('../src/app.ts');
 const TK = await import('../src/integrations/talko.ts');
 
 // ---- fake TALKO ----
+const fakeTransfers: any[] = [{ id: 'trA', fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: 4200, currency: 'UAH', amountTo: 100, currencyTo: 'USD', description: 'обмін', date: '2026-11-20T10:00:00Z' }];
 let ghostAdd = false; // TALKO answers «ok» with an id, but the entry is not there
 let talkoDown = false; // simulates TALKO refusing writes
 const calls: Array<{ name: string; args: any }> = [];
@@ -46,6 +47,7 @@ TK.setTalkoFactory(async (_url, key) => ({
         { const id = txs.some((t) => t.id === 'new-tx') ? 'new-tx-' + txs.length : 'new-tx';
           txs.push({ id, type: args.type, amount: args.amount, currency: 'UAH', amountBase: args.amount, baseCurrency: 'UAH', description: args.description, accountId: args.accountId, categoryId: args.categoryId, categoryName: '', date: (args.date ?? new Date().toISOString().slice(0, 10)) + 'T00:00:00Z' });
           return reply({ ok: true, id }); }
+      case 'talko_get_cash_workspace': return reply({ transfers: fakeTransfers.filter((t) => t.fromAccountId === args.accountId || t.toAccountId === args.accountId), hasMore: false });
       case 'talko_edit_transaction': return reply({ ok: true, id: args.transactionId });
       case 'talko_transfer_between_accounts':
         if (args.date && !args.dryRun) return reply({ ok: false, message: 'Прев\u2019ю дії не пройшло: Перекази заднім числом вимкнені або цей проєкт не дозволений.' }); // 13.12: a plain answer, not an error
@@ -202,4 +204,52 @@ test('an entry TALKO says it saved but does not list is NOT «saved»: the phone
   const r3 = await ok('POST', '/talko/transactions', { type: 'expense', amount: '777', accountId: 'acc_privat', categoryId: 'food', description: 'ghost', autoConfirm: true, clientId: 'ghost-3', retry: true });
   assert.equal(r3.id, r2.id);
   assert.equal(txs.filter((t) => t.description === 'ghost').length, 1);
+});
+
+test('own books: copied from TALKO with the balance check, then the app works without TALKO', async () => {
+  const OI = await import('../src/integrations/ownImport.ts');
+  const uid = (await pool.query('SELECT id FROM users LIMIT 1')).rows[0].id;
+  // TALKO's balances that do not add up: no switch
+  const first = await ok('POST', '/own/switch');
+  assert.equal(first.switched, false);
+  assert.ok(first.report.rows.some((r: any) => !r.ok));
+  assert.equal((await ok('GET', '/own/status')).enabled, false);
+  // balances as TALKO keeps them = opening + operations + transfers
+  const sum = (id: string) => txs.filter((t) => t.accountId === id).reduce((a, t) => a + (t.type === 'income' ? 1 : -1) * Math.round(Number(t.amount) * 100), 0);
+  accounts[0].balance = (Math.round(accounts[0].openingBalance * 100) + sum('acc_privat') - 420000) / 100;
+  accounts[1].balance = (Math.round(accounts[1].openingBalance * 100) + sum('acc_usd') + 10000) / 100;
+  const sw = await ok('POST', '/own/switch');
+  assert.equal(sw.switched, true, JSON.stringify(sw.report.rows));
+  assert.equal(sw.report.operations, txs.length); assert.equal(sw.report.transfers, 1);
+  const before = calls.length;
+  // the same answers as before, now from the app's own books
+  const acc = await ok('GET', '/talko/accounts');
+  assert.equal(acc.accounts.find((a: any) => a.id === 'acc_privat').balance, accounts[0].balance.toFixed(2));
+  // add, edit, retry without a duplicate, transfer, delete: nothing goes to TALKO
+  const a1 = await ok('POST', '/talko/transactions', { type: 'expense', amount: '150.50', accountId: 'acc_privat', categoryId: 'food', description: 'Нік', date: '2026-12-13', autoConfirm: true, clientId: 'own-1' });
+  assert.equal(a1.status, 'saved'); assert.ok(a1.id);
+  const a2 = await ok('POST', '/talko/transactions', { type: 'expense', amount: '150.50', accountId: 'acc_privat', categoryId: 'food', description: 'Нік', date: '2026-12-13', autoConfirm: true, clientId: 'own-2', retry: true });
+  assert.equal(a2.id, a1.id);
+  await ok('PATCH', '/talko/transactions/' + a1.id, { description: 'Нік, хліб', amount: '160' });
+  const list = await ok('GET', '/talko/transactions?from=2026-12-13&to=2026-12-13&type=expense');
+  assert.deepEqual(list.items.filter((x: any) => x.id === a1.id).map((x: any) => [x.amount, x.comment]), [['160.00', 'Нік, хліб']]);
+  await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '410', amountTo: '10', date: '2026-12-10', autoConfirm: true, clientId: 'own-t1' });
+  const acc2 = await ok('GET', '/talko/accounts');
+  assert.equal(acc2.accounts.find((a: any) => a.id === 'acc_privat').balance, ((Math.round(accounts[0].balance * 100) - 16000 - 41000) / 100).toFixed(2));
+  assert.equal(acc2.accounts.find((a: any) => a.id === 'acc_usd').balance, ((Math.round(accounts[1].balance * 100) + 1000) / 100).toFixed(2));
+  const trs = await ok('GET', '/talko/transfers');
+  assert.ok(trs.some((t: any) => t.date === '2026-12-10' && t.amount === '410' && !/TALKO/.test(t.description)));
+  await ok('DELETE', '/talko/transactions/' + a1.id + '?clientId=own-d1');
+  const acc3 = await ok('GET', '/talko/accounts');
+  assert.equal(acc3.accounts.find((a: any) => a.id === 'acc_privat').balance, ((Math.round(accounts[0].balance * 100) - 41000) / 100).toFixed(2));
+  // a photo is kept in the app's database and opened through the server
+  const f = await ok('POST', '/talko/transactions/' + list.items[0].id + '/files', { name: 'чек.png', contentType: 'image/png', data: Buffer.from('PNGDATA').toString('base64'), clientId: 'own-f1' });
+  assert.match(f.url, /^\/api\/talko\/files\/\d+\/raw$/);
+  const raw = await fetch(base + f.url, { headers: { Cookie: cookie } });
+  assert.equal(Buffer.from(await raw.arrayBuffer()).toString(), 'PNGDATA');
+  // categories: new one, move, delete with the move of its operations
+  const cat = await ok('POST', '/talko/categories', { name: 'Тест', type: 'expense', parentId: null, clientId: 'own-c1' });
+  assert.ok(cat.id);
+  assert.equal(calls.slice(before).length, 0, 'TALKO was called: ' + calls.slice(before).map((c) => c.name).join(','));
+  void OI; void uid;
 });

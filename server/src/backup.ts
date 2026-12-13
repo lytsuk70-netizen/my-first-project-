@@ -77,13 +77,19 @@ export async function build(userId: string) {
     ]),
   ]);
   const [phone, tlog, files, times, rules, inbox] = q;
+  // photos/scans kept in the app's own database go into the copy too (while the copy stays a sensible size)
+  const own = await pool.query('SELECT id, name, content_type, length(data)::int AS size FROM own_files WHERE user_id = $1 ORDER BY id', [userId]).catch(() => ({ rows: [] as any[] }));
+  const total = own.rows.reduce((a: number, f: any) => a + f.size, 0);
+  const ownFiles = total <= 20_000_000
+    ? (await pool.query('SELECT id, name, content_type, encode(data, \'base64\') AS data FROM own_files WHERE user_id = $1 ORDER BY id', [userId])).rows
+    : own.rows.map((f: any) => ({ ...f, data: null, note: 'завеликі для однієї копії' }));
   return {
     app: 'Гроші ОК', kind: 'backup', version: 1, createdAt: new Date().toISOString(),
-    note: 'Резервна копія для відновлення: операції й перекази з архіву TALKO, залишки, статті, а також записи, що були лише на телефоні (phoneQueue).',
+    note: 'Резервна копія для відновлення: усі операції й перекази, залишки (з початковими), статті, файли, а також записи, що були лише на телефоні (phoneQueue).',
     accounts, categories, transactions: tx.items, transactionsComplete: tx.complete,
     transfers: Array.isArray(transfers) ? transfers : [], transfersError: Array.isArray(transfers) ? null : (transfers as any).error,
     phoneQueue: phone.rows[0]?.ops ?? [], phoneQueueAt: phone.rows[0]?.at ?? null,
-    transferLog: tlog.rows, files: files.rows, times: times.rows, payeeRules: rules.rows, bankInbox: inbox.rows,
+    transferLog: tlog.rows, files: files.rows, ownFiles, times: times.rows, payeeRules: rules.rows, bankInbox: inbox.rows,
   };
 }
 

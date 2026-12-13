@@ -11,6 +11,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { pool } from '../db.js';
 import { IntegrationError } from './http.js';
 import { getIntegration, secretOf, setStatus, upsertIntegration } from './store.js';
+import * as OWN from './own.js';
 
 type Json = Record<string, any>;
 
@@ -152,6 +153,7 @@ async function rawAccounts(userId: string) {
 
 /** Account ids visible in the app (null = no filter). */
 export async function visibleAccountIds(userId: string): Promise<Set<string> | null> {
+  if (await OWN.isOwn(userId)) return (await OWN.visibleAccountIds(userId)) as never;
   if (!entityFilter()) return null;
   const c = visCache.get(userId);
   if (c && Date.now() - c.at < 10 * 60_000) return c.ids; // the set of accounts rarely changes; balances are not cached
@@ -162,6 +164,7 @@ export async function visibleAccountIds(userId: string): Promise<Set<string> | n
 }
 
 export async function accounts(userId: string) {
+  if (await OWN.isOwn(userId)) return (await OWN.accounts(userId)) as never;
   const { r, list, filtered } = await rawAccounts(userId);
   const base = r.baseCurrency ?? 'UAH';
   let totalsByCurrency: Record<string, string>;
@@ -188,12 +191,14 @@ export async function accounts(userId: string) {
 }
 
 export async function categories(userId: string) {
+  if (await OWN.isOwn(userId)) return (await OWN.categories(userId)) as never;
   const r = await talko(userId, 'talko_list_finance_categories', {});
   return (r.categories ?? []).map((c: Json) => ({ id: c.id, name: c.name, type: c.type, parentId: c.parentId || null }));
 }
 
 /** New category or folder (a folder is just a category that other categories point to). */
 export async function createCategory(userId: string, input: { name: string; type: 'income' | 'expense'; parentId?: string | null }) {
+  if (await OWN.isOwn(userId)) return (await OWN.createCategory(userId, input)) as never;
   const r = await talko(userId, 'talko_create_category', { name: input.name, type: input.type, parentId: input.parentId ?? null });
   let id = r.id ?? r.categoryId ?? r.category?.id ?? null;
   if (!id) { // TALKO did not say the id: find the new category by its name
@@ -206,6 +211,7 @@ export async function createCategory(userId: string, input: { name: string; type
 
 /** Move a category into a folder (parentId) and/or rename it: dry run first, then the confirmed write. */
 export async function updateCategory(userId: string, id: string, input: { parentId?: string | null; name?: string }, confirmationToken?: string) {
+  if (await OWN.isOwn(userId)) return (await OWN.updateCategory(userId, id, input, confirmationToken)) as never;
   const base: Json = { categoryId: id, ...(input.parentId !== undefined ? { parentId: input.parentId } : {}), ...(input.name ? { name: input.name } : {}) };
   if (!confirmationToken) {
     const preview = await talko(userId, 'talko_update_category', { ...base, dryRun: true });
@@ -229,6 +235,7 @@ async function opsOfCategory(userId: string, id: string): Promise<string[]> {
   return ids;
 }
 export async function categoryUsage(userId: string, id: string) {
+  if (await OWN.isOwn(userId)) return (await OWN.categoryUsage(userId, id)) as never;
   return { count: (await opsOfCategory(userId, id)).length };
 }
 
@@ -237,6 +244,7 @@ export async function categoryUsage(userId: string, id: string) {
  * he is asked which category they go to (moveTo), they are moved there, and only then the category is deleted.
  */
 export async function deleteCategory(userId: string, id: string, moveTo?: string) {
+  if (await OWN.isOwn(userId)) return (await OWN.deleteCategory(userId, id, moveTo)) as never;
   const ops = await opsOfCategory(userId, id);
   if (ops.length && !moveTo) throw new IntegrationError(`У статті є операції (${ops.length}) — спершу оберіть, на яку статтю їх перенести`, 409);
   if (moveTo === id) throw new IntegrationError('Не можна перенести операції на ту саму статтю', 400);
@@ -250,6 +258,7 @@ export async function deleteCategory(userId: string, id: string, moveTo?: string
 }
 
 export async function projects(userId: string) {
+  if (await OWN.isOwn(userId)) return (await OWN.projects(userId)) as never;
   const r = await talko(userId, 'talko_list_projects', { mode: 'registry', rawList: true, status: 'active', limit: 200 });
   return (r.projects ?? r.items ?? []).map((p: Json) => ({ id: p.id, name: p.name ?? p.title }));
 }
@@ -264,6 +273,7 @@ export function timeFromText(text: string): string | null {
 
 /** Loads operations for a period (TALKO pages by document id) and returns them newest first. */
 export async function transactions(userId: string, q: TxQuery) {
+  if (await OWN.isOwn(userId)) return (await OWN.transactions(userId, q)) as never;
   const rows: Json[] = [];
   let cursor: string | undefined;
   const max = Math.min(q.max ?? 1500, 5000);
@@ -341,6 +351,7 @@ function stillNeedsConfirmation(r: Json) {
 }
 
 export async function addTransaction(userId: string, input: TalkoTxInput, confirmationToken?: string) {
+  if (await OWN.isOwn(userId)) return (await OWN.addTransaction(userId, input, confirmationToken)) as never;
   const args: Json = {
     type: input.type, amount: Number(input.amount), accountId: input.accountId, categoryId: input.categoryId,
     description: input.description || '—', date: input.date ? input.date.slice(0, 10) : undefined,
@@ -383,6 +394,7 @@ async function txInTalko(userId: string, input: TalkoTxInput, id: string): Promi
 }
 
 export async function findNewTransaction(userId: string, input: TalkoTxInput): Promise<string | null> {
+  if (await OWN.isOwn(userId)) return (await OWN.findNewTransaction(userId, input)) as never;
   const day = (input.date ?? new Date().toISOString()).slice(0, 10);
   const r = await talko(userId, 'talko_list_finance_transactions', { dateFrom: day, dateTo: day, accountId: input.accountId, categoryId: input.categoryId, type: input.type, limit: 200 });
   const desc = input.description || '—';
@@ -392,6 +404,7 @@ export async function findNewTransaction(userId: string, input: TalkoTxInput): P
 
 /** Change comment and/or date of a TALKO operation. The user's ✓ in the app is the confirmation. */
 export async function editTransaction(userId: string, id: string, input: { description?: string; date?: string; categoryId?: string; amount?: string }) {
+  if (await OWN.isOwn(userId)) return (await OWN.editTransaction(userId, id, input)) as never;
   const base: Json = { transactionId: id, ...(input.description !== undefined ? { description: input.description || '—' } : {}), ...(input.date ? { date: input.date.slice(0, 10) } : {}),
     ...(input.categoryId ? { categoryId: input.categoryId } : {}), ...(input.amount ? { amount: Number(input.amount) } : {}) };
   if (Object.keys(base).length === 1) return { status: 'saved' as const, result: null };
@@ -416,6 +429,7 @@ async function putViaLink(userId: string, name: string, contentType: string, byt
 
 /** Store a photo/scan in TALKO's file storage; returns its link. Big files go in parts (TALKO rejects one large base64 field). */
 export async function uploadFile(userId: string, input: { name: string; contentType: string; data: string }) {
+  if (await OWN.isOwn(userId)) return (await OWN.uploadFile(userId, input)) as never;
   const data = input.data.replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
   const name = input.name.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 120) || 'file';
   const CH = 48_000; // base64 chars per part (multiple of 4); big parts are refused by TALKO with VALIDATION_ERROR
@@ -448,6 +462,7 @@ export async function uploadFile(userId: string, input: { name: string; contentT
 
 /** Soft-delete a TALKO operation (balance is rolled back). The swipe + 🗑 tap in the app is the user's confirmation. */
 export async function deleteTransaction(userId: string, id: string) {
+  if (await OWN.isOwn(userId)) return (await OWN.deleteTransaction(userId, id)) as never;
   const reason = 'Видалено користувачем у застосунку «Гроші ОК»';
   let r = await talko(userId, 'talko_delete_transaction', { transactionId: id });
   const token = confirmationOf(r);
@@ -457,6 +472,7 @@ export async function deleteTransaction(userId: string, id: string) {
 }
 
 export async function transfer(userId: string, input: { fromAccountId: string; toAccountId: string; amount: string; amountTo?: string; description?: string; date?: string }, confirmationToken?: string) {
+  if (await OWN.isOwn(userId)) return (await OWN.transfer(userId, input, confirmationToken)) as never;
   const base: Json = {
     fromAccountId: input.fromAccountId, toAccountId: input.toAccountId, amount: Number(input.amount),
     ...(input.amountTo ? { amountTo: Number(input.amountTo) } : {}), ...(input.description ? { description: input.description } : {}),
@@ -507,6 +523,7 @@ export async function transfer(userId: string, input: { fromAccountId: string; t
  * so several pages are read (a retry from the phone must never write a second copy).
  */
 export async function findTransfer(userId: string, input: { fromAccountId: string; toAccountId: string; amount: string; date?: string }): Promise<Json | null> {
+  if (await OWN.isOwn(userId)) return (await OWN.findTransfer(userId, input)) as never;
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
   const day = (input.date ?? today).slice(0, 10);
   let cursor: string | undefined;
@@ -524,6 +541,7 @@ export async function findTransfer(userId: string, input: { fromAccountId: strin
 
 /** Change a transfer in TALKO (date, amounts, comment); both accounts move together. */
 export async function editTransfer(userId: string, id: string, input: { date?: string; amount?: string; amountTo?: string; description?: string }) {
+  if (await OWN.isOwn(userId)) return (await OWN.editTransfer(userId, id, input)) as never;
   const base: Json = { transferId: id, ...(input.date ? { date: input.date.slice(0, 10) } : {}), ...(input.amount ? { amount: Number(input.amount) } : {}),
     ...(input.amountTo ? { amountTo: Number(input.amountTo) } : {}), ...(input.description !== undefined ? { description: input.description } : {}) };
   let r = await talko(userId, 'talko_edit_transfer', { ...base, dryRun: true });
@@ -539,6 +557,7 @@ export async function editTransfer(userId: string, id: string, input: { date?: s
 const trCache = new Map<string, { at: number; list: Json[] }>();
 export function forgetTransfers(userId: string) { trCache.delete(userId); }
 export async function listTransfers(userId: string): Promise<Json[]> {
+  if (await OWN.isOwn(userId)) return (await OWN.listTransfers(userId)) as never;
   const c = trCache.get(userId);
   if (c && Date.now() - c.at < 60_000) return c.list;
   const { list: accs } = await rawAccounts(userId);

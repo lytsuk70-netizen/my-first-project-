@@ -2217,7 +2217,7 @@ function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose
 
 function TMenu() {
   const { t } = useT();
-  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup'>('menu', null);
+  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup' | 'own'>('menu', null);
   const [companyName, setCompanyName] = useState('');
   useEffect(() => { get('/talko/status').then((s) => setCompanyName(s.companyName ?? '')).catch(() => {}); }, []);
   return (
@@ -2235,7 +2235,7 @@ function TMenu() {
           <div className="list">
             <button className="item" onClick={() => setScreen('cats')}><span className="ic">🗂️</span><div className="main"><div className="t1">Статті</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('reports')}><span className="ic">📊</span><div className="main"><div className="t1">{t.reports}</div></div>{Icons.chevR}</button>
-            <button className="item" onClick={() => setScreen('talko')}><span className="ic">🔗</span><div className="main"><div className="t1">Підключення TALKO</div></div>{Icons.chevR}</button>
+            <button className="item" onClick={() => setScreen('own')}><span className="ic">🏠</span><div className="main"><div className="t1">Власна база (без TALKO)</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('backup')}><span className="ic">💾</span><div className="main"><div className="t1">Резервні копії на Google Диск</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Сповіщення Привату з Telegram</div></div>{Icons.chevR}</button>
           </div>
@@ -2246,6 +2246,7 @@ function TMenu() {
       {screen === 'reports' && <TReports />}
       {screen === 'talko' && <TalkoConnect />}
       {screen === 'backup' && <TBackup />}
+      {screen === 'own' && <TOwn />}
       {screen === 'bank' && <>
         <div className="faint" style={{ margin: '0 4px 8px' }}><b>1. Автоматично:</b> сервер бачить нові сповіщення Привату й сам записує витрати.</div>
         <TBankTg />
@@ -2289,6 +2290,46 @@ function TBackup() {
         <div style={{ marginTop: 12 }}><b>4.</b> Скопіюйте «URL веб-застосунку» і вставте сюди:</div>
         <input className="input" style={{ marginTop: 8 }} placeholder="https://script.google.com/macros/s/…/exec" value={url} onChange={(e) => setUrl(e.target.value.trim())} />
         <button className="btn primary block" style={{ marginTop: 10 }} disabled={busy || !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)} onClick={() => go(() => post('/backup', { url }), 'Підключено, перша копія вже на Диску')}>{busy ? 'Перевіряю…' : 'Підключити'}</button>
+      </div>}
+    </div>
+  );
+}
+
+/** The app's own books instead of TALKO (Юрій, 13.12): a check copy with every balance compared, then the switch. */
+function TOwn() {
+  const { toast, changedAll } = useTalko();
+  const [st, setSt] = useState<any>(null);
+  const [busy, setBusy] = useState<'' | 'check' | 'switch'>('');
+  const load = () => get('/own/status').then(setSt).catch((e) => toast(e.message, true));
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const run = async (kind: 'check' | 'switch') => {
+    setBusy(kind);
+    try {
+      const r = kind === 'check' ? await post('/own/import') : await post('/own/switch');
+      if (kind === 'switch') { if (r.switched) { toast('Готово: застосунок працює на власній базі'); changedAll(); } else toast('Залишки не збіглися — не перемкнено', true); }
+      else toast(r.allOk ? 'Усі залишки збігаються' : 'Є розбіжності — див. нижче', !r.allOk);
+    } catch (e: any) { toast(e.message, true); } finally { setBusy(''); load(); }
+  };
+  if (!st) return <div className="empty">…</div>;
+  const rep = st.report;
+  const fmt = (v: string, c: string) => money(v, c);
+  return (
+    <div>
+      <div className="card" style={{ marginBottom: 12 }}>
+        {st.enabled
+          ? <><b style={{ color: '#30d158' }}>✅ Застосунок працює на власній базі</b>
+              <div className="faint" style={{ marginTop: 6 }}>Усі записи зберігаються в застосунку, копії — на Google Диску. TALKO більше не використовується.</div></>
+          : <><div className="faint">Застосунок перенесе з TALKO всю історію, залишки, статті й файли у власну базу і звірить кожен рахунок до копійки. Перемкнеться лише тоді, коли все збігається. TALKO при цьому нічого не змінюється.</div>
+              <button className="btn block" style={{ marginTop: 12 }} disabled={!!busy} onClick={() => run('check')}>{busy === 'check' ? 'Переношу й звіряю… (до хвилини)' : '🔍 Перевірити перенесення'}</button>
+              {rep?.allOk && <button className="btn primary block" style={{ marginTop: 8 }} disabled={!!busy} onClick={() => run('switch')}>{busy === 'switch' ? 'Перемикаю…' : '🏠 Перейти на власну базу'}</button>}</>}
+      </div>
+      {rep && <div className="card">
+        <div className="faint">Перевірка {new Date(rep.at).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}: {rep.operations} операцій, {rep.transfers} переказів, {rep.categories} статей, файлів {rep.files}.</div>
+        <table style={{ width: '100%', marginTop: 8, fontSize: 14, borderCollapse: 'collapse' }}>
+          <thead><tr className="faint"><td>Рахунок</td><td style={{ textAlign: 'right' }}>TALKO</td><td style={{ textAlign: 'right' }}>Застосунок</td><td /></tr></thead>
+          <tbody>{rep.rows.map((r: any) => <tr key={r.id}><td>{r.name}</td><td className="num" style={{ textAlign: 'right' }}>{fmt(r.talko, r.currency)}</td><td className="num" style={{ textAlign: 'right' }}>{fmt(r.app, r.currency)}</td><td style={{ textAlign: 'right' }}>{r.ok ? '✅' : '❌'}</td></tr>)}</tbody>
+        </table>
+        {rep.warnings?.map((w: string, i: number) => <div key={i} className="error" style={{ marginTop: 6 }}>{w}</div>)}
       </div>}
     </div>
   );

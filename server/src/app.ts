@@ -21,6 +21,8 @@ import { deleteIntegration } from './integrations/store.js';
 import * as MCP from './integrations/mcp.js';
 import * as BK from './backup.js';
 import * as TK from './integrations/talko.js';
+import * as OWN from './integrations/own.js';
+import * as OI from './integrations/ownImport.js';
 import * as BTG from './integrations/bankTelegram.js';
 import { IntegrationError } from './integrations/http.js';
 
@@ -450,15 +452,26 @@ export function createApp() {
     }
     res.json(r);
   }));
+  // a file kept in the app's own database is opened through our server
+  const ownUrl = (f: any) => (String(f.url).startsWith('own:') ? { ...f, url: `/api/talko/files/${f.id}/raw` } : f);
   api.get('/talko/transactions/:id/files', h(async (req, res) => {
     const { rows } = await pool.query('SELECT id::int AS id, name, url, content_type AS "contentType" FROM talko_tx_files WHERE user_id = $1 AND talko_id = $2 ORDER BY id', [uid(req), String(req.params.id)]);
-    res.json(rows);
+    res.json(rows.map(ownUrl));
   }));
   // the file itself, through our server: the phone can then share it (TALKO storage gives no CORS)
   api.get('/talko/files/:fid/raw', h(async (req, res) => {
     const { rows } = await pool.query('SELECT name, url, content_type AS "contentType" FROM talko_tx_files WHERE user_id = $1 AND id = $2', [uid(req), Number(req.params.fid) || 0]);
     const f = rows[0];
     if (!f) { res.status(404).json({ message: 'Файл не знайдено' }); return; }
+    if (String(f.url).startsWith('own:')) {
+      // kept in the app's own database
+      const o = await OWN.fileBytes(uid(req), String(f.url));
+      if (!o) { res.status(404).json({ message: 'Файл не знайдено' }); return; }
+      res.setHeader('Content-Type', f.contentType || o.contentType);
+      res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.send(o.data); return;
+    }
     const r = await fetch(f.url);
     if (!r.ok) { res.status(502).json({ message: 'TALKO не віддав файл' }); return; }
     const buf = Buffer.from(await r.arrayBuffer());
@@ -475,7 +488,7 @@ export function createApp() {
       catch (e: any) { console.error('[files] upload to TALKO failed:', b.name, b.contentType, b.data.length, '-', e?.message ?? e); throw e; }
       const { rows } = await pool.query('INSERT INTO talko_tx_files (user_id, talko_id, name, url, file_id, content_type) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id::int AS id, name, url, content_type AS "contentType"',
         [uid(req), String(req.params.id), b.name, f.url, f.fileId, b.contentType]);
-      return rows[0];
+      return ownUrl(rows[0]);
     }));
   }));
   api.delete('/talko/transactions/:id/files/:fileId', h(async (req, res) => {
@@ -592,6 +605,10 @@ export function createApp() {
     res.json({ ok: true, talko: true });
   }));
   api.get('/talko/transfers', h(async (req, res) => res.json(await allTransfers(uid(req)))));
+  // the app's own books instead of TALKO (Юрій, 13.12): status, a trial copy with the balance check, the switch
+  api.get('/own/status', h(async (req, res) => res.json(await OI.ownStatus(uid(req)))));
+  api.post('/own/import', h(async (req, res) => res.json(await OI.importFromTalko(uid(req)))));
+  api.post('/own/switch', h(async (req, res) => res.json(await OI.switchToOwn(uid(req)))));
 
   // ---------- Excel ----------
   const xlsx = (res: Response, name: string, buf: Buffer) => {
