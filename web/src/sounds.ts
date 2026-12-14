@@ -36,7 +36,7 @@ export function setVolume(v: number) { try { localStorage.setItem(VKEY, String(v
 // <audio>.volume, so the volume is built into the sound itself: each WAV is scaled in memory and played from a blob URL.
 // A few ready copies per sound, started on the touch itself, keep it immediate and let fast typing click every time.
 const ALL = new Set(Object.values(OPTIONS).flat().map((o) => o.id));
-const POOL = 3;
+const POOL = 4;
 const raw = new Map<string, ArrayBuffer>();
 const loading = new Set<string>();
 const pools = new Map<string, { els: HTMLAudioElement[]; url: string; next: number }>();
@@ -54,22 +54,66 @@ function build(id: string) {
   if (v < 0.999) for (let i = 0; i < pcm.length; i++) pcm[i] = Math.round(pcm[i] * v);
   const url = URL.createObjectURL(new Blob([copy], { type: 'audio/wav' }));
   const old = pools.get(id); if (old) URL.revokeObjectURL(old.url);
-  pools.set(id, { url, next: 0, els: Array.from({ length: POOL }, () => { const a = new Audio(url); a.preload = 'auto'; a.load(); return a; }) });
+  // each copy is rewound as soon as it ends, so a touch only says «play» — no seeking at the moment of the touch
+  pools.set(id, { url, next: 0, els: Array.from({ length: POOL }, () => {
+    const a = new Audio(url); a.preload = 'auto';
+    a.addEventListener('ended', () => { try { a.currentTime = 0; } catch { /* ignore */ } });
+    a.load(); return a;
+  }) });
+  if (fast()) decode(id, copy.slice(0));
 }
-function rebuildAll() { for (const id of raw.keys()) build(id); }
+function rebuildAll() { bufs.clear(); for (const id of raw.keys()) build(id); }
+
+// ⚡ «Миттєвий звук» (a switch in «🔈 Звуки»): Web Audio starts with no delay at all, but on some iPhones it is
+// silent (it was for Юрій on 13.12) — so it is his choice, and the <audio> way stays the default.
+const FKEY = 'gok.sounds.fast';
+export function fast() { try { return localStorage.getItem(FKEY) === '1'; } catch { return false; } }
+export function setFast(on: boolean) { try { localStorage.setItem(FKEY, on ? '1' : '0'); } catch { /* ignore */ } if (on) { context(); rebuildAll(); } }
+let ctx: AudioContext | null = null;
+let unlocked = false;
+const bufs = new Map<string, AudioBuffer>();
+function context() {
+  if (ctx) return ctx;
+  const AC = (window as any).AudioContext || (window as any).webkitAudioContext; if (!AC) return null;
+  try { const nav = navigator as any; if (nav.audioSession) nav.audioSession.type = 'playback'; ctx = new AC({ latencyHint: 'interactive' }) as AudioContext; } catch { ctx = null; }
+  return ctx;
+}
+function decode(id: string, ab: ArrayBuffer) {
+  const c = context(); if (!c) return;
+  new Promise<AudioBuffer>((ok, bad) => c.decodeAudioData(ab, ok, bad)).then((b) => bufs.set(id, b)).catch(() => { /* <audio> is used */ });
+}
+function unlock() {
+  const c = context(); if (!c) return;
+  if (c.state !== 'running') c.resume().catch(() => {});
+  if (!unlocked) { try { const n = c.createBufferSource(); n.buffer = c.createBuffer(1, 1, 22050); n.connect(c.destination); n.start(0); unlocked = true; } catch { /* ignore */ } }
+}
+
 export function playId(id: string) {
   if (id === 'off' || !ALL.has(id) || volume() <= 0) return;
   try {
+    if (fast()) {
+      unlock();
+      const b = bufs.get(id);
+      if (ctx && b && unlocked && ctx.state === 'running') { const n = ctx.createBufferSource(); n.buffer = b; n.connect(ctx.destination); n.start(0); return; }
+    }
     const p = pools.get(id);
-    if (p) { const a = p.els[p.next]; p.next = (p.next + 1) % p.els.length; a.currentTime = 0; a.play().catch(() => { /* no sound is no harm */ }); return; }
+    if (p) {
+      // a copy that is not sounding right now (fast typing takes the next one)
+      let a = p.els[p.next];
+      for (let i = 0; i < p.els.length; i++) { const c = p.els[(p.next + i) % p.els.length]; if (c.paused || c.ended) { a = c; p.next = (p.next + i + 1) % p.els.length; break; } }
+      if (!a.paused || a.currentTime > 0) { try { a.currentTime = 0; } catch { /* ignore */ } }
+      a.play().catch(() => { /* no sound is no harm */ });
+      return;
+    }
     load(id);
     const a = new Audio('/snd/' + id + '.wav'); a.play().catch(() => {});
   } catch { /* ignore */ }
 }
 export function play(ev: SoundEvent) { playId(choice()[ev]); }
 /** Loads every sound ahead (first touch and shortly after start). */
-function warm() { for (const id of ALL) load(id); }
+function warm() { if (fast()) unlock(); for (const id of ALL) load(id); }
 if (typeof window !== 'undefined') {
-  window.addEventListener('pointerdown', warm, { capture: true, passive: true, once: true });
+  window.addEventListener('pointerdown', warm, { capture: true, passive: true });
+  window.addEventListener('touchend', () => { if (fast()) unlock(); }, { capture: true, passive: true });
   window.setTimeout(warm, 1500);
 }

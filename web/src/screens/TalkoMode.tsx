@@ -2311,10 +2311,17 @@ function localDay(iso: string) { const d = new Date(iso); return `${d.getFullYea
 function TSounds() {
   const [ch, setCh] = useState(SND.choice());
   const [vol, setVol] = useState(SND.volume());
+  const [fastOn, setFastOn] = useState(SND.fast());
   const rows: Array<[SND.SoundEvent, string]> = [['income', 'Надходження коштів'], ['expense', 'Витрата'], ['transfer', 'Переказ з рахунку на рахунок'], ['delete', 'Видалення операції'], ['keys', 'Клацання клавіш калькулятора'], ['backspace', 'Клавіша стирання ⌫'], ['comma', 'Клавіша коми']];
   return (
     <div>
       <div className="faint" style={{ margin: '0 4px 10px' }}>Натисніть варіант — він прозвучить і стане вибраним. Якщо на iPhone увімкнено беззвучний режим, звуку не буде.</div>
+      <div className="card" style={{ marginBottom: 12 }}>
+        <button className="item" style={{ width: '100%' }} onClick={() => { const on = !fastOn; SND.setFast(on); setFastOn(on); setTimeout(() => SND.play('income'), 150); }}>
+          <span className="ic">⚡</span><div className="main"><div className="t1">Миттєвий звук</div><div className="t2 faint">Звук без найменшої затримки. Якщо після вмикання звуків не чути — вимкніть.</div></div>
+          <span style={{ color: fastOn ? '#30d158' : '#8e8e93', fontSize: 20 }}>{fastOn ? '✓' : '○'}</span>
+        </button>
+      </div>
       <div className="card" style={{ marginBottom: 12 }}>
         <b>Гучність звуків: {Math.round(vol * 100)}%</b>
         <input type="range" min={0} max={100} step={5} value={Math.round(vol * 100)} style={{ width: '100%', marginTop: 10, accentColor: '#30d158' }}
