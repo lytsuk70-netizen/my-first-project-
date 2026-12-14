@@ -6,6 +6,7 @@ import { startMonobankScheduler } from './integrations/monobank.js';
 import { startScheduler as startBackups } from './backup.js';
 import { startTransferArchiver } from './integrations/transferQueue.js';
 import { startTalkoMirror } from './integrations/talkoMirror.js';
+import { startClaudeInbox } from './integrations/claudeInbox.js';
 import { startAll as startBankTelegram, startAllBots as startBankBots, startArchiver as startBankArchiver } from './integrations/bankTelegram.js';
 
 // a forgotten promise in a background job must not stop the whole app for Юрій
@@ -21,6 +22,7 @@ if (process.env.DISABLE_INTEGRATIONS !== 'true') {
   startBankArchiver();
   startTransferArchiver();
   startTalkoMirror();
+  startClaudeInbox();
   startBackups();
 }
 const server = createApp().listen(port, () => console.log(`Гроші ОК: http://localhost:${port}`));

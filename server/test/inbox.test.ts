@@ -1,0 +1,61 @@
+/** Claude → app mailbox through a private TALKO journal note. */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+
+process.env.DATABASE_URL = process.env.TEST_DATABASE_URL_3 ?? 'postgres://finance:finance@localhost:5432/finance_test3';
+process.env.APP_SECRET = 'test-secret-inbox';
+const { pool } = await import('../src/db.ts');
+const { migrate } = await import('../src/migrate.ts');
+const TK = await import('../src/integrations/talko.ts');
+const OWN = await import('../src/integrations/own.ts');
+const IN = await import('../src/integrations/claudeInbox.ts');
+
+const notes = new Map<string, any>();
+const reply = (o: any) => ({ content: [{ type: 'text', text: JSON.stringify(o) }], isError: false });
+TK.setTalkoFactory(async () => ({
+  close: async () => {},
+  callTool: async (name: string, a: any) => {
+    if (name === 'talko_whoami') return reply({ companyId: 'c', companyName: 'C', baseCurrency: 'UAH', role: 'owner' });
+    if (name === 'talko_journal_search') return reply({ entries: [...notes.values()].filter((n) => n.text.includes(a.query)).map((n) => ({ entryId: n.entryId, summary: '' })) });
+    if (name === 'talko_journal_get_entries') return reply({ entry: notes.get(a.entryId) });
+    if (name === 'talko_journal_create') { const id = 'r' + notes.size; notes.set(id, { entryId: id, text: a.text, version: 'v1' }); return reply({ entryId: id }); }
+    if (name === 'talko_journal_delete') { if (!a.confirmationToken) return reply({ requiresConfirmation: true, confirmationToken: 't' }); notes.delete(a.entryId); return reply({ ok: true }); }
+    return reply({});
+  },
+}) as any);
+
+const U = '00000000-0000-4000-8000-00000000b22b';
+before(async () => {
+  await migrate();
+  for (const t of ['own_tx', 'own_accounts', 'own_categories', 'own_mode']) await pool.query(`DELETE FROM ${t} WHERE user_id = $1`, [U]);
+  await pool.query('DELETE FROM users WHERE id = $1', [U]);
+  await pool.query("INSERT INTO users (id, email, password_hash) VALUES ($1, 'inbox@test', 'x')", [U]);
+  await TK.configureTalko(U, 'http://localhost/talko', 'key-1234567890');
+  await OWN.setOwn(U, true);
+  await pool.query("INSERT INTO own_accounts (user_id, id, name, currency) VALUES ($1,'mono','Моно','UAH')", [U]);
+  await pool.query("INSERT INTO own_categories (user_id, id, name, type) VALUES ($1,'z','Zeekr','expense'), ($1,'k','Комунальні','expense')", [U]);
+  await pool.query("INSERT INTO own_tx (user_id, id, type, amount, account_id, category_id, description, op_date) VALUES ($1,'tx_had','expense',820,'mono','k','Газ','2026-12-14')", [U]);
+});
+after(async () => { await pool.query('DELETE FROM users WHERE id = $1', [U]); await pool.end(); });
+
+test('a note becomes app entries once; an existing one is not doubled', async () => {
+  const items = [
+    { type: 'expense', amount: '727', account: 'Моно', category: 'zeekr', description: 'Зарядка (19:07)', date: '2026-12-14' },
+    { type: 'expense', amount: '820', account: 'Моно', category: 'Комунальні', description: 'Газ (19:05)', date: '2026-12-14' },
+    { type: 'expense', amount: '5', account: 'Нема', category: 'Zeekr', date: '2026-12-14' },
+  ];
+  notes.set('n1', { entryId: 'n1', text: 'GOK-INBOX ' + JSON.stringify({ items }), version: 'v1' });
+  await IN.poll(U);
+  const { rows } = await pool.query("SELECT amount::int AS a, source FROM own_tx WHERE user_id = $1 AND source = 'claude'", [U]);
+  assert.deepEqual(rows, [{ a: 727, source: 'claude' }]);
+  assert.ok(!notes.has('n1'));
+  const res = [...notes.values()].find((n) => n.text.startsWith('GOK-RESULT n1'));
+  assert.match(res.text, /1\. записано/);
+  assert.match(res.text, /2\. ПОМИЛКА: схоже, вже є/);
+  assert.match(res.text, /3\. ПОМИЛКА: рахунок «Нема» не знайдений/);
+  // the same note again (a lost delete) writes nothing new
+  notes.set('n1', { entryId: 'n1', text: 'GOK-INBOX ' + JSON.stringify({ items }), version: 'v1' });
+  await IN.poll(U);
+  const again = await pool.query("SELECT count(*)::int AS n FROM own_tx WHERE user_id = $1 AND source = 'claude'", [U]);
+  assert.equal(again.rows[0].n, 1);
+});
