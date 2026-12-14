@@ -232,7 +232,7 @@ async function catchUp(userId: string) {
 
 /** Payee → category from the user's rules (project «Гроші Окей»). */
 const RULES: Array<[RegExp, string, string?]> = [
-  [/кондитерськ|kaviarnia|doppio|jolly|hochu kavy|red moon|wog/i, 'Кафе-ресторан'],
+  [/кондитерськ|kaviarnia|doppio|jolly|hochu kavy|red moon|wog|surf\s*caf/i, 'Кафе-ресторан'],
   [/таврія|tavria|атб|atb|metro|сільпо|silpo|сухофрукт|най-най|продмаркет|nebesn|migdal|myhdal/i, 'Харчі'],
   [/mastak|мастак|budmahazyn|novapay/i, 'Г-4/1'],
   [/аптек|apteka|сілмед|silmed|терми|мій лікар|oxfmed|inspira|діагностикум/i, "Здоров'я"],
@@ -244,6 +244,9 @@ const RULES: Array<[RegExp, string, string?]> = [
   [/l'?sao/i, 'Анжеліка'],
   [/chatgpt|openai|gemini|talko/i, 'Витрати ПВ-5', 'ПВ-5'],
 ];
+/** Payees whose comment is always exactly this text, nothing else (Юрій, 14.12: SurfCafe → «SurfCafe»). */
+export const FIXED_NOTE: Array<[RegExp, string]> = [[/surf\s*caf/i, 'SurfCafe']];
+export const fixedNote = (merchant: string) => FIXED_NOTE.find(([re]) => re.test(merchant))?.[1] ?? null;
 const keyOf = (merchant: string) => merchant.toLowerCase().replace(/[’'`ʼ]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\b\d+\b/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
 const same = (a: string, b: string) => a.toLowerCase().replace(/[’`ʼ]/g, "'").trim() === b.toLowerCase().replace(/[’`ʼ]/g, "'").trim();
 const kyivTime = (d: Date) => new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' }).format(d);
@@ -364,7 +367,8 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   const accountId = p.accountId && accounts.some((a) => a.id === p.accountId && BANK_RE.test(a.name)) ? p.accountId : privat[0]?.id ?? null;
   // PrivatBank: «-279.89₴ Дім та ремонт. Щодня 4*55 20:14 Бал. 15 122.11₴» → bank category «Дім та ремонт», payee «Щодня»
   const pb = text.match(/^\s*[-+]?[\d\s.,]+\s*(?:₴|грн|uah|\$|usd|€|eur)\s+([^.\n]+)\.\s*(.+?)\s+\d\*\d{2}\b/iu);
-  const merchant = (pb ? pb[2] : (p.merchant || '')).replace(/\s+/g, ' ').trim();
+  const merchant0 = (pb ? pb[2] : (p.merchant || '')).replace(/\s+/g, ' ').trim();
+  const merchant = fixedNote(merchant0) ?? fixedNote(text) ?? merchant0;
   const type = p.type;
   let categoryId: string | null = null; let projectName: string | undefined;
   // payees where the category depends on what was bought: always ask (Юрій, 04.12.2026)
@@ -436,6 +440,8 @@ export async function save(userId: string, id: number, choice: { categoryId: str
 }
 
 function descOf(it: any) {
+  const fixed = fixedNote(String(it.merchant ?? ''));
+  if (fixed) return fixed;
   const at = kyivTime(new Date(it.occurred_at));
   return it.note ? `${it.note}${it.merchant ? ' — ' + it.merchant : ''} (${at})` : `${it.merchant ? it.merchant + ' ' : ''}(${at})`;
 }
