@@ -247,6 +247,7 @@ const RULES: Array<[RegExp, string, string?]> = [
 /** Payees whose comment is always exactly this text, nothing else (Юрій, 14.12: SurfCafe → «SurfCafe»). */
 export const FIXED_NOTE: Array<[RegExp, string]> = [
   [/surf\s*caf/i, 'SurfCafe'],
+  [/oxf\s*med/i, 'Аналіз — OXFMED'],
   [/мий\s*сам|myi\s*sam|mii\s*sam|miy\s*sam/i, 'МИЙ САМ'],
   [/play\s*(ресторан|restoran|restaurant|rest\b)|(ресторан|restoran|restaurant)\s*play/i, 'PLAY ресторан'],
 ];
