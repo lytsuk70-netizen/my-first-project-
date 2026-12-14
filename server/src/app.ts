@@ -47,6 +47,12 @@ async function once(user: string, clientId: string | undefined, fn: () => Promis
   }
   try {
     const r = await fn();
+    // a change TALKO did not finish (still asking for confirmation) is not «done»: the next try must really go again
+    // (14.12: four transfers hung on the phone for days, every retry got the same cached answer)
+    if (r && typeof r === 'object' && r.status === 'needs_confirmation') {
+      await pool.query('DELETE FROM talko_client_ops WHERE user_id = $1 AND client_id = $2', [user, clientId]).catch(() => {});
+      return r;
+    }
     await pool.query("UPDATE talko_client_ops SET status = 'done', result = $3 WHERE user_id = $1 AND client_id = $2", [user, clientId, JSON.stringify(r ?? null)]);
     return r;
   } catch (e) {
@@ -545,7 +551,7 @@ export function createApp() {
     }
     let r: any = await TK.transfer(uid(req), b, b.confirmationToken);
     // the ✓ on the transfers screen is the confirmation: finish the preview → confirm steps here, in one request
-    for (let i = 0; i < 2 && b.autoConfirm && r.status === 'needs_confirmation'; i++) r = await TK.transfer(uid(req), b, r.confirmationToken);
+    for (let i = 0; i < 4 && b.autoConfirm && r.status === 'needs_confirmation'; i++) r = await TK.transfer(uid(req), b, r.confirmationToken);
     if (r.status === 'saved') {
       TK.forgetTransfers(uid(req));
       const x: any = r.result ?? {};
@@ -554,7 +560,9 @@ export function createApp() {
         [uid(req), String(x.transferId ?? x.id ?? x.transfer?.id ?? '') || null, b.fromAccountId, b.toAccountId, b.amount, b.amountTo ?? null, b.description ?? '', b.date ?? null],
       ).catch((e) => console.error('transfer log', e));
     }
-    return { status: r.status, confirmationToken: r.confirmationToken, preview: r.preview };
+    if (r.status !== 'saved') console.error('[talko] transfer still unconfirmed', JSON.stringify(r.preview ?? r).slice(0, 500));
+    return { status: r.status, confirmationToken: r.confirmationToken, preview: r.preview,
+      ...(r.status !== 'saved' ? { message: String(r.preview?.message ?? r.preview?.note ?? r.preview?.error ?? 'не підтверджено').slice(0, 200) } : {}) };
     });
     res.json(r);
   }));

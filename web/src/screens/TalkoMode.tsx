@@ -941,7 +941,7 @@ function TTransferList({ days }: { days?: number }) {
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
   const cur = (id: string) => accounts.find((a) => a.id === id)?.currency ?? 'UAH';
   // queued transfers (not in TALKO yet) on top, marked ⟳
-  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: '⟳ ' + (o.body.description || 'ще зберігається'), opId: o.id, date: o.body.date ?? todayISO() }] : []);
+  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: '⟳ ' + (o.body.description || 'ще зберігається') + (o.stuck ? ' · ' + o.stuck : ''), opId: o.id, date: o.body.date ?? localDay(o.at) }] : []);
   const items = [...queued, ...(list.data ?? cached)].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
   const groups: Array<[string, TTr[]]> = [];
   // like «Деньги ОК»: «Сьогодні» is always there, even without transfers
@@ -2299,6 +2299,9 @@ function TBackup() {
 }
 
 /** Sounds for a new income, expense and transfer: tap to hear and choose (kept on the phone). */
+/** Local calendar day of an ISO time (a queued change keeps the day it was made). */
+function localDay(iso: string) { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+
 function TSounds() {
   const [ch, setCh] = useState(SND.choice());
   const [vol, setVol] = useState(SND.volume());

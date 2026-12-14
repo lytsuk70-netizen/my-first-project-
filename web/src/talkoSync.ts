@@ -201,7 +201,7 @@ async function send(op: Op): Promise<string | undefined> {
     case 'edit': await api('PATCH', '/talko/transactions/' + encodeURIComponent(op.txId), op.body.categoryId ? { ...op.body, categoryId: realIdOf(op.body.categoryId) } : op.body); return;
     case 'transfer': {
       const r = await api('POST', '/talko/transfers', { ...op.body, date: op.body.date ?? (() => { const d = new Date(op.at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })(), autoConfirm: true, clientId: op.id, retry: (op.tries ?? 0) > 0 || !!op.stuckAt });
-      if (r.status !== 'saved') throw new ApiError(422, 'Сервер не підтвердив переказ');
+      if (r.status !== 'saved') throw new ApiError(422, 'Не підтверджено: ' + (r.message || 'сервер не підтвердив переказ'));
       return;
     }
   }
