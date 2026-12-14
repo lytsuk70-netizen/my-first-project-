@@ -243,7 +243,7 @@ const RULES: Array<[RegExp, string, string?]> = [
   [/padel|kooperator/i, 'Хобі'],
   [/дніпро-м|dnipro-m/i, 'МебТех'],
   [/l'?sao/i, 'Анжеліка'],
-  [/chatgpt|openai|gemini|talko/i, 'Витрати ПВ-5', 'ПВ-5'],
+  [/chatgpt|openai|gemini|talko/i, 'ПВ-5', 'ПВ-5'],
 ];
 /** Payees whose comment is always exactly this text, nothing else (Юрій, 14.12: SurfCafe → «SurfCafe»). */
 export const FIXED_NOTE: Array<[RegExp, string]> = [
@@ -385,7 +385,7 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
     categoryId = rule.rows[0]?.category_id ?? null;
     if (!categoryId) {
       const hit = type === 'expense' ? RULES.find(([re]) => re.test(merchant) || re.test(text)) : /кешбек|cashback|кешбэк/i.test(text) ? [/./, 'Дивіденди'] as [RegExp, string] : undefined;
-      if (hit) { categoryId = cats.find((c: any) => c.type === type && same(c.name, hit[1]))?.id ?? null; projectName = hit[2]; }
+      if (hit) { categoryId = cats.find((c: any) => c.type === type && same(c.name, hit[1]))?.id ?? cats.find((c: any) => c.type === type && same(c.name, 'Витрати ' + hit[1]))?.id ?? null; projectName = hit[2]; }
     }
   }
   await pool.query('UPDATE bank_inbox SET type = $2, amount = $3, currency = $4, merchant = $5, account_id = $6, category_id = $7 WHERE id = $1',

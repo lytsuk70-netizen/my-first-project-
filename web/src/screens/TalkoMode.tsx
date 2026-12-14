@@ -1470,7 +1470,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   const mine = mainCategories(categories, tx.type);
   const mineIds = new Set(mine.map((c) => c.id));
   // like «Деньги ОК»: a folder (Сім'я, Дім…) opens to show its categories; a category is picked with one tap
-  // hidden ones (Відрядження) don't make a folder: «Витрати ПВ-5» stays a plain pick (Юрій, 14.12)
+  // hidden ones (Відрядження) don't make a folder: «ПВ-5» stays a plain pick (Юрій, 14.12)
   const kids = (id: string) => cats.filter((c) => c.parentId === id && shownCat(c));
   const catTree = mine.filter((c) => shownCat(c) && !(c.parentId && mineIds.has(c.parentId) && kids(c.parentId).length)).flatMap((c) => {
     const k = kids(c.id);

@@ -23,7 +23,7 @@ export const TARGETS = [
   { key: 'pv6', name: 'Банк ПВ-6', account: 'finance_1797264438648_gcpQAaHWO03xQNseSpLf', project: '0Pxb5sfKehvsuSLMHwxA', cats: ['jUqerFOHwWood0AeAMah'] },
 ];
 /** Category names that mean the same target (a category made in the app has its own id). */
-const NAMES: Record<string, string> = { 'витрати фоп луцюк ю.п.': 'fop', 'пв-3': 'pv3', 'витрати пв-3': 'pv3', 'витрати пв-5': 'pv5', 'пв': 'pv', 'баня': 'banya', 'пв-6': 'pv6', 'витрати пв-6': 'pv6' };
+const NAMES: Record<string, string> = { 'витрати фоп луцюк ю.п.': 'fop', 'пв-3': 'pv3', 'витрати пв-3': 'pv3', 'витрати пв-5': 'pv5', 'пв-5': 'pv5', 'пв': 'pv', 'баня': 'banya', 'пв-6': 'pv6', 'витрати пв-6': 'pv6' };
 const CAT_CONTRIB = 'gC8k4eUSxgzmWCnudj2j'; // income «Внесок власника»
 const CAT_PAYOUT = 'exp_div_owner';         // expense «Виплати власнику»
 const REASON = 'Юрій, 14.12: рахунки ФОП/ПВ у TALKO з «Гроші ОК»';
