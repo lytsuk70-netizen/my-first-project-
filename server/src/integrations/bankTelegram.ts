@@ -6,6 +6,7 @@
  *  - new payee / income / unclear → waits in the app («На яку статтю?»); the choice becomes a rule.
  * Nothing else from the account is read or stored.
  */
+import { shortPayee } from './payeeName.js';
 import { pool } from '../db.js';
 import * as OWN from './own.js';
 import { decrypt, encrypt } from '../secrets.js';
@@ -374,12 +375,13 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   // PrivatBank: «-279.89₴ Дім та ремонт. Щодня 4*55 20:14 Бал. 15 122.11₴» → bank category «Дім та ремонт», payee «Щодня»
   const pb = text.match(/^\s*[-+]?[\d\s.,]+\s*(?:₴|грн|uah|\$|usd|€|eur)\s+([^.\n]+)\.\s*(.+?)\s+\d\*\d{2}\b/iu);
   const merchant0 = (pb ? pb[2] : (p.merchant || '')).replace(/\s+/g, ' ').trim();
-  const merchant = fixedNote(merchant0) ?? fixedNote(text) ?? merchant0;
+  // long bank payee → the place's own name (+ kind of business), for every bank (Юрій, 14.12); fixed comments win
+  const merchant = fixedNote(merchant0) ?? fixedNote(text) ?? shortPayee(merchant0, pb?.[1] ?? '');
   const type = p.type;
   let categoryId: string | null = null; let projectName: string | undefined;
   // payees where the category depends on what was bought: always ask (Юрій, 04.12.2026)
   if (type && !ASK_ALWAYS.test(merchant)) {
-    const rule = await pool.query('SELECT category_id FROM payee_rules WHERE user_id = $1 AND key = $2 AND type = $3', [userId, keyOf(merchant), type]);
+    const rule = await pool.query('SELECT category_id FROM payee_rules WHERE user_id = $1 AND key = ANY($2) AND type = $3 ORDER BY key = $4 DESC LIMIT 1', [userId, [keyOf(merchant), keyOf(merchant0)], type, keyOf(merchant)]);
     categoryId = rule.rows[0]?.category_id ?? null;
     if (!categoryId) {
       const hit = type === 'expense' ? RULES.find(([re]) => re.test(merchant) || re.test(text)) : /кешбек|cashback|кешбэк/i.test(text) ? [/./, 'Дивіденди'] as [RegExp, string] : undefined;
