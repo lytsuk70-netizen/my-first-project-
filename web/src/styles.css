@@ -525,3 +525,5 @@ html, body, .app { overflow-x: clip; overscroll-behavior-x: none; }
 .item .m-2l .t1, .item .m-2l .t3 { flex: 1; min-width: 0; }
 .item .m-2l .amt { flex: none; align-self: auto; }
 .item .m-2l .m-l2 .amt small { margin-top: 0; }
+/* operation rows: expense account name + amount in gold */
+.item .m-2l .amt.c-expense { color: #f5c542; }
