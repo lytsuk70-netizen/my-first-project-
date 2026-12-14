@@ -2224,14 +2224,14 @@ function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose
 
 function TMenu() {
   const { t } = useT();
-  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup' | 'own' | 'sounds'>('menu', null);
+  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup' | 'own' | 'sounds' | 'mirror'>('menu', null);
   const [companyName, setCompanyName] = useState('');
   useEffect(() => { get('/talko/status').then((s) => setCompanyName(s.companyName ?? '')).catch(() => {}); }, []);
   return (
     <>
       <div className="topbar">
         {screen && <button className="icon-btn" onClick={() => setScreen(null)} aria-label="back">{Icons.back}</button>}
-        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват у Telegram' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'own' ? 'Власна база' : t.menu}</h1>
+        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват у Telegram' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'own' ? 'Власна база' : screen === 'mirror' ? 'Рахунки бізнесу в TALKO' : t.menu}</h1>
       </div>
       {!screen && (
         <>
@@ -2244,6 +2244,7 @@ function TMenu() {
             <button className="item" onClick={() => setScreen('reports')}><span className="ic">📊</span><div className="main"><div className="t1">{t.reports}</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('sounds')}><span className="ic">🔈</span><div className="main"><div className="t1">Звуки</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('own')}><span className="ic">🏠</span><div className="main"><div className="t1">Власна база (без TALKO)</div></div>{Icons.chevR}</button>
+            <button className="item" onClick={() => setScreen('mirror')}><span className="ic">🏢</span><div className="main"><div className="t1">ФОП, ПВ, Баня → TALKO</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('backup')}><span className="ic">💾</span><div className="main"><div className="t1">Резервні копії на Google Диск</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Сповіщення Привату з Telegram</div></div>{Icons.chevR}</button>
           </div>
@@ -2255,6 +2256,7 @@ function TMenu() {
       {screen === 'talko' && <TalkoConnect />}
       {screen === 'backup' && <TBackup />}
       {screen === 'own' && <TOwn />}
+      {screen === 'mirror' && <TMirror />}
       {screen === 'sounds' && <TSounds />}
       {screen === 'bank' && <>
         <div className="faint" style={{ margin: '0 4px 8px' }}><b>1. Автоматично:</b> сервер бачить нові сповіщення Привату й сам записує витрати.</div>
@@ -2380,6 +2382,50 @@ function TOwn() {
         </table>
         {rep.warnings?.map((w: string, i: number) => <div key={i} className="error" style={{ marginTop: 6 }}>{w}</div>)}
       </div>}
+    </div>
+  );
+}
+
+/** TALKO accounts «Банк ФОП / ПВ-… / Баня» fed from the app (14.12): the list first, «Так», then they follow in the background. */
+function TMirror() {
+  const { toast } = useTalko();
+  const [st, setSt] = useState<any>(null);
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => get('/talko-mirror').then(setSt).catch((e) => toast(e.message, true));
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!st) return <div className="empty">…</div>;
+  const p = st.plan;
+  const n = (v: string) => money(v, 'UAH');
+  const go = async (path: string, msg: string) => { setBusy(true); try { await post(path); toast(msg); window.setTimeout(load, 4000); } catch (e: any) { toast(e.message, true); } finally { setBusy(false); } };
+  return (
+    <div>
+      <div className="card" style={{ marginBottom: 12 }}>
+        {st.enabled
+          ? <><b style={{ color: '#30d158' }}>✅ Працює</b>
+              <div className="faint" style={{ marginTop: 6 }}>Нові, змінені й видалені записи цих статей самі потрапляють у TALKO на свій рахунок і проєкт (кожні 5 хв).</div>
+              {st.last_run && <div className="faint" style={{ marginTop: 6 }}>Остання синхронізація: {new Date(st.last_run).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}{st.report ? ` · записано ${st.report.created}, змінено ${st.report.edited}, прибрано ${st.report.deleted}` : ''}</div>}
+              {st.last_error && <div className="error" style={{ marginTop: 6 }}>{st.last_error}</div>}
+              <button className="btn block" style={{ marginTop: 10 }} disabled={busy} onClick={() => go('/talko-mirror/sync', 'Синхронізую…')}>🔄 Синхронізувати зараз</button></>
+          : <><div className="faint">Ось що буде записано в TALKO з «Гроші ОК». Витрата, сплачена з особистих рахунків, додає на рахунок бізнесу ще й надходження «Внесок власника». Застосунок при цьому нічого не змінює.</div>
+              <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy} onClick={() => go('/talko-mirror/enable', 'Переношу в TALKO…')}>✅ Так, перенести в TALKO</button></>}
+      </div>
+      {p?.targets.map((t: any) => (
+        <div key={t.key} className="card" style={{ marginBottom: 8 }}>
+          <button className="item" style={{ width: '100%', background: 'none', padding: 0 }} onClick={() => setOpen(open === t.key ? null : t.key)}>
+            <div className="main" style={{ textAlign: 'left' }}><div className="t1">{t.name}</div><div className="faint">{t.count} записів · надходження {n(t.income)} · витрати {n(t.expense)}</div></div>
+          </button>
+          {open === t.key && <div style={{ marginTop: 8, fontSize: 14 }}>
+            {t.rows.length === 0 && <div className="faint">Поки нічого</div>}
+            {t.rows.map((r: any) => <div key={r.key} style={{ display: 'flex', gap: 8, padding: '4px 0', borderTop: '1px solid rgba(255,255,255,.08)' }}>
+              <span className="faint" style={{ minWidth: 46 }}>{r.date.slice(8, 10)}.{r.date.slice(5, 7)}</span>
+              <span style={{ flex: 1, overflowWrap: 'anywhere' }}>{r.description}</span>
+              <span className="num" style={{ color: r.type === 'income' ? '#30d158' : undefined, whiteSpace: 'nowrap' }}>{r.type === 'income' ? '+' : '−'}{n(r.amount)}{r.done ? ' ✓' : ''}</span>
+            </div>)}
+          </div>}
+        </div>
+      ))}
+      {p?.skipped?.length > 0 && <div className="card"><div className="error">Без суми в гривнях, не переноситься: {p.skipped.map((x: any) => `${x.date} ${x.amount} ${x.currency}`).join(', ')}</div></div>}
     </div>
   );
 }

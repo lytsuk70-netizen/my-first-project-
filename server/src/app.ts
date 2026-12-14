@@ -26,6 +26,7 @@ import * as OWNX from './integrations/own.js';
 import * as OWN from './integrations/own.js';
 import * as OI from './integrations/ownImport.js';
 import * as BTG from './integrations/bankTelegram.js';
+import * as MIR from './integrations/talkoMirror.js';
 import { IntegrationError } from './integrations/http.js';
 
 type H = (req: Request, res: Response) => Promise<unknown>;
@@ -635,6 +636,10 @@ export function createApp() {
   api.get('/own/status', h(async (req, res) => res.json(await OI.ownStatus(uid(req)))));
   api.post('/own/import', h(async (req, res) => res.json(await OI.importFromTalko(uid(req)))));
   api.post('/own/switch', h(async (req, res) => res.json(await OI.switchToOwn(uid(req)))));
+  // TALKO accounts ФОП / ПВ / Баня fed from the app (Юрій, 14.12): list first, «Так» in the app, then background sync
+  api.get('/talko-mirror', h(async (req, res) => res.json({ ...(await MIR.state(uid(req))), plan: await MIR.plan(uid(req)) })));
+  api.post('/talko-mirror/enable', h(async (req, res) => res.json(await MIR.enable(uid(req)))));
+  api.post('/talko-mirror/sync', h(async (req, res) => { MIR.kick(uid(req)); res.json({ ok: true }); }));
 
   // ---------- Excel ----------
   const xlsx = (res: Response, name: string, buf: Buffer) => {
