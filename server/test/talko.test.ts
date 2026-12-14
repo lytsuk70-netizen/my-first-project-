@@ -108,19 +108,24 @@ test('writes: nothing is recorded in TALKO without the second, confirmed call', 
   const s = await ok('POST', '/talko/transactions', { type: 'expense', amount: '560', accountId: 'acc_privat', categoryId: 'food', description: 'Mastak', confirmationToken: p.confirmationToken });
   assert.equal(s.status, 'saved');
   assert.equal(calls.filter((c) => c.name === 'talko_add_transaction').length, 2);
-  const tp = await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '1000', amountTo: '23.80' });
-  assert.equal(tp.status, 'needs_confirmation');
-  assert.equal(calls.at(-1)!.args.dryRun, true);
-  const ts = await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '1000', amountTo: '23.80', confirmationToken: tp.confirmationToken });
+  // a transfer is saved in the app at once and counts in the balances; the archive gets it in the background (14.12)
+  const TQ = await import('../src/integrations/transferQueue.ts');
+  const uid = (await pool.query('SELECT id FROM users LIMIT 1')).rows[0].id;
+  const before = Number((await ok('GET', '/talko/accounts')).accounts.find((a: any) => a.id === 'acc_privat').balance);
+  const ts = await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '1000', amountTo: '23.80', clientId: 'tr-1' });
   assert.equal(ts.status, 'saved');
-  assert.equal(calls.at(-1)!.args.amountTo, 23.8);
-  // today's transfer goes without a date; an older one refused by TALKO goes as of now, its day kept in the comment
-  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
-  assert.equal((await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '5', amountTo: '0.12', date: today, confirmationToken: 'dry-run-ok' })).status, 'saved');
-  assert.equal(calls.at(-1)!.args.date, undefined);
-  assert.equal((await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '5', amountTo: '0.12', date: '2026-11-03', description: 'Обмін', confirmationToken: 'dry-run-ok' })).status, 'saved');
-  assert.equal(calls.at(-1)!.args.date, undefined);
-  assert.equal(calls.at(-1)!.args.description, 'Обмін (від 03.11)');
+  assert.equal(Number((await ok('GET', '/talko/accounts')).accounts.find((a: any) => a.id === 'acc_privat').balance), before - 1000);
+  assert.equal((await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '1000', amountTo: '23.80', clientId: 'tr-1', retry: true })).status, 'saved');
+  await TQ.archiveTransfers(uid);
+  const writes = () => calls.filter((c) => c.name === 'talko_transfer_between_accounts' && !c.args.dryRun);
+  assert.equal(writes().length, 1, 'one archive write, no duplicate');
+  assert.equal(writes().at(-1)!.args.amountTo, 23.8);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM talko_transfer_log WHERE user_id = $1 AND pending_archive', [uid])).rows[0].n, 0);
+  // an older one refused by TALKO goes as of now, its day kept in the comment
+  assert.equal((await ok('POST', '/talko/transfers', { fromAccountId: 'acc_privat', toAccountId: 'acc_usd', amount: '5', amountTo: '0.12', date: '2026-11-03', description: 'Обмін', clientId: 'tr-2' })).status, 'saved');
+  await TQ.archiveTransfers(uid);
+  assert.equal(writes().at(-1)!.args.date, undefined);
+  assert.equal(writes().at(-1)!.args.description, 'Обмін (від 03.11)');
   assert.equal((await api('POST', '/talko/transactions', { type: 'expense', amount: '-5', accountId: 'acc_privat', categoryId: 'food' })).status, 400);
 });
 

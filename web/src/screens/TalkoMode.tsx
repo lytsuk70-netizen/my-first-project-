@@ -91,6 +91,8 @@ const writeCache = (k: string, v: unknown) => { try { localStorage.setItem(k, JS
 export function TalkoShell() {
   const { t } = useT();
   const [tab, setTab] = useSticky<Tab>('tab', 'expense');
+  const [seen, setSeen] = useState<Set<Tab>>(() => new Set([tab]));
+  useEffect(() => { setSeen((x) => x.has(tab) ? x : new Set([...x, tab])); }, [tab]);
   // the last known TALKO data is shown at once from the phone's memory, then refreshed in the background
   const [data, setDataRaw] = useState<BaseData>(() => readCache('gok.base', EMPTY));
   const setData = useCallback((f: (d: BaseData) => BaseData) => setDataRaw((d) => { const n = f(d); writeCache('gok.base', n); return n; }), []);
@@ -190,9 +192,11 @@ export function TalkoShell() {
     <TC.Provider value={ctx}>
       <main className="app">
         {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
-        {(tab === 'expense' || tab === 'income') && <TEntry key={tab} type={tab} />}
-        {tab === 'accounts' && <TAccounts />}
-        {tab === 'feed' && <TFeed />}
+        {/* screens once opened stay ready in memory, so going back to them is instant (14.12); hidden ones just wait */}
+        {seen.has('expense') && <div style={{ display: tab === 'expense' ? undefined : 'none' }}><TEntry type="expense" /></div>}
+        {seen.has('income') && <div style={{ display: tab === 'income' ? undefined : 'none' }}><TEntry type="income" /></div>}
+        {seen.has('accounts') && <div style={{ display: tab === 'accounts' ? undefined : 'none' }}><TAccounts /></div>}
+        {seen.has('feed') && <div style={{ display: tab === 'feed' ? undefined : 'none' }}><TFeed /></div>}
         {tab === 'menu' && <TMenu />}
       </main>
       <nav className="nav">
@@ -205,12 +209,14 @@ export function TalkoShell() {
   );
 }
 
-function useAsyncT<T>(fn: () => Promise<T>, deps: unknown[]) {
-  const [state, set] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
+/** Loads data; with a cache key the last result is shown at once (from the phone) and refreshed in the background. */
+function useAsyncT<T>(fn: () => Promise<T>, deps: unknown[], cacheKey?: string) {
+  const [state, set] = useState<{ data: T | null; error: string | null; loading: boolean }>(() => ({ data: cacheKey ? readCache<T | null>(cacheKey, null) : null, error: null, loading: true }));
   useEffect(() => {
     let alive = true;
-    set((s) => ({ ...s, loading: true }));
-    fn().then((d) => alive && set({ data: d, error: null, loading: false })).catch((e) => alive && set({ data: null, error: e.message, loading: false }));
+    set((s) => ({ ...s, data: s.data ?? (cacheKey ? readCache<T | null>(cacheKey, null) : null), loading: true }));
+    fn().then((d) => { if (!alive) return; set({ data: d, error: null, loading: false }); if (cacheKey) writeCache(cacheKey, d); })
+      .catch((e) => alive && set((s) => ({ data: s.data, error: s.data ? null : e.message, loading: false })));
     return () => { alive = false; };
   }, deps); // eslint-disable-line react-hooks/exhaustive-deps
   return state;
@@ -941,7 +947,7 @@ function TTransferList({ days }: { days?: number }) {
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
   const cur = (id: string) => accounts.find((a) => a.id === id)?.currency ?? 'UAH';
   // queued transfers (not in TALKO yet) on top, marked ⟳
-  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: '⟳ ' + (o.body.description || 'ще зберігається') + (o.stuck ? ' · ' + o.stuck : ''), opId: o.id, date: o.body.date ?? localDay(o.at) }] : []);
+  const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: o.body.description || '', opId: o.id, date: o.body.date ?? localDay(o.at) }] : []);
   const items = [...queued, ...(list.data ?? cached)].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
   const groups: Array<[string, TTr[]]> = [];
   // like «Деньги ОК»: «Сьогодні» is always there, even without transfers
@@ -1737,7 +1743,7 @@ function TFeed() {
   const [to, setTo] = useState(todayISO());
   const [query, setQuery] = useState('');
   useEffect(() => { const h = setTimeout(() => setQuery(q), 400); return () => clearTimeout(h); }, [q]);
-  const r = useAsyncT(() => get('/talko/transactions' + qs({ from, to, q: query })), [from, to, query, version]);
+  const r = useAsyncT(() => get('/talko/transactions' + qs({ from, to, q: query })), [from, to, query, version], `gok.feed.${from}.${to}.${query}`);
   return (
     <>
       <div className="topbar"><h1>{t.feed}</h1></div>
@@ -1747,7 +1753,7 @@ function TFeed() {
         <input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label={t.to} />
       </div>
       {r.error && <div className="error" style={{ marginTop: 8 }}>{r.error}</div>}
-      {r.loading && <div className="empty">…</div>}
+      {r.loading && !r.data && <div className="empty">…</div>}
       {r.data && <TxList items={r.data.items} />}
     </>
   );
@@ -1762,7 +1768,7 @@ function TReports() {
   const [kind, setKind] = useState<'expense' | 'income'>('expense');
   const [y, m] = month.split('-').map(Number);
   const from = `${month}-01`; const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const r = useAsyncT(() => get('/talko/report' + qs({ from, to })), [from, to, version]);
+  const r = useAsyncT(() => get('/talko/report' + qs({ from, to })), [from, to, version], `gok.report.${from}.${to}`);
   const shift = (d: number) => { const dt = new Date(Date.UTC(y, m - 1 + d, 1)); setMonth(dt.toISOString().slice(0, 7)); };
   const sec = r.data?.[kind];
   const fmt = (v: string) => money(v, r.data?.baseCurrency);
@@ -1778,7 +1784,7 @@ function TReports() {
         <button className={kind === 'income' ? 'on c-income' : ''} onClick={() => setKind('income')}>{t.income}</button>
       </div>
       {r.error && <div className="error">{r.error}</div>}
-      {r.loading && <div className="empty">…</div>}
+      {r.loading && !r.data && <div className="empty">…</div>}
       {sec && (
         <>
           {!r.data.complete && <div className="warn" style={{ marginBottom: 8 }}>Показано не всі операції періоду (дуже багато записів).</div>}

@@ -24,6 +24,9 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
+/* no waiting for a double-tap on any touch (14.12: «любий дотик має миттєво реагувати») */
+html, body, button, a, input, select, textarea, label, [role=button] { touch-action: manipulation; }
+button:active, [role=button]:active { opacity: .75; }
 body { min-height: 100dvh; font-size: 15px; line-height: 1.35; -webkit-tap-highlight-color: transparent; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }

@@ -21,6 +21,8 @@ import { deleteIntegration } from './integrations/store.js';
 import * as MCP from './integrations/mcp.js';
 import * as BK from './backup.js';
 import * as TK from './integrations/talko.js';
+import * as TQ from './integrations/transferQueue.js';
+import * as OWNX from './integrations/own.js';
 import * as OWN from './integrations/own.js';
 import * as OI from './integrations/ownImport.js';
 import * as BTG from './integrations/bankTelegram.js';
@@ -349,7 +351,16 @@ export function createApp() {
     res.json(await TK.configureTalko(uid(req), b.url, b.apiKey));
   }));
   api.delete('/talko', h(async (req, res) => { await TK.disconnectTalko(uid(req)); res.json({ ok: true }); }));
-  api.get('/talko/accounts', h(async (req, res) => res.json(await TK.accounts(uid(req)))));
+  api.get('/talko/accounts', h(async (req, res) => {
+    const r: any = await TK.accounts(uid(req));
+    // transfers saved in the app but not in the archive yet already count (14.12: the app is first)
+    const d = await TQ.pendingDeltas(uid(req));
+    if (d.size) for (const a of r.accounts ?? []) {
+      const x = d.get(String(a.id)); if (!x) continue;
+      a.balance = TK.money(Number(a.balance) + x, String(a.currency ?? 'UAH'));
+    }
+    res.json(r);
+  }));
   // bank notifications from the user's own Telegram (PrivatBank)
   api.get('/bank-tg', h(async (req, res) => res.json(await BTG.status(uid(req)))));
   api.post('/bank-tg/start', h(async (req, res) => {
@@ -538,6 +549,8 @@ export function createApp() {
       if (cf && ct && cf !== ct) return res.status(400).json({ error: 'rate_required', message: 'Вкажіть курс: скільки зараховано на рахунок у його валюті' });
     }
     BTG.coverByTransfers(uid(req), [b]).catch((e) => console.error('cover', e));
+    // the app first (14.12): saved here at once, the archive gets it in the background; own books write at once anyway
+    if (!(await OWNX.isOwn(uid(req)))) return res.json(await TQ.saveFirst(uid(req), b));
     const r = await once(uid(req), b.clientId, async () => {
     // sent again by the phone: an earlier try may have reached TALKO although the answer was lost — never a second copy
     if (b.retry) {
@@ -570,7 +583,7 @@ export function createApp() {
   const kyivDate = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
   async function allTransfers(userId: string) {
     const [{ rows: log }, tk] = await Promise.all([
-      pool.query("SELECT id::int AS id, talko_id, from_account_id, to_account_id, amount::text, amount_to::text, description, to_char(op_date, 'YYYY-MM-DD') AS date FROM talko_transfer_log WHERE user_id = $1 AND op_date >= CURRENT_DATE - 60 ORDER BY op_date DESC, id DESC LIMIT 200", [userId]),
+      pool.query("SELECT id::int AS id, talko_id, pending_archive, from_account_id, to_account_id, amount::text, amount_to::text, description, to_char(op_date, 'YYYY-MM-DD') AS date FROM talko_transfer_log WHERE user_id = $1 AND op_date >= CURRENT_DATE - 60 ORDER BY op_date DESC, id DESC LIMIT 200", [userId]),
       TK.listTransfers(userId).catch(() => [] as any[]),
     ]);
     const since = kyivDate(new Date(Date.now() - 60 * 86400_000).toISOString());
@@ -584,14 +597,19 @@ export function createApp() {
       if (twin) { used.add(twin.id); continue; }
       // in the app's log but not in TALKO: shown, marked, so it is never taken for a posted transfer (09.12)
       out.push({ id: 'log:' + r.id, talkoId: r.talko_id ? String(r.talko_id) : '', fromAccountId: r.from_account_id, toAccountId: r.to_account_id, amount: r.amount, amountTo: r.amount_to,
-        description: '⚠️ не проведено в TALKO' + (r.description ? ' · ' + r.description : ''), date: r.date });
+        description: r.pending_archive ? String(r.description ?? '') : '⚠️ не проведено в TALKO' + (r.description ? ' · ' + r.description : ''), date: r.date });
     }
     return out.sort((a, b) => b.date.localeCompare(a.date));
   }
   api.put('/talko/transfers/:id', h(async (req, res) => {
     const b = z.object({ amount: amount.optional(), amountTo: amount.optional(), description: text(500).optional(), date: isoDate.optional() }).parse(req.body);
     const id = String(req.params.id);
-    if (id.startsWith('log:')) return res.status(409).json({ error: 'not_in_talko', message: 'Цього переказу немає в TALKO, змінювати нічого. Його можна видалити.' });
+    if (id.startsWith('log:')) {
+      const u = await pool.query('UPDATE talko_transfer_log SET amount = COALESCE($3, amount), amount_to = COALESCE($4, amount_to), description = COALESCE($5, description), op_date = COALESCE($6::date, op_date) WHERE id = $1 AND user_id = $2 AND pending_archive',
+        [Number(id.slice(4)), uid(req), b.amount ?? null, b.amountTo ?? null, b.description ?? null, b.date ?? null]);
+      if (u.rowCount) return res.json({ ok: true });
+      return res.status(409).json({ error: 'not_in_talko', message: 'Цей переказ уже змінюється — спробуйте за хвилину.' });
+    }
     const talkoId = id.replace(/^t:/, '');
     await TK.editTransfer(uid(req), talkoId, b);
     TK.forgetTransfers(uid(req));
