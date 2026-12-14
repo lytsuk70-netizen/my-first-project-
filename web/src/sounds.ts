@@ -30,61 +30,46 @@ try { if (typeof localStorage !== 'undefined' && !localStorage.getItem('gok.soun
 // Volume 0..1 (slider in «🔈 Звуки»), kept on the phone.
 const VKEY = 'gok.sounds.vol';
 export function volume(): number { const v = Number(localStorage.getItem(VKEY) ?? '0.8'); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.8; }
-export function setVolume(v: number) { try { localStorage.setItem(VKEY, String(v)); } catch { /* ignore */ } if (gain) gain.gain.value = v; }
+export function setVolume(v: number) { try { localStorage.setItem(VKEY, String(v)); } catch { /* ignore */ } rebuildAll(); }
 
-// Instant playback (Юрій, 13.12: «звуки відстають»): the WAV files (web/scripts/gen-sounds.mjs, kept offline by sw.js)
-// are decoded once into Web Audio buffers and started with no delay. iOS opens the audio on the first touch, so the
-// context is resumed on any pointerdown. Until a buffer is ready the old <audio> way is used.
+// Playback (14.12): iPhone only played the <audio> way for Юрій — Web Audio stayed silent twice. iOS ignores
+// <audio>.volume, so the volume is built into the sound itself: each WAV is scaled in memory and played from a blob URL.
+// A few ready copies per sound, started on the touch itself, keep it immediate and let fast typing click every time.
 const ALL = new Set(Object.values(OPTIONS).flat().map((o) => o.id));
-let ctx: AudioContext | null = null;
-let gain: GainNode | null = null;
-const bufs = new Map<string, AudioBuffer>();
+const POOL = 3;
+const raw = new Map<string, ArrayBuffer>();
 const loading = new Set<string>();
-function context() {
-  if (ctx) return ctx;
-  const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
-  if (!AC) return null;
-  try {
-    // iOS: 'playback' = heard like the old <audio> way, also with the silent switch on (13.12: 'transient' was silent)
-    const nav = navigator as any; if (nav.audioSession) nav.audioSession.type = 'playback';
-    ctx = new AC({ latencyHint: 'interactive' }) as AudioContext;
-    gain = ctx.createGain(); gain.gain.value = volume(); gain.connect(ctx.destination);
-  } catch { ctx = null; }
-  return ctx;
-}
+const pools = new Map<string, { els: HTMLAudioElement[]; url: string; next: number }>();
 function load(id: string) {
-  const c = context(); if (!c || bufs.has(id) || loading.has(id)) return;
+  if (raw.has(id) || loading.has(id)) return;
   loading.add(id);
-  fetch('/snd/' + id + '.wav').then((r) => r.arrayBuffer())
-    .then((ab) => new Promise<AudioBuffer>((ok, bad) => c.decodeAudioData(ab, ok, bad)))
-    .then((b) => { bufs.set(id, b); }).catch(() => { /* fallback below */ }).finally(() => loading.delete(id));
+  fetch('/snd/' + id + '.wav').then((r) => r.arrayBuffer()).then((ab) => { raw.set(id, ab); build(id); })
+    .catch(() => { /* the plain file is used meanwhile */ }).finally(() => loading.delete(id));
 }
-const tags = new Map<string, HTMLAudioElement>();
-function fallback(id: string) {
-  let a = tags.get(id); if (!a) { a = new Audio('/snd/' + id + '.wav'); a.preload = 'auto'; tags.set(id, a); }
-  a.volume = volume(); a.currentTime = 0; a.play().catch(() => { /* no sound is no harm */ });
+function build(id: string) {
+  const ab = raw.get(id); if (!ab) return;
+  const v = volume();
+  const copy = ab.slice(0);
+  const pcm = new Int16Array(copy, 44, Math.floor((copy.byteLength - 44) / 2));
+  if (v < 0.999) for (let i = 0; i < pcm.length; i++) pcm[i] = Math.round(pcm[i] * v);
+  const url = URL.createObjectURL(new Blob([copy], { type: 'audio/wav' }));
+  const old = pools.get(id); if (old) URL.revokeObjectURL(old.url);
+  pools.set(id, { url, next: 0, els: Array.from({ length: POOL }, () => { const a = new Audio(url); a.preload = 'auto'; a.load(); return a; }) });
 }
+function rebuildAll() { for (const id of raw.keys()) build(id); }
 export function playId(id: string) {
   if (id === 'off' || !ALL.has(id) || volume() <= 0) return;
   try {
-    const c = context(); const b = bufs.get(id);
-    if (c && gain && b && unlocked && c.state === 'running') { const n = c.createBufferSource(); n.buffer = b; n.connect(gain); n.start(0); return; }
-    if (c && c.state !== 'running') c.resume().catch(() => {});
-    load(id); fallback(id);
+    const p = pools.get(id);
+    if (p) { const a = p.els[p.next]; p.next = (p.next + 1) % p.els.length; a.currentTime = 0; a.play().catch(() => { /* no sound is no harm */ }); return; }
+    load(id);
+    const a = new Audio('/snd/' + id + '.wav'); a.play().catch(() => {});
   } catch { /* ignore */ }
 }
 export function play(ev: SoundEvent) { playId(choice()[ev]); }
-/** Loads every sound and opens the audio on iOS; called on the first touches. */
-let unlocked = false;
-function warm() {
-  const c = context(); if (!c) return;
-  if (c.state !== 'running') c.resume().catch(() => {});
-  // iOS opens Web Audio only when a sound is started inside a touch: a silent one-sample sound does it
-  if (!unlocked) { try { const n = c.createBufferSource(); n.buffer = c.createBuffer(1, 1, 22050); n.connect(c.destination); n.start(0); unlocked = true; } catch { /* ignore */ } }
-  for (const id of ALL) load(id);
-}
+/** Loads every sound ahead (first touch and shortly after start). */
+function warm() { for (const id of ALL) load(id); }
 if (typeof window !== 'undefined') {
-  window.addEventListener('pointerdown', warm, { capture: true, passive: true });
-  window.addEventListener('touchend', warm, { capture: true, passive: true });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && ctx && ctx.state !== 'running') ctx.resume().catch(() => {}); });
+  window.addEventListener('pointerdown', warm, { capture: true, passive: true, once: true });
+  window.setTimeout(warm, 1500);
 }
