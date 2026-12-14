@@ -70,10 +70,11 @@ export async function poll(userId: string) {
       } catch { lines.push('ПОМИЛКА: не JSON'); }
       await talko(userId, 'talko_journal_create', { requestId: cryptoUuid(id), text: `GOK-RESULT ${id}\n${lines.join('\n')}`, topics: ['gok-result'] }).catch((er) => console.error('inbox result', er?.message));
       // the inbox note goes once handled (its id keeps a retry from writing twice anyway)
-      const version = String(e.version ?? e.expectedVersion ?? e.updatedAt ?? '');
+      const version = String(e.version ?? n.version ?? e.expectedVersion ?? e.updatedAt ?? '');
       let d = await talko(userId, 'talko_journal_delete', { entryId: id, expectedVersion: version, confirmed: true }).catch(() => ({}) as Json);
       const t = tokenOf(d);
-      if (t) d = await talko(userId, 'talko_journal_delete', { entryId: id, expectedVersion: version, confirmed: true, confirmationToken: t, confirmationReason: 'Оброблено застосунком «Гроші ОК»' }).catch(() => ({}));
+      if (t) d = await talko(userId, 'talko_journal_delete', { entryId: id, expectedVersion: version, confirmed: true, confirmationToken: t, confirmationReason: 'Оброблено застосунком «Гроші ОК»' }).catch((er) => ({ error: er?.message }));
+      if (!d?.deleted) console.error('inbox delete', id, JSON.stringify(d).slice(0, 300));
     }
   } catch (e: any) { console.error('claude inbox', e?.message ?? e); }
   finally { busy.delete(userId); }
