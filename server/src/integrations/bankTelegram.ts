@@ -232,7 +232,7 @@ async function catchUp(userId: string) {
 
 /** Payee → category from the user's rules (project «Гроші Окей»). */
 const RULES: Array<[RegExp, string, string?]> = [
-  [/кондитерськ|kaviarnia|doppio|jolly|hochu kavy|red moon|wog|surf\s*caf/i, 'Кафе-ресторан'],
+  [/кондитерськ|kaviarnia|doppio|jolly|hochu kavy|red moon|wog|surf\s*caf|play\s*(ресторан|restoran|restaurant)|(ресторан|restoran|restaurant)\s*play/i, 'Кафе-ресторан'],
   [/таврія|tavria|атб|atb|metro|сільпо|silpo|сухофрукт|най-най|продмаркет|nebesn|migdal|myhdal/i, 'Харчі'],
   [/mastak|мастак|budmahazyn|novapay/i, 'Г-4/1'],
   [/аптек|apteka|сілмед|silmed|терми|мій лікар|oxfmed|inspira|діагностикум/i, "Здоров'я"],
@@ -245,7 +245,11 @@ const RULES: Array<[RegExp, string, string?]> = [
   [/chatgpt|openai|gemini|talko/i, 'Витрати ПВ-5', 'ПВ-5'],
 ];
 /** Payees whose comment is always exactly this text, nothing else (Юрій, 14.12: SurfCafe → «SurfCafe»). */
-export const FIXED_NOTE: Array<[RegExp, string]> = [[/surf\s*caf/i, 'SurfCafe']];
+export const FIXED_NOTE: Array<[RegExp, string]> = [
+  [/surf\s*caf/i, 'SurfCafe'],
+  [/мий\s*сам|myi\s*sam|mii\s*sam|miy\s*sam/i, 'МИЙ САМ'],
+  [/play\s*(ресторан|restoran|restaurant|rest\b)|(ресторан|restoran|restaurant)\s*play/i, 'PLAY ресторан'],
+];
 export const fixedNote = (merchant: string) => FIXED_NOTE.find(([re]) => re.test(merchant))?.[1] ?? null;
 const keyOf = (merchant: string) => merchant.toLowerCase().replace(/[’'`ʼ]/g, "'").replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\b\d+\b/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
 const same = (a: string, b: string) => a.toLowerCase().replace(/[’`ʼ]/g, "'").trim() === b.toLowerCase().replace(/[’`ʼ]/g, "'").trim();
