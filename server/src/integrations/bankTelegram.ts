@@ -263,6 +263,16 @@ async function handle(userId: string, chatId: string, m: any) {
   await notifyBot(userId, id, r).catch((e) => console.error('[bank-tg] notify', e?.message ?? e));
 }
 
+/** The payment a bot line «✅ 770 ₴ — Здоров'я (OXFMED…)» is about: same whole sum (and payee), last 3 days. */
+async function paymentOfLine(userId: string, line: string): Promise<number | null> {
+  const mm = line.match(/^\s*[✅🔔]\s*([\d\s\u00a0\u202f]+)\s*₴(?:.*\(([^)]*)\))?/u);
+  if (!mm) return null;
+  const whole = Number(mm[1].replace(/[\s\u00a0\u202f]/g, ''));
+  const { rows } = await pool.query(`SELECT id, merchant FROM bank_inbox WHERE user_id = $1 AND status = 'saved' AND created_at > now() - interval '3 days'
+    AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $2 ORDER BY created_at DESC`, [userId, whole]);
+  const pick = mm[2] ? rows.find((r: any) => r.merchant && mm[2].startsWith(String(r.merchant).slice(0, 12))) ?? rows[0] : rows[0];
+  return pick ? Number(pick.id) : null;
+}
 /** Tells the user in their «Гроші ОК» bot what happened to a payment (with category buttons for a new payee). */
 async function notifyBot(userId: string, id: number, r: any) {
   if (!r || r.status === 'skip') return;
@@ -270,7 +280,9 @@ async function notifyBot(userId: string, id: number, r: any) {
   if (!rows[0]?.chat_id) return;
   const token = decrypt(rows[0].token_enc);
   const line = resultLine(r);
-  const markup = r.status === 'pending' ? await catKeyboard(userId, id, r.cats ?? []) : undefined;
+  // a recorded payment gets its own «✍️ Додати коментар» button, so a comment always goes to this one
+  const markup = r.status === 'pending' ? await catKeyboard(userId, id, r.cats ?? [])
+    : r.status === 'saved' ? { inline_keyboard: [[{ text: '✍️ Додати коментар', callback_data: `m:${id}` }]] } : undefined;
   await botCall(token, 'sendMessage', { chat_id: rows[0].chat_id, text: line, ...(markup ? { reply_markup: markup } : {}) });
 }
 function resultLine(r: any) {
@@ -476,14 +488,14 @@ export function startArchiver() {
 
 /** Puts Юрій's comment in front of the recorded operation's description: what it was for first, then the payee and the bank's time. */
 async function addComment(userId: string, id: number, comment: string): Promise<string> {
-  const { rows } = await pool.query("SELECT talko_id, merchant, occurred_at FROM bank_inbox WHERE id = $1 AND user_id = $2 AND status = 'saved'", [id, userId]);
+  const { rows } = await pool.query("SELECT talko_id, amount, merchant, occurred_at FROM bank_inbox WHERE id = $1 AND user_id = $2 AND status = 'saved'", [id, userId]);
   const it = rows[0];
   if (!it) return '⚠️ Не знайшов цю операцію — коментар не додано.';
   const c = comment.replace(/\s+/g, ' ').trim().slice(0, 300);
   // the comment is kept with the entry in the app; the archive gets it now or when the entry reaches it
   await pool.query('UPDATE bank_inbox SET note = $2, archive_dirty = (talko_id IS NOT NULL) WHERE id = $1', [id, c]);
   if (it.talko_id) await syncArchived(userId, id).catch(() => { /* the archive gets it on the next round */ });
-  return `✅ Коментар додано: ${c}`;
+  return `✅ Коментар додано до ${money0(it.amount)}${it.merchant ? ` — ${it.merchant}` : ''}: ${c}`;
 }
 
 export async function inbox(userId: string) {
@@ -630,8 +642,9 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
       }
       if (kind === 'm') {
         // «✍️ Коментар»: the next text from Юрій becomes the comment of this operation
-        await pool.query('UPDATE bank_bots SET await_comment = $2 WHERE user_id = $1', [userId, Number(id)]);
-        await botCall(token, 'sendMessage', { chat_id: chat, text: '✍️ Напишіть коментар — що це було (і від кого / кому).', reply_markup: { force_reply: true } });
+        await pool.query('UPDATE bank_bots SET await_comment = $2, await_comment_at = now() WHERE user_id = $1', [userId, Number(id)]);
+        const w = (await pool.query('SELECT amount, merchant FROM bank_inbox WHERE id = $1', [Number(id)])).rows[0];
+        await botCall(token, 'sendMessage', { chat_id: chat, text: `✍️ Напишіть коментар до ${w ? money0(w.amount) + (w.merchant ? ' — ' + w.merchant : '') : 'цієї операції'}: що це було (і від кого / кому).`, reply_markup: { force_reply: true } });
         return;
       }
       const cats = (await TK.categories(userId).catch(() => [])).filter((c: any) => c.type === type);
@@ -669,7 +682,14 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
   if (!text) return;
   // the comment asked for with «✍️ Додати коментар»
-  const wait = (await pool.query('SELECT await_comment FROM bank_bots WHERE user_id = $1', [userId]).catch(() => ({ rows: [] as any[] }))).rows[0]?.await_comment;
+  const wrow = (await pool.query(`SELECT await_comment, (await_comment_at > now() - interval '30 minutes') AS fresh,
+      EXISTS (SELECT 1 FROM bank_inbox x WHERE x.user_id = $1 AND x.id > bank_bots.await_comment AND x.status IN ('saved','pending')) AS newer
+      FROM bank_bots WHERE user_id = $1`, [userId]).catch(() => ({ rows: [] as any[] }))).rows[0];
+  // a comment typed after a newer payment came, or long after the button, must not land on the old payment (14.12)
+  const wait = wrow?.await_comment && wrow.fresh && !wrow.newer ? wrow.await_comment : null;
+  if (wrow?.await_comment && !wait) await pool.query('UPDATE bank_bots SET await_comment = NULL WHERE user_id = $1', [userId]);
+  // a reply to the bot's «✅ 770 ₴ — …» line that is not a category = a comment for exactly that payment
+  const repId = m.reply_to_message ? await paymentOfLine(userId, String(m.reply_to_message.text ?? '')) : null;
   if (wait && !m.forward_origin && !m.forward_date && !/^\s*[-+]?\d[\d\s.,]*\s*(₴|грн|uah|\$|€)/iu.test(text)) {
     await pool.query('UPDATE bank_bots SET await_comment = NULL WHERE user_id = $1', [userId]);
     await botCall(token, 'sendMessage', { chat_id: chat, text: await addComment(userId, Number(wait), text) });
@@ -681,9 +701,16 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
     if (fixed) return;
   }
   // a short text without a sum while a payment waits for its category = the answer («Кафе», «кафе-ресторан»)
-  if (text.length <= 60 && !/\d[\d\s]*[.,]?\d*\s*(₴|грн|uah|\$|€)/iu.test(text) && !m.forward_origin && !m.forward_date) {
+  if (!repId && text.length <= 60 && !/\d[\d\s]*[.,]?\d*\s*(₴|грн|uah|\$|€)/iu.test(text) && !m.forward_origin && !m.forward_date) {
     const answered = await answerByText(userId, token, chat, text);
     if (answered) return;
+  }
+  // a short text (no sum) with nothing waiting: a comment for the payment replied to, or for the latest payment
+  // the bot reported in the last 2 hours; the answer names the payment, so it is always clear where it went
+  if (text.length <= 200 && !/\d[\d\s]*[.,]?\d*\s*(₴|грн|uah|\$|€)/iu.test(text) && !m.forward_origin && !m.forward_date) {
+    const target = repId ?? (await pool.query(`SELECT id FROM bank_inbox WHERE user_id = $1 AND status = 'saved' AND created_at > now() - interval '2 hours'
+      ORDER BY created_at DESC LIMIT 1`, [userId])).rows[0]?.id;
+    if (target) { await botCall(token, 'sendMessage', { chat_id: chat, text: await addComment(userId, Number(target), text) }); return; }
   }
   const fwd = m.forward_origin?.date ?? m.forward_date;
   // forwarded → time of the bank's message; pasted text → the time written in it (20:14), today or the day before
@@ -787,6 +814,8 @@ async function correctByText(userId: string, token: string, chat: string, text: 
   const pickable = own2.filter((c: any) => !parents.has(c.id) || /пв-?\s*\d/i.test(c.name));
   const cat = matchCategory(name, pickable.map((c: any) => ({ id: String(c.id), name: String(c.name) })));
   const what = `${money0(it.amount)}${it.merchant ? ` — ${it.merchant}` : ''}`;
+  // a reply with words that are no category is a comment for that payment (handled by the caller)
+  if (!cat && !own) return false;
   if (!cat) { await botCall(token, 'sendMessage', { chat_id: chat, text: `Не знайшов статтю «${name.trim()}» для ${what}. Напишіть назву статті ще раз.` }); return true; }
   if (cat.id === it.category_id && !comment) { await botCall(token, 'sendMessage', { chat_id: chat, text: `${what} вже в статті «${cat.name}».` }); return true; }
   try {
