@@ -36,7 +36,7 @@ export async function setOwn(userId: string, on: boolean) {
 async function balances(userId: string): Promise<Map<string, string>> {
   const { rows } = await pool.query(`
     SELECT a.id, (a.opening_balance
-      + COALESCE((SELECT sum(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END) FROM own_tx t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.deleted_at IS NULL), 0)
+      + COALESCE((SELECT sum(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END) FROM own_tx t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.deleted_at IS NULL AND NOT t.no_cash), 0)
       + COALESCE((SELECT sum(COALESCE(r.amount_to, r.amount)) FROM own_transfers r WHERE r.user_id = a.user_id AND r.to_account_id = a.id AND r.deleted_at IS NULL), 0)
       - COALESCE((SELECT sum(r.amount) FROM own_transfers r WHERE r.user_id = a.user_id AND r.from_account_id = a.id AND r.deleted_at IS NULL), 0))::text AS balance
     FROM own_accounts a WHERE a.user_id = $1`, [userId]);

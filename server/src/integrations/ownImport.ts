@@ -77,10 +77,10 @@ export async function importFromTalko(userId: string): Promise<ImportReport> {
     }
     for (const p of d.projects) await c.query('INSERT INTO own_projects (user_id, id, name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [userId, p.id, p.name]);
     for (const t of d.ops) {
-      await c.query(`INSERT INTO own_tx (user_id, id, type, amount, currency, amount_base, account_id, category_id, project_id, description, counterparty, op_date, source)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      await c.query(`INSERT INTO own_tx (user_id, id, type, amount, currency, amount_base, account_id, category_id, project_id, description, counterparty, op_date, source, no_cash)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [userId, String(t.id), t.type, String(t.amount), t.currency ?? 'UAH', t.amountBase === null || t.amountBase === undefined ? null : String(t.amountBase), String(t.accountId),
-        t.categoryId || null, t.projectId || null, String(t.description ?? ''), String(t.counterparty ?? ''), String(t.date).slice(0, 10), 'talko']);
+        t.categoryId || null, t.projectId || null, String(t.description ?? ''), String(t.counterparty ?? ''), String(t.date).slice(0, 10), 'talko', !!t.noCash]);
     }
     for (const t of transfers) {
       const fx = t.currencyTo && t.currencyTo !== t.currency;
@@ -107,7 +107,7 @@ export async function importFromTalko(userId: string): Promise<ImportReport> {
   // every account: the app's own balance must equal TALKO's to the kopeck
   const bal = await pool.query(`
     SELECT a.id, (a.opening_balance
-      + COALESCE((SELECT sum(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END) FROM own_tx t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.deleted_at IS NULL), 0)
+      + COALESCE((SELECT sum(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END) FROM own_tx t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.deleted_at IS NULL AND NOT t.no_cash), 0)
       + COALESCE((SELECT sum(COALESCE(r.amount_to, r.amount)) FROM own_transfers r WHERE r.user_id = a.user_id AND r.to_account_id = a.id AND r.deleted_at IS NULL), 0)
       - COALESCE((SELECT sum(r.amount) FROM own_transfers r WHERE r.user_id = a.user_id AND r.from_account_id = a.id AND r.deleted_at IS NULL), 0))::text AS balance
     FROM own_accounts a WHERE a.user_id = $1`, [userId]);
