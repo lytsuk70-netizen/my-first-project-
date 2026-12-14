@@ -1470,10 +1470,13 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   const mine = mainCategories(categories, tx.type);
   const mineIds = new Set(mine.map((c) => c.id));
   // like «Деньги ОК»: a folder (Сім'я, Дім…) opens to show its categories; a category is picked with one tap
-  const kids = (id: string) => cats.filter((c) => c.parentId === id);
-  const catTree = mine.filter((c) => !(c.parentId && mineIds.has(c.parentId) && kids(c.parentId).length)).flatMap((c) => {
+  // hidden ones (Відрядження) don't make a folder: «Витрати ПВ-5» stays a plain pick (Юрій, 14.12)
+  const kids = (id: string) => cats.filter((c) => c.parentId === id && shownCat(c));
+  const catTree = mine.filter((c) => shownCat(c) && !(c.parentId && mineIds.has(c.parentId) && kids(c.parentId).length)).flatMap((c) => {
     const k = kids(c.id);
-    return k.length ? [{ id: c.id, label: c.name, folder: true }, ...k.map((x) => ({ id: x.id, label: x.name, parent: c.id }))] : [{ id: c.id, label: c.name }];
+    // a folder that is also a category of its own (ПВ-5…) can be picked inside it too
+    const self = /пв-?\s*\d/i.test(c.name) ? [{ id: c.id, label: c.name, parent: c.id }] : [];
+    return k.length ? [{ id: c.id, label: c.name, folder: true }, ...self, ...k.map((x) => ({ id: x.id, label: x.name, parent: c.id }))] : [{ id: c.id, label: c.name }];
   });
   if (mode === 'account') return <ListPicker title="Рахунок" value={tx.accountId} onClose={() => setMode(null)}
     items={accounts.map((a) => ({ id: a.id, label: a.name, sub: money(a.balance, a.currency) }))} onPick={moveAccount} />;
@@ -1705,7 +1708,7 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
     items={[{ id: '', label: 'Усі рахунки' }, ...accounts.map((a) => ({ id: a.id, label: a.name, sub: money(a.balance, a.currency) }))]} onPick={setAccountId} />;
   if (pick === 'category') return <ListPicker title="Стаття" value={categoryId} onClose={() => setPick(null)}
     items={[{ id: '', label: 'Усі статті' }, ...ordered.filter((c) => !(c.parentId && cats.some((x) => x.id === c.parentId))).flatMap((c) => {
-      const k = cats.filter((x) => x.parentId === c.id);
+      const k = cats.filter((x) => x.parentId === c.id && shownCat(x));
       // a folder opens on a tap; inside, «Уся папка» shows everything in it
       return k.length ? [{ id: c.id, label: c.name, folder: true }, { id: c.id, label: 'Уся папка «' + c.name + '»', parent: c.id }, ...k.map((x) => ({ id: x.id, label: x.name, parent: c.id }))] : [{ id: c.id, label: c.name }];
     })]} onPick={setCategoryId} />;
