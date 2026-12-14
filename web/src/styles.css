@@ -519,3 +519,9 @@ html, body, .app { overflow-x: clip; overscroll-behavior-x: none; }
   .nav { padding-bottom: var(--nav-pad); }
   .nav button { padding-bottom: 4px; }
 }
+/* list row: line 1 = category … account amount; line 2 = comment up to the time */
+.item .m-2l { display: flex; flex-direction: column; }
+.item .m-2l .m-l1, .item .m-2l .m-l2 { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.item .m-2l .t1, .item .m-2l .t3 { flex: 1; min-width: 0; }
+.item .m-2l .amt { flex: none; align-self: auto; }
+.item .m-2l .m-l2 .amt small { margin-top: 0; }
