@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL_3 ?? 'postgres://finance:finance@localhost:5432/finance_test3';
 process.env.APP_SECRET = 'test-secret-talko';
+process.env.TALKO_ARCHIVE_WRITES = '1'; // the old archive-to-TALKO path stays tested (production: off until the own books)
 process.env.TALKO_ENTITY_IDS = 'all'; // test fixture accounts carry no legal entity
 const { pool } = await import('../src/db.ts');
 const { migrate } = await import('../src/migrate.ts');

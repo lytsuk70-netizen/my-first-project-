@@ -7,6 +7,7 @@
  * Nothing else from the account is read or stored.
  */
 import { pool } from '../db.js';
+import * as OWN from './own.js';
 import { decrypt, encrypt } from '../secrets.js';
 import { parseSms } from '../engine/parser.js';
 import { IntegrationError } from './http.js';
@@ -441,6 +442,7 @@ function descOf(it: any) {
 
 /** Puts one recorded bank payment into the TALKO archive (once: an earlier write is looked for first). */
 async function archiveOne(userId: string, id: number, projectId: string | null = null): Promise<string | null> {
+  if (!(await OWN.isOwn(userId)) && process.env.TALKO_ARCHIVE_WRITES !== '1') return null; // no more writes to TALKO (14.12): kept in the app until the own books take it
   const { rows } = await pool.query("SELECT * FROM bank_inbox WHERE id = $1 AND user_id = $2 AND status = 'saved' AND talko_id IS NULL", [id, userId]);
   const it = rows[0]; if (!it) return null;
   const at = new Date(it.occurred_at);
@@ -464,6 +466,7 @@ async function archiveOne(userId: string, id: number, projectId: string | null =
 
 /** A comment or category changed in the app after the entry was archived: the archive gets the change. */
 async function syncArchived(userId: string, id: number) {
+  if (!(await OWN.isOwn(userId)) && process.env.TALKO_ARCHIVE_WRITES !== '1') return;
   const { rows } = await pool.query("SELECT * FROM bank_inbox WHERE id = $1 AND user_id = $2 AND talko_id IS NOT NULL AND archive_dirty", [id, userId]);
   const it = rows[0]; if (!it) return;
   try {
@@ -478,7 +481,8 @@ async function syncArchived(userId: string, id: number) {
 /** Recorded bank payments (or their later changes) not yet in the TALKO archive are sent again (every 15 minutes). */
 export async function archivePending() {
   const { rows } = await pool.query("SELECT id, user_id, talko_id FROM bank_inbox WHERE status = 'saved' AND (talko_id IS NULL OR archive_dirty) AND created_at > now() - interval '30 days' ORDER BY id LIMIT 50");
-  for (const r of rows) await (r.talko_id ? syncArchived(r.user_id, r.id) : archiveOne(r.user_id, r.id)).catch((e) => console.error('[bank] archive', r.id, e?.message ?? e));
+  // until the switch to the app's own books nothing more goes to TALKO (14.12); afterwards these go into the own books
+  for (const r of rows) { if (!(await OWN.isOwn(r.user_id)) && process.env.TALKO_ARCHIVE_WRITES !== '1') continue; await (r.talko_id ? syncArchived(r.user_id, r.id) : archiveOne(r.user_id, r.id)).catch((e) => console.error('[bank] archive', r.id, e?.message ?? e)); }
 }
 export function startArchiver() {
   // a failure here must never take the server down (10.12: a missing column crashed it every 90 s)

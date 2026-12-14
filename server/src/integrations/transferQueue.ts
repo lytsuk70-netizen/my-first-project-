@@ -5,6 +5,7 @@
  */
 import { pool } from '../db.js';
 import * as TK from './talko.js';
+import * as OWN from './own.js';
 
 type Body = { fromAccountId: string; toAccountId: string; amount: string; amountTo?: string; description?: string; date?: string };
 
@@ -39,6 +40,9 @@ const busy = new Set<string>();
 /** Sends the user's waiting transfers to the archive (oldest first). */
 export async function archiveTransfers(userId: string) {
   if (busy.has(userId)) return;
+  // TALKO is being given up (13–14.12): no more transfer writes or previews there (they piled up as requests in TALKO's
+  // assistant chat). The transfers wait in the app and go into the app's own books right after the switch.
+  if (!(await OWN.isOwn(userId)) && process.env.TALKO_ARCHIVE_WRITES !== '1') return;
   busy.add(userId);
   try {
     const { rows } = await pool.query("SELECT id, from_account_id, to_account_id, amount::text, amount_to::text, description, to_char(op_date, 'YYYY-MM-DD') AS date FROM talko_transfer_log WHERE user_id = $1 AND pending_archive ORDER BY id", [userId]);
