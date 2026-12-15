@@ -70,9 +70,11 @@ function drop(id: string) { const p = pools.get(id); if (!p) return; for (const 
 
 // ⚡ «Миттєвий звук» (a switch in «🔈 Звуки»): Web Audio starts with no delay at all, but on some iPhones it is
 // silent (it was for Юрій on 13.12) — so it is his choice, and the <audio> way stays the default.
-const FKEY = 'gok.sounds.fast';
-export function fast() { try { return localStorage.getItem(FKEY) === '1'; } catch { return false; } }
-export function setFast(on: boolean) { try { localStorage.setItem(FKEY, on ? '1' : '0'); } catch { /* ignore */ } if (on) { context(); rebuildAll(); } }
+// 15.12: on by default now — <audio> on iPhone always lags behind the touch (Юрій: «звук постійно відстає»). Web Audio was
+// silent for him because iPhone mutes it with the silent switch; a silent looping <audio> (below) lifts that.
+const FKEY = 'gok.sounds.fast2';
+export function fast() { try { return localStorage.getItem(FKEY) !== '0'; } catch { return true; } }
+export function setFast(on: boolean) { try { localStorage.setItem(FKEY, on ? '1' : '0'); } catch { /* ignore */ } if (on) { unlock(); rebuildAll(); } else sleepAudio(); }
 let ctx: AudioContext | null = null;
 let unlocked = false;
 const bufs = new Map<string, AudioBuffer>();
@@ -88,9 +90,26 @@ function decode(id: string, ab: ArrayBuffer) {
 }
 function unlock() {
   const c = context(); if (!c) return;
+  keepAlive();
   if (c.state !== 'running') c.resume().catch(() => {});
   if (!unlocked) { try { const n = c.createBufferSource(); n.buffer = c.createBuffer(1, 1, 22050); n.connect(c.destination); n.start(0); unlocked = true; } catch { /* ignore */ } }
 }
+// A silent sound looping in an <audio> while the app is on screen makes iPhone treat the page as «playback»: Web Audio then
+// sounds even with the silent switch on, and the audio hardware stays awake, so a touch is heard at once.
+let silent: HTMLAudioElement | null = null;
+function silentWav() {
+  const n = 4000, b = new ArrayBuffer(44 + n * 2), v = new DataView(b);
+  const w = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+}
+function keepAlive() {
+  if (!fast() || document.visibilityState !== 'visible') return;
+  if (!silent) { silent = new Audio(silentWav()); silent.loop = true; silent.setAttribute('playsinline', ''); }
+  if (silent.paused) silent.play().catch(() => { /* next touch tries again */ });
+}
+function sleepAudio() { try { silent?.pause(); } catch { /* ignore */ } }
 
 export function playId(id: string) {
   if (id === 'off' || !ALL.has(id) || volume() <= 0) return;
@@ -131,7 +150,8 @@ if (typeof window !== 'undefined') {
   warm();
   window.addEventListener('pointerdown', warm, { capture: true, passive: true });
   window.addEventListener('touchend', () => { if (fast()) unlock(); }, { capture: true, passive: true });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); else sleepAudio(); });
+  window.addEventListener('click', () => { if (fast()) unlock(); }, { capture: true, passive: true });
   window.addEventListener('pageshow', () => refresh());
 }
 
