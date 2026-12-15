@@ -9,6 +9,7 @@
 import { pool } from '../db.js';
 import { talko } from './talko.js';
 import * as OWN from './own.js';
+import * as BTG from './bankTelegram.js';
 
 type Json = Record<string, any>;
 const tokenOf = (r: Json) => r.confirmationToken ?? r.previewToken ?? null;
@@ -23,6 +24,15 @@ async function resolve(userId: string, table: 'own_accounts' | 'own_categories',
 }
 
 export async function addItem(userId: string, noteId: string, i: number, it: Json): Promise<string> {
+  // «запам'ятай»: {"type":"rule","account":"Приват","amount":"15","date":"2026-12-15","note":"Парковка","category":"Транспорт"}
+  if (it.type === 'rule') {
+    const acc = await resolve(userId, 'own_accounts', String(it.account ?? ''));
+    const cat = it.category ? await resolve(userId, 'own_categories', String(it.category), 'expense') : null;
+    const note = String(it.note ?? '').trim();
+    if (!note) throw new Error('немає коментаря');
+    const r = await BTG.learnNote(userId, { accountId: acc.id, amount: String(it.amount ?? ''), date: String(it.date ?? '').slice(0, 10), note, categoryId: cat?.id ?? null });
+    return `правило: отримувач «${r.merchant}» → «${note}»${cat ? ' · ' + cat.name : ''}; змінено записів: ${r.changed}`;
+  }
   const type = it.type === 'income' ? 'income' : it.type === 'expense' ? 'expense' : null;
   if (!type) throw new Error('type має бути expense або income');
   const amount = String(it.amount ?? '').replace(/\s/g, '').replace(',', '.');

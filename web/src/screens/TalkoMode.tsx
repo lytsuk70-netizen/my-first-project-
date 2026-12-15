@@ -167,12 +167,12 @@ export function TalkoShell() {
     return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', tick); };
   }, [loadAccounts, loadBank]);
   const bankOver: Ctx['bankOver'] = Object.fromEntries(bankRaw.filter((x) => x.talkoId).map((x) => [String(x.talkoId),
-    { categoryId: x.categoryId, comment: (/^(SurfCafe|МИЙ САМ|PLAY ресторан|Аналіз — OXFMED|Nebesnii Migdal Ozerna|Небесний мигдаль)$/.test(x.merchant ?? '') ? x.merchant : x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? '')) }]));
+    { categoryId: x.categoryId, comment: (x.fixedNote ? x.fixedNote : /^(SurfCafe|МИЙ САМ|PLAY ресторан|Аналіз — OXFMED|Nebesnii Migdal Ozerna|Небесний мигдаль)$/.test(x.merchant ?? '') ? x.merchant : x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? '')) }]));
   const bankLocal: TTx[] = bankRaw.filter((x) => !x.talkoId).map((x) => {
     const at = new Date(x.occurredAt);
     return { id: 'bank-' + x.id, type: x.type, amount: String(x.amount).replace(/\s/g, '').replace(',', '.'), currency: x.currency || 'UAH', accountId: x.accountId,
       categoryId: x.categoryId, categoryName: data.categories.find((c) => c.id === x.categoryId)?.name ?? null,
-      comment: (/^(SurfCafe|МИЙ САМ|PLAY ресторан|Аналіз — OXFMED|Nebesnii Migdal Ozerna|Небесний мигдаль)$/.test(x.merchant ?? '') ? x.merchant : x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? '')), counterparty: '', occurredAt: x.occurredAt,
+      comment: (x.fixedNote ? x.fixedNote : /^(SurfCafe|МИЙ САМ|PLAY ресторан|Аналіз — OXFMED|Nebesnii Migdal Ozerna|Небесний мигдаль)$/.test(x.merchant ?? '') ? x.merchant : x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? '')), counterparty: '', occurredAt: x.occurredAt,
       localDate: at.toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' }), time: at.toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' }) };
   });
   const pendingDeltas = [...outbox.flatMap(opDeltas), ...bankLocal.map((x): [string, number] => [x.accountId, (x.type === 'expense' ? -1 : 1) * Number(x.amount)])];

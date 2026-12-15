@@ -35,6 +35,11 @@ before(async () => {
   await pool.query("INSERT INTO own_accounts (user_id, id, name, currency) VALUES ($1,'mono','Моно','UAH')", [U]);
   await pool.query("INSERT INTO own_categories (user_id, id, name, type) VALUES ($1,'z','Zeekr','expense'), ($1,'k','Комунальні','expense')", [U]);
   await pool.query("INSERT INTO own_tx (user_id, id, type, amount, account_id, category_id, description, op_date) VALUES ($1,'tx_had','expense',820,'mono','k','Газ','2026-12-14')", [U]);
+  await pool.query("INSERT INTO own_categories (user_id, id, name, type) VALUES ($1,'tr','Транспорт','expense')", [U]);
+  await pool.query("INSERT INTO own_tx (user_id, id, type, amount, account_id, category_id, description, op_date) VALUES ($1,'tx_p1','expense',15,'mono','k','LUTSK PARKING (14:46)','2026-12-15'), ($1,'tx_p2','expense',20,'mono','k','LUTSK PARKING (09:00)','2026-12-10')", [U]);
+  await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at, type, amount, currency, merchant, account_id, category_id, status, talko_id) VALUES
+    ($1,'c',1,'x','2026-12-15T12:46:00Z','expense',15.00,'UAH','LUTSK PARKING','mono','k','saved','tx_p1'),
+    ($1,'c',2,'x','2026-12-10T07:00:00Z','expense',20.00,'UAH','LUTSK PARKING','mono','k','saved','tx_p2')`, [U]);
 });
 after(async () => { await pool.query('DELETE FROM users WHERE id = $1', [U]); await pool.end(); });
 
@@ -58,4 +63,15 @@ test('a note becomes app entries once; an existing one is not doubled', async ()
   await IN.poll(U);
   const again = await pool.query("SELECT count(*)::int AS n FROM own_tx WHERE user_id = $1 AND source = 'claude'", [U]);
   assert.equal(again.rows[0].n, 1);
+});
+
+test('«запам\'ятай»: the payee of a bank payment gets the comment and category, recorded ones too', async () => {
+  notes.set('n2', { entryId: 'n2', text: 'GOK-INBOX ' + JSON.stringify({ items: [{ type: 'rule', account: 'Моно', amount: '15', date: '2026-12-15', note: 'Парковка', category: 'Транспорт' }] }), version: 'v1' });
+  await IN.poll(U);
+  const res = [...notes.values()].find((n) => n.text.startsWith('GOK-RESULT n2'));
+  assert.match(res.text, /правило: отримувач «LUTSK PARKING» → «Парковка» · Транспорт; змінено записів: 2/);
+  const { rows } = await pool.query("SELECT description, category_id FROM own_tx WHERE user_id = $1 AND id LIKE 'tx_p%' ORDER BY id", [U]);
+  assert.deepEqual(rows, [{ description: 'Парковка', category_id: 'tr' }, { description: 'Парковка', category_id: 'tr' }]);
+  const n = await pool.query("SELECT note FROM payee_notes WHERE user_id = $1", [U]);
+  assert.equal(n.rows[0].note, 'Парковка');
 });

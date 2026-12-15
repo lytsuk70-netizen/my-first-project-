@@ -377,6 +377,8 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   const merchant0 = (pb ? pb[2] : (p.merchant || '')).replace(/\s+/g, ' ').trim();
   // long bank payee → the place's own name (+ kind of business), for every bank (Юрій, 14.12); fixed comments win
   const merchant = fixedNote(merchant0) ?? fixedNote(text) ?? shortPayee(merchant0, pb?.[1] ?? '');
+  const learned = (await pool.query('SELECT note FROM payee_notes WHERE user_id = $1 AND key = ANY($2) LIMIT 1', [userId, [keyOf(merchant), keyOf(merchant0)]])).rows[0]?.note as string | undefined;
+  const fixed = learned ?? fixedNote(merchant0) ?? fixedNote(text) ?? null;
   const type = p.type;
   let categoryId: string | null = null; let projectName: string | undefined;
   // payees where the category depends on what was bought: always ask (Юрій, 04.12.2026)
@@ -388,8 +390,8 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
       if (hit) { categoryId = cats.find((c: any) => c.type === type && same(c.name, hit[1]))?.id ?? cats.find((c: any) => c.type === type && same(c.name, 'Витрати ' + hit[1]))?.id ?? null; projectName = hit[2]; }
     }
   }
-  await pool.query('UPDATE bank_inbox SET type = $2, amount = $3, currency = $4, merchant = $5, account_id = $6, category_id = $7 WHERE id = $1',
-    [id, type, p.amount, currency, merchant, accountId, categoryId]);
+  await pool.query('UPDATE bank_inbox SET type = $2, amount = $3, currency = $4, merchant = $5, account_id = $6, category_id = $7, fixed_note = $8 WHERE id = $1',
+    [id, type, p.amount, currency, merchant, accountId, categoryId, fixed]);
   // money moved between Юрій's own accounts and already entered in the app as a transfer: not asked about (Юрій, 10.12)
   if (type && await transferCovers(userId, { type, accountId, amount: p.amount, at })) {
     await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = $1", [id]);
@@ -448,7 +450,7 @@ export async function save(userId: string, id: number, choice: { categoryId: str
 }
 
 function descOf(it: any) {
-  const fixed = fixedNote(String(it.merchant ?? ''));
+  const fixed = it.fixed_note || fixedNote(String(it.merchant ?? ''));
   if (fixed) return fixed;
   const at = kyivTime(new Date(it.occurred_at));
   return it.note ? `${it.note}${it.merchant ? ' — ' + it.merchant : ''} (${at})` : `${it.merchant ? it.merchant + ' ' : ''}(${at})`;
@@ -504,6 +506,33 @@ export function startArchiver() {
   setTimeout(() => { tick(); setInterval(tick, 15 * 60_000).unref(); }, 90_000).unref();
 }
 
+/** An edit made in the app (comment, category) is what the bank row shows from now on. */
+export async function followEdit(userId: string, txId: string, b: { description?: string; categoryId?: string }) {
+  const d = b.description == null ? null : b.description.replace(/\s*\(\d{1,2}:\d{2}\)\s*$/, '').trim();
+  await pool.query('UPDATE bank_inbox SET fixed_note = COALESCE($3, fixed_note), category_id = COALESCE($4, category_id) WHERE user_id = $1 AND talko_id = $2',
+    [userId, txId, d, b.categoryId ?? null]);
+}
+
+/** «Запам'ятай» (Юрій, 15.12): the payee of a recorded bank payment always gets this comment (and category); its recorded payments too. */
+export async function learnNote(userId: string, x: { accountId: string; amount: string; date: string; note: string; categoryId?: string | null }) {
+  const { rows } = await pool.query(`SELECT id, merchant FROM bank_inbox WHERE user_id = $1 AND account_id = $2 AND type = 'expense' AND status = 'saved'
+    AND floor(amount::numeric) = floor($3::numeric) AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = $4::date ORDER BY id DESC`, [userId, x.accountId, x.amount, x.date]);
+  if (!rows.length) throw new IntegrationError('платежу з банку з такою сумою й датою не знайшов', 404);
+  if (rows.length > 1 && new Set(rows.map((r) => keyOf(r.merchant ?? ''))).size > 1) throw new IntegrationError('таких платежів кілька від різних отримувачів', 409);
+  const merchant = String(rows[0].merchant ?? ''); const key = keyOf(merchant);
+  if (!key) throw new IntegrationError('у платежу немає назви отримувача', 409);
+  const note = x.note.replace(/\s+/g, ' ').trim().slice(0, 300);
+  await pool.query('INSERT INTO payee_notes (user_id, key, note) VALUES ($1,$2,$3) ON CONFLICT (user_id, key) DO UPDATE SET note = $3', [userId, key, note]);
+  if (x.categoryId) await pool.query(`INSERT INTO payee_rules (user_id, key, type, category_id) VALUES ($1,$2,'expense',$3) ON CONFLICT (user_id, key, type) DO UPDATE SET category_id = $3`, [userId, key, x.categoryId]);
+  const all = (await pool.query("SELECT id, merchant, talko_id FROM bank_inbox WHERE user_id = $1 AND type = 'expense'", [userId])).rows.filter((r) => keyOf(r.merchant ?? '') === key);
+  let n = 0;
+  for (const r of all) {
+    await pool.query('UPDATE bank_inbox SET fixed_note = $2, category_id = COALESCE($3, category_id) WHERE id = $1', [r.id, note, x.categoryId ?? null]);
+    if (r.talko_id) n += (await pool.query('UPDATE own_tx SET description = $3, category_id = COALESCE($4, category_id) WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL', [userId, String(r.talko_id), note, x.categoryId ?? null])).rowCount ?? 0;
+  }
+  return { merchant, changed: n };
+}
+
 /** Puts Юрій's comment in front of the recorded operation's description: what it was for first, then the payee and the bank's time. */
 async function addComment(userId: string, id: number, comment: string): Promise<string> {
   const { rows } = await pool.query("SELECT talko_id, amount, merchant, occurred_at FROM bank_inbox WHERE id = $1 AND user_id = $2 AND status = 'saved'", [id, userId]);
@@ -518,7 +547,7 @@ async function addComment(userId: string, id: number, comment: string): Promise<
 
 export async function inbox(userId: string) {
   const { rows } = await pool.query(`SELECT id, raw, type, amount, currency, merchant, occurred_at AS "occurredAt", account_id AS "accountId", category_id AS "categoryId", status, error,
-    talko_id AS "talkoId", note, archive_error AS "archiveError", archive_dirty AS "archiveDirty"
+    talko_id AS "talkoId", note, fixed_note AS "fixedNote", archive_error AS "archiveError", archive_dirty AS "archiveDirty"
     FROM bank_inbox WHERE user_id = $1 AND (status = 'pending' OR (status IN ('saved','dup') AND created_at > now() - interval '3 days')) ORDER BY occurred_at DESC LIMIT 100`, [userId]);
   return rows;
 }

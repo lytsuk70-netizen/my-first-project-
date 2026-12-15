@@ -462,6 +462,7 @@ export function createApp() {
     const b = z.object({ description: text(500).optional(), date: isoDate.optional(), categoryId: text(200).optional(), amount: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
       time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(), day: isoDate.optional() }).parse(req.body);
     const r = await TK.editTransaction(uid(req), String(req.params.id), b);
+    if (b.description != null || b.categoryId) await BTG.followEdit(uid(req), String(req.params.id), b).catch(() => { /* not a bank payment */ });
     // TALKO keeps only the day: the time lives in the app's own table
     if (b.time && (b.day || b.date)) {
       await pool.query(
