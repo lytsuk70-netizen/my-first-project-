@@ -23,6 +23,7 @@ export function choice(): Record<SoundEvent, string> {
 }
 export function setChoice(ev: SoundEvent, id: string) {
   try { localStorage.setItem(KEY, JSON.stringify({ ...choice(), [ev]: id })); } catch { /* ignore */ }
+  if (typeof window !== 'undefined' && id !== 'off') setTimeout(() => load(id), 0);
 }
 // Юрій 13.12: «Свуш» on deleting too (once, over an earlier pick)
 try { if (typeof localStorage !== 'undefined' && !localStorage.getItem('gok.sounds.del1')) { setChoice('delete', 'swoosh'); localStorage.setItem('gok.sounds.del1', '1'); } } catch { /* ignore */ }
@@ -30,20 +31,20 @@ try { if (typeof localStorage !== 'undefined' && !localStorage.getItem('gok.soun
 // Volume 0..1 (slider in «🔈 Звуки»), kept on the phone.
 const VKEY = 'gok.sounds.vol';
 export function volume(): number { const v = Number(localStorage.getItem(VKEY) ?? '0.8'); return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.8; }
-export function setVolume(v: number) { try { localStorage.setItem(VKEY, String(v)); } catch { /* ignore */ } rebuildAll(); }
+export function setVolume(v: number) { try { localStorage.setItem(VKEY, String(v)); } catch { /* ignore */ } for (const u of oneOff.values()) URL.revokeObjectURL(u); oneOff.clear(); rebuildAll(); }
 
 // Playback (14.12): iPhone only played the <audio> way for Юрій — Web Audio stayed silent twice. iOS ignores
 // <audio>.volume, so the volume is built into the sound itself: each WAV is scaled in memory and played from a blob URL.
 // A few ready copies per sound, started on the touch itself, keep it immediate and let fast typing click every time.
 const ALL = new Set(Object.values(OPTIONS).flat().map((o) => o.id));
-const POOL = 4;
+const POOL = 3;
 const raw = new Map<string, ArrayBuffer>();
 const loading = new Set<string>();
 const pools = new Map<string, { els: HTMLAudioElement[]; url: string; next: number }>();
 function load(id: string) {
   if (raw.has(id) || loading.has(id)) return;
   loading.add(id);
-  fetch('/snd/' + id + '.wav').then((r) => r.arrayBuffer()).then((ab) => { raw.set(id, ab); build(id); })
+  fetch('/snd/' + id + '.wav').then((r) => r.arrayBuffer()).then((ab) => { raw.set(id, ab); if (chosen().has(id)) build(id); })
     .catch(() => { /* the plain file is used meanwhile */ }).finally(() => loading.delete(id));
 }
 function build(id: string) {
@@ -62,7 +63,10 @@ function build(id: string) {
   }) });
   if (fast()) decode(id, copy.slice(0));
 }
-function rebuildAll() { bufs.clear(); for (const id of raw.keys()) build(id); }
+function rebuildAll() { bufs.clear(); for (const id of raw.keys()) if (chosen().has(id)) build(id); else drop(id); }
+/** Only the sounds in use keep ready players: iPhone allows few media players at once, and 80 of them made sounds late or silent (15.12). */
+function chosen() { return new Set(Object.values(choice()).filter((x) => x !== 'off')); }
+function drop(id: string) { const p = pools.get(id); if (!p) return; for (const a of p.els) { try { a.pause(); a.removeAttribute('src'); a.load(); } catch { /* ignore */ } } URL.revokeObjectURL(p.url); pools.delete(id); }
 
 // ⚡ «Миттєвий звук» (a switch in «🔈 Звуки»): Web Audio starts with no delay at all, but on some iPhones it is
 // silent (it was for Юрій on 13.12) — so it is his choice, and the <audio> way stays the default.
@@ -102,20 +106,33 @@ export function playId(id: string) {
       let a = p.els[p.next];
       for (let i = 0; i < p.els.length; i++) { const c = p.els[(p.next + i) % p.els.length]; if (c.paused || c.ended) { a = c; p.next = (p.next + i + 1) % p.els.length; break; } }
       if (!a.paused || a.currentTime > 0) { try { a.currentTime = 0; } catch { /* ignore */ } }
-      a.play().catch(() => { /* no sound is no harm */ });
+      // iPhone sometimes drops its players (after the app was in the background): a refused play rebuilds them
+      a.play().catch(() => { stale = true; });
       return;
     }
     load(id);
-    const a = new Audio('/snd/' + id + '.wav'); a.play().catch(() => {});
+    const once = new Audio(raw.has(id) ? oneOffUrl(id) : '/snd/' + id + '.wav'); once.play().catch(() => {});
   } catch { /* ignore */ }
 }
 export function play(ev: SoundEvent) { playId(choice()[ev]); }
-/** Loads every sound ahead (first touch and shortly after start). */
-function warm() { if (fast()) unlock(); for (const id of ALL) load(id); }
+const oneOff = new Map<string, string>();
+function oneOffUrl(id: string) {
+  let u = oneOff.get(id); if (u) return u;
+  const ab = raw.get(id)!.slice(0); const v = volume(); const pcm = new Int16Array(ab, 44, Math.floor((ab.byteLength - 44) / 2));
+  if (v < 0.999) for (let i = 0; i < pcm.length; i++) pcm[i] = Math.round(pcm[i] * v);
+  u = URL.createObjectURL(new Blob([ab], { type: 'audio/wav' })); oneOff.set(id, u); return u;
+}
+let stale = false;
+/** Fresh players for the sounds in use: at start, after a refused play, and every time the app comes back to the screen. */
+function refresh() { stale = false; for (const id of chosen()) { if (raw.has(id)) build(id); else load(id); } }
+/** Loads the sounds in use right away (from the phone's offline copy), not on the first touch. */
+function warm() { if (fast()) unlock(); if (stale) refresh(); for (const id of chosen()) load(id); }
 if (typeof window !== 'undefined') {
+  warm();
   window.addEventListener('pointerdown', warm, { capture: true, passive: true });
   window.addEventListener('touchend', () => { if (fast()) unlock(); }, { capture: true, passive: true });
-  window.setTimeout(warm, 1500);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh(); });
+  window.addEventListener('pageshow', () => refresh());
 }
 
 /** The phone's own number keyboard (exchange window, amount fields…): same key sounds as the app keypad (Юрій, 15.12). */
