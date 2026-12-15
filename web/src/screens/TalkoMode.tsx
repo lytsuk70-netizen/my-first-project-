@@ -1310,6 +1310,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   const [mode, setMode] = useState<null | 'account' | 'category' | 'amount' | 'date' | 'time'>(null);
   const [val, setVal] = useState('');
   const [note, setNote] = useState(() => cleanComment(tx.comment, tx.categoryName, accounts.find((a) => a.id === tx.accountId)?.name));
+  const [savedNote, setSavedNote] = useState<string | null>(null);
   const [files, setFiles] = useState<TFile[] | null>(null);
   const [uploading, setUploading] = useState(false);
   const [askDelete, setAskDelete] = useState(false);
@@ -1483,8 +1484,10 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   if (mode === 'category') return <ListPicker title="Стаття" value={tx.categoryId ?? ''} onClose={() => setMode(null)}
     items={catTree} onPick={(id) => { if (id !== tx.categoryId) edit({ categoryId: id }, { categoryName: categories.find((c) => c.id === id)?.name }); }} />;
   const comment = cleanComment(tx.comment, tx.categoryName, acc?.name);
-  const noteDirty = note.trim() !== comment.trim();
-  const saveNote = () => { if (noteDirty) { saveComment(note); toast('Коментар збережено'); } };
+  // the saved text is remembered here: the list may show it a moment later or with line breaks folded, and the ✓ must not stay (Юрій, 15.12)
+  const norm = (x: string) => x.replace(/\s+/g, ' ').trim();
+  const noteDirty = norm(note) !== norm(savedNote ?? comment);
+  const saveNote = () => { if (noteDirty) { saveComment(note); setSavedNote(note); noteRef.current?.blur(); toast('Коментар збережено'); } };
   const close = () => { saveNote(); onClose(); };
   const row =(label: string, value: React.ReactNode, onClick?: () => void) => (
     <button className="m-erow" onClick={onClick} disabled={!onClick}><span>{label}</span><span className="m-eval">{value} {onClick && '›'}</span></button>
@@ -1512,7 +1515,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
           </div>
           {noteDirty && (
             <div className="m-modal-btns">
-              <button onClick={() => setNote(comment)} aria-label="Скасувати зміни">✕</button>
+              <button onClick={() => setNote(savedNote ?? comment)} aria-label="Скасувати зміни">✕</button>
               <button className="ok" onClick={saveNote} aria-label="Зберегти коментар">✓</button>
             </div>
           )}
