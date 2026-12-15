@@ -233,8 +233,8 @@ async function catchUp(userId: string) {
 
 /** Payee → category from the user's rules (project «Гроші Окей»). */
 const RULES: Array<[RegExp, string, string?]> = [
-  [/кондитерськ|kaviarnia|doppio|jolly|hochu kavy|red moon|wog|surf\s*caf|play\s*(ресторан|restoran|restaurant)|(ресторан|restoran|restaurant)\s*play/i, 'Кафе-ресторан'],
-  [/таврія|tavria|атб|atb|metro|сільпо|silpo|сухофрукт|най-най|продмаркет|nebesn|migdal|myhdal/i, 'Харчі'],
+  [/кондитерськ|kaviarnia|doppio|jolly|hochu kavy|red moon|wog|surf\s*caf|nebesn|migdal|myhdal|небесн|play\s*(ресторан|restoran|restaurant)|(ресторан|restoran|restaurant)\s*play/i, 'Кафе-ресторан'],
+  [/таврія|tavria|атб|atb|metro|сільпо|silpo|сухофрукт|най-най|продмаркет/i, 'Харчі'],
   [/mastak|мастак|budmahazyn|novapay/i, 'Г-4/1'],
   [/аптек|apteka|сілмед|silmed|терми|мій лікар|oxfmed|inspira|діагностикум/i, "Здоров'я"],
   [/жасмін|zhasmin|щодня|shchodnia/i, 'Побутова хімія'],
@@ -248,7 +248,7 @@ const RULES: Array<[RegExp, string, string?]> = [
 /** Payees whose comment is always exactly this text, nothing else (Юрій, 14.12: SurfCafe → «SurfCafe»). */
 export const FIXED_NOTE: Array<[RegExp, string]> = [
   [/surf\s*caf/i, 'SurfCafe'],
-  [/nebesn|migdal|myhdal/i, 'Nebesnii Migdal Ozerna'],
+  [/nebesn|migdal|myhdal|небесн/i, 'Небесний мигдаль'],
   [/oxf\s*med/i, 'Аналіз — OXFMED'],
   [/мий\s*сам|myi\s*sam|mii\s*sam|miy\s*sam/i, 'МИЙ САМ'],
   [/play\s*(ресторан|restoran|restaurant|rest\b)|(ресторан|restoran|restaurant)\s*play/i, 'PLAY ресторан'],
