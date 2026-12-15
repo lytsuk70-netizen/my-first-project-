@@ -3,7 +3,7 @@
  * says it, the kind of business — like «PLAY ресторан». Fixed comments (FIXED_NOTE) still win over this.
  */
 const LEGAL = /^(тов|тзов|пп|фоп|прат|пат|ат|кп|дп|комунальне підприємство|приватне підприємство|товариство з обмеженою відповідальністю|llc|tov|fop|pp|ltd|inc|sp|ooo|ооо|ип)$/i;
-const NOISE = /^(ua|ukr|ukraine|україна|украина|kyiv|kiev|київ|киев|lviv|львів|odesa|одеса|dnipro|дніпро|kharkiv|харків|ivano-frankivsk|lutsk|луцьк|rivne|рівне|vinnytsia|вінниця|ternopil|тернопіль|zhytomyr|житомир|pos|terminal|shop|store|filial|філія|магазин|відділення)$/i;
+const NOISE = /^(m\.|м\.|khmelnytsk\w*|хмельницьк\w*|ua|ukr|ukraine|україна|украина|kyiv|kiev|київ|киев|lviv|львів|odesa|одеса|dnipro|дніпро|kharkiv|харків|ivano-frankivsk|lutsk|луцьк|rivne|рівне|vinnytsia|вінниця|ternopil|тернопіль|zhytomyr|житомир|pos|terminal|shop|store|filial|філія|магазин|відділення)$/i;
 const KIND: Array<[RegExp, string]> = [
   [/кафе|ресторан|restaurant|cafe|кав'ярн|кофейн|піцер|pizz|бар\b|паб\b/i, 'кафе'],
   [/аптек|pharm/i, 'аптека'],
@@ -21,7 +21,13 @@ export function kindOf(bankCategory: string, name: string): string | null {
 }
 
 export function shortPayee(raw: string, bankCategory = ''): string {
-  const s0 = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  // no city ever (Юрій, 15.12): «REDWHITE, m. Khmelnytsk» → «REDWHITE»
+  let s0 = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  for (let i = 0; i < 3; i++) s0 = s0
+    .replace(/[,;]?\s*(?:^|\s)(?:m|м|g|г|misto|місто|city)\.\s*[\p{L}'’ -]+$/iu, '')
+    .replace(/[,;]?\s+(?:kyiv|kiev|київ|lviv|львів|odesa|одеса|dnipro|дніпро|kharkiv|харків|lutsk|луцьк|rivne|рівне|khmelnytsk\w*|хмельницьк\w*|ternopil|тернопіль|vinnytsia|вінниця|zhytomyr|житомир|ukraine|україна|ua)$/iu, '')
+    .replace(/[,;\s]+$/, '').trim();
+  if (!s0) s0 = String(raw ?? '').trim();
   if (s0.length <= 24) return s0;
   // what sits in quotes is usually the brand: ТОВ «ОКСФОРД МЕДІКАЛ» → ОКСФОРД МЕДІКАЛ
   const q = s0.match(/[«"“„']([^»"”']{2,40})[»"”']/);
