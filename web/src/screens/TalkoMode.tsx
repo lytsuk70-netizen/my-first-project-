@@ -474,7 +474,8 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const pick = (id: string) => {
     if (id !== folder && folders.has(id) && categories.some((c) => c.parentId === id && shownCat(c))) { setAll(false); setFolder(id); return; }
     if (!hasAmount || busy) return; setAll(false);
-    if (longPressed.current) { longPressed.current = false; setOpen(id); return; }
+    // hold on a category: recorded the same way, then the usual «Редагування» screen opens for a comment, date… (Юрій 15.12: the old chip form looked foreign)
+    if (longPressed.current) { longPressed.current = false; const it = quickSave(id); if (it) setOpenTx(it); return; }
     void quickSave(id);
   };
   /** One tap on a category records the expense right away (the tap is the confirmation), like «Деньги ОК». */
@@ -487,8 +488,10 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
     const tmpId = 'tmp-' + SY.uid();
     const item: TTx = { id: tmpId, type, amount: n, currency: acc.currency, accountId, categoryName: cat, comment: '', counterparty: '', occurredAt: now.toISOString(), localDate: todayISO(), time: now.toTimeString().slice(0, 5) };
     const description = voiceComment.current; voiceComment.current = '';
+    const full: TTx = { ...item, comment: description, categoryId } as TTx;
     enqueue({ id: SY.uid(), kind: 'add', tmpId, at: now.toISOString(), tries: 0, body: { type, amount: n, accountId, categoryId, projectId: null, description, date: todayISO() }, item: { ...item, comment: description } });
     setSel(tmpId); setExpr(''); setFolder(null);
+    return full;
   }
   /** Voice: a full phrase («100 Приват кава») is saved at once; otherwise the amount and account are filled in and you tap the category. */
   function fromVoice(d: Draft): boolean {
