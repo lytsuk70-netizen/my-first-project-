@@ -117,3 +117,20 @@ if (typeof window !== 'undefined') {
   window.addEventListener('touchend', () => { if (fast()) unlock(); }, { capture: true, passive: true });
   window.setTimeout(warm, 1500);
 }
+
+/** The phone's own number keyboard (exchange window, amount fields…): same key sounds as the app keypad (Юрій, 15.12). */
+let typingHooked = false;
+export function hookTyping() {
+  if (typingHooked || typeof document === 'undefined') return;
+  typingHooked = true;
+  document.addEventListener('beforeinput', (e) => {
+    const t = e.target as HTMLElement | null;
+    if (!(t instanceof HTMLInputElement)) return;
+    const mode = (t.getAttribute('inputmode') || '').toLowerCase();
+    if (mode !== 'decimal' && mode !== 'numeric' && t.type !== 'number') return;
+    const ie = e as InputEvent;
+    if (ie.inputType.startsWith('delete')) play('backspace');
+    else if (/[,.]/.test(ie.data ?? '')) play('comma');
+    else if (ie.data) play('keys');
+  }, true);
+}

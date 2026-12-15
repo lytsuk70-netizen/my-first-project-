@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './styles.css';
 import './pullRefresh';
+import { hookTyping } from './sounds';
+hookTyping();
 // iOS shows :active (the press highlight) only when the page listens to touches
 document.addEventListener('touchstart', () => {}, { passive: true });
 
