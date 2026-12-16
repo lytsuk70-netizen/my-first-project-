@@ -128,7 +128,7 @@ export function renameLook(from: string, to: string) {
 }
 /** The colour a category is drawn in now (its own pick, else the built-in one). */
 export function lookColor(name: string, type?: 'income' | 'expense') { return getLook(name)?.c ?? pick(name, type)[1]; }
-export const PALETTE = [OLIVE, ORANGE, BLUE, MAGENTA, GREEN, PURPLE, TEAL, RED, '#d9b43a', '#5aa9a0', '#7a8a99', '#e07a5f'];
+export const PALETTE = [OLIVE, ORANGE, BLUE, MAGENTA, GREEN, PURPLE, TEAL, RED, '#d9b43a', '#5aa9a0', '#7a8a99', '#e07a5f', '#ffffff'];
 
 function PathGlyph({ w, h, d, color, size }: { w: number; h: number; d: string; color: string; size: number | string }) {
   return <svg viewBox={viewBoxOf(w, h, d)} width={size} height={size} fill={color} aria-hidden="true" style={{ display: 'block' }}><path d={d} /></svg>;
