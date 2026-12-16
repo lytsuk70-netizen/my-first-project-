@@ -5,6 +5,7 @@
  * Every minute the server takes such notes, writes the entries into the app's own books (at once on the phone), answers with
  * a «gok-result» note (what was saved, what was refused and why) and deletes the inbox note. The note id makes it idempotent;
  * an entry that looks already entered (same account, amount, day and type) is refused unless "force": true.
+ * Transfers: {"type":"transfer","from":"Моно","to":"Кредо","amount":"18932","date":"YYYY-MM-DD"} (same-day duplicate refused).
  */
 import { pool } from '../db.js';
 import { talko } from './talko.js';
@@ -32,6 +33,26 @@ export async function addItem(userId: string, noteId: string, i: number, it: Jso
     if (!note) throw new Error('немає коментаря');
     const r = await BTG.learnNote(userId, { accountId: acc.id, amount: String(it.amount ?? ''), date: String(it.date ?? '').slice(0, 10), note, categoryId: cat?.id ?? null });
     return `правило: отримувач «${r.merchant}» → «${note}»${cat ? ' · ' + cat.name : ''}; змінено записів: ${r.changed}`;
+  }
+  // a transfer between his own accounts: {"type":"transfer","from":"Моно","to":"Кредо","amount":"18932","date":"2026-12-16","amountTo"?: for FX, "description"?}
+  if (it.type === 'transfer') {
+    const amount = String(it.amount ?? '').replace(/\s/g, '').replace(',', '.');
+    if (!/^\d+(\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) throw new Error(`сума «${it.amount}» не число`);
+    const date = String(it.date ?? '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('дата має бути YYYY-MM-DD');
+    const from = await resolve(userId, 'own_accounts', String(it.from ?? ''));
+    const to = await resolve(userId, 'own_accounts', String(it.to ?? ''));
+    const amountTo = it.amountTo ? String(it.amountTo).replace(/\s/g, '').replace(',', '.') : undefined;
+    if (!it.force) {
+      const dup = await pool.query(`SELECT 1 FROM own_transfers WHERE user_id = $1 AND deleted_at IS NULL AND from_account_id = $2 AND to_account_id = $3 AND amount = $4::numeric AND op_date = $5::date
+        UNION ALL SELECT 1 FROM talko_transfer_log WHERE user_id = $1 AND pending_archive AND from_account_id = $2 AND to_account_id = $3 AND amount = $4::numeric AND op_date = $5::date`,
+        [userId, from.id, to.id, amount, date]).catch(() => ({ rows: [] as any[] }));
+      if (dup.rows.length) throw new Error(`схоже, переказ ${from.name} → ${to.name} ${amount} за ${date} вже є в застосунку — не записано`);
+    }
+    const desc = String(it.description ?? '').trim();
+    const r = await OWN.transfer(userId, { fromAccountId: from.id, toAccountId: to.id, amount, amountTo, description: desc, date }, 'claude');
+    if (r.status !== 'saved') throw new Error('переказ не записано');
+    return `записано переказ: ${from.name} → ${to.name} · ${amount} · ${date}`;
   }
   const type = it.type === 'income' ? 'income' : it.type === 'expense' ? 'expense' : null;
   if (!type) throw new Error('type має бути expense або income');

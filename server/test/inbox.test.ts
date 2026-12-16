@@ -27,7 +27,7 @@ TK.setTalkoFactory(async () => ({
 const U = '00000000-0000-4000-8000-00000000b22b';
 before(async () => {
   await migrate();
-  for (const t of ['own_tx', 'own_accounts', 'own_categories', 'own_mode']) await pool.query(`DELETE FROM ${t} WHERE user_id = $1`, [U]);
+  for (const t of ['own_tx', 'own_transfers', 'own_accounts', 'own_categories', 'own_mode']) await pool.query(`DELETE FROM ${t} WHERE user_id = $1`, [U]);
   await pool.query('DELETE FROM users WHERE id = $1', [U]);
   await pool.query("INSERT INTO users (id, email, password_hash) VALUES ($1, 'inbox@test', 'x')", [U]);
   await TK.configureTalko(U, 'http://localhost/talko', 'key-1234567890');
@@ -74,4 +74,17 @@ test('«запам\'ятай»: the payee of a bank payment gets the comment and
   assert.deepEqual(rows, [{ description: 'Парковка', category_id: 'tr' }, { description: 'Парковка', category_id: 'tr' }]);
   const n = await pool.query("SELECT note FROM payee_notes WHERE user_id = $1", [U]);
   assert.equal(n.rows[0].note, 'Парковка');
+});
+
+test('a transfer between own accounts is recorded once, never as an expense', async () => {
+  await pool.query("INSERT INTO own_accounts (user_id, id, name, currency) VALUES ($1,'kredo','Кредо','UAH')", [U]);
+  const items = [{ type: 'transfer', from: 'Моно', to: 'Кредо', amount: '18932', date: '2026-12-16' }];
+  notes.set('t1', { entryId: 't1', text: 'GOK-INBOX ' + JSON.stringify({ items }), version: 'v1' });
+  await IN.poll(U);
+  notes.set('t2', { entryId: 't2', text: 'GOK-INBOX ' + JSON.stringify({ items }), version: 'v1' });
+  await IN.poll(U);
+  const { rows } = await pool.query("SELECT from_account_id AS f, to_account_id AS t, amount::int AS a FROM own_transfers WHERE user_id = $1", [U]);
+  assert.deepEqual(rows, [{ f: 'mono', t: 'kredo', a: 18932 }]);
+  assert.match([...notes.values()].find((n) => n.text.startsWith('GOK-RESULT t1')).text, /записано переказ: Моно → Кредо/);
+  assert.match([...notes.values()].find((n) => n.text.startsWith('GOK-RESULT t2')).text, /ПОМИЛКА: схоже, переказ/);
 });
