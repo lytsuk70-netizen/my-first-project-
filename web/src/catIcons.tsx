@@ -170,10 +170,14 @@ export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?
 }
 
 /**
- * A photo made into a category icon on the phone (Юрій, 06.12): the background is taken away from the edges
- * inwards (pixels close to the border colour), the picture is trimmed to what is left and squared, 160 px PNG.
+ * A photo made into a category icon on the phone (Юрій, 06.12; 16.12 «фон не прибирає» on a real photo with sky and grass).
+ * The background is grown from the edges inwards, step by step to similar neighbours (so a sky gradient or a lawn goes
+ * as a whole, and it stops at the object's outline). A tap on the picture takes away one more patch; «Повернути» undoes.
+ * The result is trimmed to what is left and squared, 160 px PNG.
  */
-export async function iconFromPhoto(file: Blob, removeBg: boolean): Promise<string> {
+export interface PhotoWork { w: number; h: number; rgb: Uint8ClampedArray; soft: Float32Array; alpha: Uint8Array; history: Uint8Array[] }
+
+export async function loadPhotoWork(file: Blob): Promise<PhotoWork> {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
@@ -182,41 +186,84 @@ export async function iconFromPhoto(file: Blob, removeBg: boolean): Promise<stri
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const cx = cv.getContext('2d', { willReadFrequently: true })!;
     cx.drawImage(img, 0, 0, w, h);
-    const data = cx.getImageData(0, 0, w, h); const px = data.data;
-    if (removeBg) {
-      // background colour = average of the border
+    const rgb = cx.getImageData(0, 0, w, h).data;
+    // a slightly blurred copy decides what is «similar», so grass and leaves don't stop the growth with their texture
+    const soft = new Float32Array(w * h * 3);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       let r = 0, g = 0, b = 0, n = 0;
-      const add = (i: number) => { r += px[i]; g += px[i + 1]; b += px[i + 2]; n++; };
-      for (let x = 0; x < w; x++) { add(x * 4); add(((h - 1) * w + x) * 4); }
-      for (let y = 0; y < h; y++) { add(y * w * 4); add((y * w + w - 1) * 4); }
-      r /= n; g /= n; b /= n;
-      const near = (i: number) => { const dr = px[i] - r, dg = px[i + 1] - g, db = px[i + 2] - b; return dr * dr + dg * dg + db * db < 60 * 60; };
-      const seen = new Uint8Array(w * h); const stack: number[] = [];
-      const push = (p: number) => { if (!seen[p] && near(p * 4)) { seen[p] = 1; stack.push(p); } };
-      for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
-      for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
-      while (stack.length) {
-        const p = stack.pop()!; px[p * 4 + 3] = 0;
-        const x = p % w, y = (p - x) / w;
-        if (x > 0) push(p - 1); if (x < w - 1) push(p + 1); if (y > 0) push(p - w); if (y < h - 1) push(p + w);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        const i = (yy * w + xx) * 4; r += rgb[i]; g += rgb[i + 1]; b += rgb[i + 2]; n++;
       }
-      // soften the cut edge a little
-      for (let p = 0; p < w * h; p++) {
-        if (seen[p]) continue;
-        const x = p % w, y = (p - x) / w;
-        if ((x > 0 && seen[p - 1]) || (x < w - 1 && seen[p + 1]) || (y > 0 && seen[p - w]) || (y < h - 1 && seen[p + w])) px[p * 4 + 3] = Math.min(px[p * 4 + 3], 150);
-      }
-      cx.putImageData(data, 0, 0);
+      const o = (y * w + x) * 3; soft[o] = r / n; soft[o + 1] = g / n; soft[o + 2] = b / n;
     }
-    // trim to what is visible
-    let x0 = w, y0 = h, x1 = -1, y1 = -1;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-    if (x1 < 0) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
-    const bw = x1 - x0 + 1, bh = y1 - y0 + 1, side = Math.max(bw, bh);
-    const out = document.createElement('canvas'); const S = 160; out.width = S; out.height = S;
-    const ox = out.getContext('2d')!; ox.imageSmoothingQuality = 'high';
-    const k = (S * 0.94) / side;
-    ox.drawImage(cv, x0, y0, bw, bh, (S - bw * k) / 2, (S - bh * k) / 2, bw * k, bh * k);
-    return out.toDataURL('image/png');
+    const alpha = new Uint8Array(w * h).fill(255);
+    for (let p = 0; p < w * h; p++) alpha[p] = rgb[p * 4 + 3];
+    return { w, h, rgb, soft, alpha, history: [] };
   } finally { URL.revokeObjectURL(url); }
+}
+
+function grow(pw: PhotoWork, seeds: number[], step: number, spread: number) {
+  const { w, h, soft, alpha } = pw;
+  const d2 = (a: number, b: number) => { const x = soft[a * 3] - soft[b * 3], y = soft[a * 3 + 1] - soft[b * 3 + 1], z = soft[a * 3 + 2] - soft[b * 3 + 2]; return x * x + y * y + z * z; };
+  const seen = new Uint8Array(w * h); const origin = new Int32Array(w * h); const stack: number[] = [];
+  for (const s of seeds) if (!seen[s]) { seen[s] = 1; origin[s] = s; stack.push(s); }
+  const S2 = step * step, P2 = spread * spread;
+  while (stack.length) {
+    const p = stack.pop()!; alpha[p] = 0;
+    const x = p % w, y = (p - x) / w;
+    const next = [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1];
+    for (const q of next) {
+      if (q < 0 || seen[q] || alpha[q] === 0) continue;
+      if (d2(p, q) < S2 && d2(origin[p], q) < P2) { seen[q] = 1; origin[q] = origin[p]; stack.push(q); }
+    }
+  }
+}
+export function autoBackground(pw: PhotoWork) {
+  pw.history.push(pw.alpha.slice());
+  const { w, h } = pw; const seeds: number[] = [];
+  for (let x = 0; x < w; x++) seeds.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) seeds.push(y * w, y * w + w - 1);
+  grow(pw, seeds, 11, 70);
+}
+/** A tap at (fx, fy) — fractions of the picture's width and height — takes away the patch there. */
+export function eraseAt(pw: PhotoWork, fx: number, fy: number) {
+  const x = Math.max(0, Math.min(pw.w - 1, Math.round(fx * pw.w))), y = Math.max(0, Math.min(pw.h - 1, Math.round(fy * pw.h)));
+  pw.history.push(pw.alpha.slice());
+  grow(pw, [y * pw.w + x], 16, 80);
+}
+export function undoPhoto(pw: PhotoWork) { const a = pw.history.pop(); if (a) pw.alpha.set(a); }
+export function resetPhoto(pw: PhotoWork) { const a = pw.history[0]; if (a) { pw.alpha.set(a); pw.history = []; } }
+
+function canvasOf(pw: PhotoWork) {
+  const { w, h, rgb, alpha } = pw;
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const cx = cv.getContext('2d')!; const im = cx.createImageData(w, h); const px = im.data;
+  for (let p = 0; p < w * h; p++) {
+    px[p * 4] = rgb[p * 4]; px[p * 4 + 1] = rgb[p * 4 + 1]; px[p * 4 + 2] = rgb[p * 4 + 2];
+    let a = alpha[p];
+    // soften the cut edge a little
+    if (a) { const x = p % w, y = (p - x) / w; if ((x > 0 && !alpha[p - 1]) || (x < w - 1 && !alpha[p + 1]) || (y > 0 && !alpha[p - w]) || (y < h - 1 && !alpha[p + w])) a = Math.min(a, 150); }
+    px[p * 4 + 3] = a;
+  }
+  cx.putImageData(im, 0, 0);
+  return cv;
+}
+/** The whole picture as it is now (for tapping on it). */
+export function photoPreview(pw: PhotoWork) { return canvasOf(pw).toDataURL('image/png'); }
+/** The finished icon: trimmed to what is left and squared, 160 px PNG. */
+export function photoIcon(pw: PhotoWork) {
+  const { w, h, alpha } = pw; const cv = canvasOf(pw);
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (alpha[y * w + x] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) { x0 = 0; y0 = 0; x1 = w - 1; y1 = h - 1; }
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1, side = Math.max(bw, bh);
+  const out = document.createElement('canvas'); const S = 160; out.width = S; out.height = S;
+  const ox = out.getContext('2d')!; ox.imageSmoothingQuality = 'high';
+  const k = (S * 0.94) / side;
+  ox.drawImage(cv, x0, y0, bw, bh, (S - bw * k) / 2, (S - bh * k) / 2, bw * k, bh * k);
+  return out.toDataURL('image/png');
+}
+export async function iconFromPhoto(file: Blob, removeBg: boolean): Promise<string> {
+  const pw = await loadPhotoWork(file); if (removeBg) autoBackground(pw); return photoIcon(pw);
 }

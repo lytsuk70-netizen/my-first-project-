@@ -527,3 +527,6 @@ html, body, .app { overflow-x: clip; overscroll-behavior-x: none; }
 .item .m-2l .m-l2 .amt small { margin-top: 0; }
 /* operation rows: expense account name + amount in the selected-account tile colour */
 .item .m-2l .amt.c-expense { color: var(--tone, var(--expense)); }
+/* own photo → icon: the picture to tap on (checkerboard shows what is already gone) */
+.m-photowork { display: block; max-width: 100%; max-height: 42vh; margin: 0 auto; border-radius: 8px; touch-action: manipulation;
+  background: repeating-conic-gradient(#3a3a3c 0% 25%, #2c2c2e 0% 50%) 50% / 16px 16px; }
