@@ -319,7 +319,8 @@ export async function report(userId: string, from: string, to: string) {
     const byDay = new Map<string, bigint>();
     for (const t of list) {
       if (t.amountBase === null) { missing++; continue; }
-      const v = cents(t.amountBase);
+      // whole hryvnias per operation, as the lists show them and «Деньги ОК» adds them up (16.12)
+      const v = (cents(t.amountBase) / 100n) * 100n;
       total += v;
       const k = t.categoryId ?? '—';
       const g = byCat.get(k) ?? { name: t.categoryName ?? '—', total: 0n, count: 0 };

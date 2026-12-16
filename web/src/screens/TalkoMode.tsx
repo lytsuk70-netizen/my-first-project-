@@ -367,9 +367,11 @@ function applyEdit(x: TTx, o: Extract<Op, { kind: 'edit' }>): TTx {
 }
 /** YYYY-MM-DD of today + offset days, in the phone's time zone. */
 function isoDay(offset = 0) { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+/** Day/period totals = the sum of the whole hryvnias shown on each row, like «Деньги ОК» (16.12: 2 410 vs 2 409). */
+const whole = (a: string | number) => Math.trunc(Number(a));
 function sumByCurrency(list: TTx[]) {
   const m: Record<string, number> = {};
-  for (const x of list) m[x.currency] = Math.round(((m[x.currency] ?? 0) + Number(x.amount)) * 100) / 100;
+  for (const x of list) m[x.currency] = (m[x.currency] ?? 0) + whole(x.amount);
   return Object.entries(m).map(([c, v]) => money(v.toFixed(2), c)).join(' + ');
 }
 
@@ -469,7 +471,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const cats = mainCategories(categories, type).filter((c) => !c.parentId || !folders.has(c.parentId) || !mainCategories(categories, type).some((m) => m.id === c.parentId));
   const folderName = folder ? categories.find((c) => c.id === folder)?.name : null;
   const folderKids = folder ? categories.filter((c) => c.parentId === folder && shownCat(c)) : [];
-  const todayTotal = items.filter((x) => x.localDate === todayISO()).reduce((s: Record<string, number>, x: TTx) => ({ ...s, [x.currency]: Math.round(((s[x.currency] ?? 0) + Number(x.amount)) * 100) / 100 }), {});
+  const todayTotal = items.filter((x) => x.localDate === todayISO()).reduce((s: Record<string, number>, x: TTx) => ({ ...s, [x.currency]: (s[x.currency] ?? 0) + whole(x.amount) }), {});
   const totalTxt = Object.entries(todayTotal).map(([c, v]) => money((v as number).toFixed(2), c)).join(' + ') || money('0', 'UAH');
   const pick = (id: string) => {
     if (id !== folder && folders.has(id) && categories.some((c) => c.parentId === id && shownCat(c))) { setAll(false); setFolder(id); return; }

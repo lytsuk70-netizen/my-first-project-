@@ -96,8 +96,8 @@ test('reads: accounts with exact decimals, all pages of operations newest first,
   assert.equal(t.items.length, 250); // two pages merged
   assert.ok(t.items[0].occurredAt >= t.items[249].occurredAt);
   const r = await ok('GET', '/talko/report?from=2026-11-01&to=2026-11-30');
-  assert.equal(r.expense.total, '2272.50'); // 225 × 10.10 exactly
-  assert.equal(r.income.total, '252.50');
+  assert.equal(r.expense.total, '2250.00'); // 225 × 10 whole hryvnias, kopecks of each row dropped like «Деньги ОК»
+  assert.equal(r.income.total, '250.00');
   assert.equal(r.expense.byCategory[0].name, 'Продукти');
 });
 
