@@ -29,6 +29,8 @@ html, body, button, a, input, select, textarea, label, [role=button] { touch-act
 button:active, [role=button]:active { opacity: .75; }
 body { min-height: 100dvh; font-size: 15px; line-height: 1.35; -webkit-tap-highlight-color: transparent; }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* iPhone zooms the page in (and it slides sideways) when a field under 16px gets focus (Юрій's video 16.12) */
+input, select, textarea { font-size: max(16px, 1em); }
 button { cursor: pointer; }
 a { color: var(--accent); }
 .num { font-variant-numeric: tabular-nums; }

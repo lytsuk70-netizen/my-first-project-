@@ -1674,14 +1674,16 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   const [pick, setPick] = useState<null | 'period' | 'account' | 'category'>(null);
   const [openTx, setOpenTx] = useState<TTx | null>(null);
   useEffect(() => { const h = setTimeout(() => setQuery(q.trim()), 400); return () => clearTimeout(h); }, [q]);
-  const [from, to] = periodRange(period);
+  // a search looks through the whole history, not only the chosen month/year (16.12: «Самчики» in «2025 рік» found nothing)
+  const [pFrom, pTo] = periodRange(period);
+  const from = query ? '0000-01-01' : pFrom, to = query ? '9999-12-31' : pTo;
   const key = `gok.hist.${type}.${from}.${to}.${accountId}.${categoryId}.${query}`;
   const [items, setItems] = useState<TTx[] | null>(() => readCache<TTx[] | null>(key, null));
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     let alive = true;
     setItems(readCache<TTx[] | null>(key, null)); setLoading(true);
-    get('/talko/transactions' + qs({ from, to, type, accountId: accountId || undefined, categoryId: categoryId || undefined, q: query || undefined }))
+    get('/talko/transactions' + qs({ from: query ? undefined : from, to: query ? undefined : to, type, accountId: accountId || undefined, categoryId: categoryId || undefined, q: query || undefined }))
       .then((r) => { if (!alive) return; setItems(r.items ?? []); writeCache(key, r.items ?? []); })
       .catch(() => { /* offline: keep the cached list */ })
       .finally(() => alive && setLoading(false));
@@ -1695,7 +1697,7 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   const catNames = cat ? new Set([cat.name, ...categories.filter((c) => c.parentId === cat.id).map((c) => c.name)]) : null;
   const local = [...outbox.flatMap((o) => o.kind === 'add' ? [{ ...o.item, id: o.tmpId }] : []), ...SY.unconfirmed()]
     .filter((x) => x.type === type && x.localDate >= from && x.localDate <= to && (!accountId || x.accountId === accountId) && (!catNames || catNames.has(x.categoryName ?? ''))
-      && (!query || (x.comment ?? '').toLowerCase().includes(query.toLowerCase())));
+      && (!query || `${x.comment ?? ''} ${x.categoryName ?? ''}`.toLowerCase().includes(query.toLowerCase())));
   const shown = [...local, ...(items ?? [])].filter((x, i, a) => !deleting.has(x.id) && a.findIndex((y) => y.id === x.id) === i)
     .map((x) => edits.filter((o) => o.txId === x.id).reduce((a, o) => applyEdit(a, o), x))
     .sort((a, b) => String(b.localDate).localeCompare(String(a.localDate)) || String(b.time ?? '').localeCompare(String(a.time ?? '')));
@@ -1729,13 +1731,13 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
       {/* the filters scroll away with the list (Юрій, 07.12: hiding them on scroll resized the list and it jerked) */}
       <div className="m-histbody">
         <div className="m-histtop">
-        <button className="m-accrow" onClick={() => setPick('period')}><span>{periodName(period)}</span><span>›</span></button>
+        <button className="m-accrow" onClick={() => setPick('period')}><span>{query ? 'Уся історія (пошук)' : periodName(period)}</span><span>›</span></button>
         <div className="m-histfilters">
           <button className="m-accrow" onClick={() => setPick('account')}><span className="ellipsis">{acc?.name ?? 'Усі рахунки'}</span><span className="num c-balance">{acc ? money(acc.balance, acc.currency) : ''} ›</span></button>
           <button className="m-accrow" onClick={() => setPick('category')}><span className="ellipsis">{cat?.name ?? 'Усі статті'}</span><span>›</span></button>
         </div>
         </div>
-        <div className="m-day m-histsum">{type === 'expense' ? 'Витрачено' : 'Отримано'} за період: <b className="num">{total}</b>{loading && ' · оновлюю…'}</div>
+        <div className="m-day m-histsum">{type === 'expense' ? 'Витрачено' : 'Отримано'} {query ? 'за весь час' : 'за період'}: <b className="num">{total}</b>{loading && ' · оновлюю…'}</div>
         {items === null && loading ? <div className="empty">Завантаження…</div> : (
           <TxList items={shown} onSelect={(id) => { const it = shown.find((x) => x.id === id); if (it) setOpenTx(it); }}
             onDelete={async (i) => { enqueue({ id: SY.uid(), kind: 'delete', txId: i.id, at: new Date().toISOString(), tries: 0, item: i }); }} />
