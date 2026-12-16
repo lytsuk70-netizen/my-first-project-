@@ -109,7 +109,7 @@ export async function projects(userId: string) {
   return rows;
 }
 
-export interface TxQuery { from?: string; to?: string; type?: 'income' | 'expense'; accountId?: string; categoryId?: string; projectId?: string; q?: string; max?: number }
+export interface TxQuery { from?: string; to?: string; type?: 'income' | 'expense'; accountId?: string; categoryId?: string; projectId?: string; q?: string; max?: number; /** also the old BAS history rows that move no money (Drive copies) */ withHistory?: boolean }
 
 export async function transactions(userId: string, q: TxQuery) {
   const max = Math.min(q.max ?? 1500, 5000);
@@ -118,11 +118,11 @@ export async function transactions(userId: string, q: TxQuery) {
       t.description, t.counterparty, to_char(t.op_date, 'YYYY-MM-DD') AS d, t.source
     FROM own_tx t JOIN own_accounts a ON a.user_id = t.user_id AND a.id = t.account_id AND NOT a.hidden
     LEFT JOIN own_categories c ON c.user_id = t.user_id AND c.id = t.category_id
-    WHERE t.user_id = $1 AND t.deleted_at IS NULL AND ($2::date IS NULL OR t.op_date >= $2) AND ($3::date IS NULL OR t.op_date <= $3)
+    WHERE t.user_id = $1 AND t.deleted_at IS NULL AND ($10::boolean OR NOT t.no_cash) AND ($2::date IS NULL OR t.op_date >= $2) AND ($3::date IS NULL OR t.op_date <= $3)
       AND ($4::text IS NULL OR t.type = $4) AND ($5::text IS NULL OR t.account_id = $5) AND ($6::text IS NULL OR t.category_id = $6) AND ($7::text IS NULL OR t.project_id = $7)
       AND ($8::text IS NULL OR t.description ILIKE '%' || $8 || '%' OR t.counterparty ILIKE '%' || $8 || '%' OR c.name ILIKE '%' || $8 || '%')
     ORDER BY t.op_date DESC, t.created_at DESC, t.id DESC LIMIT $9`,
-  [userId, q.from ?? null, q.to ?? null, q.type ?? null, q.accountId ?? null, q.categoryId ?? null, q.projectId ?? null, q.q || null, max + 1]);
+  [userId, q.from ?? null, q.to ?? null, q.type ?? null, q.accountId ?? null, q.categoryId ?? null, q.projectId ?? null, q.q || null, max + 1, !!q.withHistory]);
   const complete = rows.length <= max;
   return {
     complete,

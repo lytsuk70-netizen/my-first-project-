@@ -263,7 +263,7 @@ export async function projects(userId: string) {
   return (r.projects ?? r.items ?? []).map((p: Json) => ({ id: p.id, name: p.name ?? p.title }));
 }
 
-export interface TxQuery { from?: string; to?: string; type?: 'income' | 'expense'; accountId?: string; categoryId?: string; projectId?: string; q?: string; max?: number }
+export interface TxQuery { from?: string; to?: string; type?: 'income' | 'expense'; accountId?: string; categoryId?: string; projectId?: string; q?: string; max?: number; /** also the old BAS history rows that move no money (Drive copies) */ withHistory?: boolean }
 
 /** Time of the payment written in the comment, e.g. «Кондитерська (12:11)» (from a bank screenshot). */
 export function timeFromText(text: string): string | null {
