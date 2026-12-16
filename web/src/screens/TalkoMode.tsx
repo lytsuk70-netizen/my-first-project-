@@ -312,8 +312,8 @@ function TxSheet({ type, amount, accountId, categoryId, comment, onClose, title 
 // ---------- expense / income entry ----------
 
 /** Category icon in the «Деньги ОК» style (flat coloured glyph); inside text it takes the text's size. */
-function CatEmoji({ name, type, folder, size = '1em' }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
-  return <CatIcon name={name} type={type} folder={folder} size={size} />;
+function CatEmoji({ name, type, folder, size = '1em', color }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string; color?: string }) {
+  return <CatIcon name={name} type={type} folder={folder} size={size} color={color} />;
 }
 /** Categories kept in TALKO but not shown as buttons (not in Юрій's list). */
 const HIDDEN_CATS = new Set(['відрядження']);
@@ -2137,7 +2137,7 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
     ? <img src={icon.img} alt="" width={30} height={30} style={{ objectFit: 'contain' }} />
     : icon
     ? <svg viewBox={viewBoxOf(icon.w!, icon.h!, icon.d!)} width={26} height={26} fill={curColor}><path d={icon.d} /></svg>
-    : cat ? <span style={{ display: 'inline-block', width: 30, height: 30 }}><CatEmoji name={cat.name} type={type} folder={isFolder} size={30} /></span>
+    : cat ? <span style={{ display: 'inline-block', width: 30, height: 30 }}><CatEmoji name={cat.name} type={type} folder={isFolder} size={30} color={color ?? undefined} /></span>
     : <svg viewBox={`0 0 ${STAR.w} ${STAR.h}`} width={26} height={26} fill={curColor}><path d={STAR.d} /></svg>;
   return (
     <div className="m-hist m-catform">

@@ -12,6 +12,7 @@ import {
   faStar,
 } from '@fortawesome/free-solid-svg-icons';
 import type { IconDefinition } from '@fortawesome/free-solid-svg-icons';
+import { useEffect, useState } from 'react';
 
 // the colours of «Деньги ОК»
 const OLIVE = '#b8bd4b', ORANGE = '#c27d3e', BLUE = '#4a72b8', MAGENTA = '#a3437f', GREEN = '#6fb04b', PURPLE = '#8e45b5', TEAL = '#3f93b5', RED = '#b8475e';
@@ -130,12 +131,61 @@ export function renameLook(from: string, to: string) {
 export function lookColor(name: string, type?: 'income' | 'expense') { return getLook(name)?.c ?? pick(name, type)[1]; }
 export const PALETTE = [OLIVE, ORANGE, BLUE, MAGENTA, GREEN, PURPLE, TEAL, RED, '#d9b43a', '#5aa9a0', '#7a8a99', '#e07a5f', '#ffffff'];
 
+/**
+ * A «Деньги ОК» picture (/cat/do-*.png, one flat colour) redrawn in the colour Юрій picked (16.12: «Колір не змінився»).
+ * Coloured pixels take the new colour, keeping their transparency; white/grey parts (a folder's inner glyph) stay.
+ */
+const tintCache = new Map<string, string>();
+function tintKey(src: string, color: string) { return src + '|' + color.toLowerCase(); }
+function tintPicture(src: string, color: string): Promise<string> {
+  const key = tintKey(src, color);
+  const done = tintCache.get(key);
+  if (done) return Promise.resolve(done);
+  return new Promise((resolve) => {
+    const im = new Image();
+    im.onload = () => {
+      const cv = document.createElement('canvas');
+      cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+      const g = cv.getContext('2d');
+      if (!g) return resolve(src);
+      g.drawImage(im, 0, 0);
+      const data = g.getImageData(0, 0, cv.width, cv.height);
+      const px = data.data;
+      const hex = color.replace('#', '');
+      const tr = parseInt(hex.slice(0, 2), 16), tg = parseInt(hex.slice(2, 4), 16), tb = parseInt(hex.slice(4, 6), 16);
+      const white = tr > 235 && tg > 235 && tb > 235;
+      for (let i = 0; i < px.length; i += 4) {
+        if (px[i + 3] === 0) continue;
+        const r = px[i], gg = px[i + 1], b = px[i + 2];
+        const chroma = Math.max(r, gg, b) - Math.min(r, gg, b);
+        if (chroma > 30 || (px[i + 3] < 128 && r < 150)) { px[i] = tr; px[i + 1] = tg; px[i + 2] = tb; }
+        // a white glyph inside a folder would vanish in a white folder: draw it dark then
+        else if (white && r > 200) { px[i] = 40; px[i + 1] = 40; px[i + 2] = 44; }
+      }
+      g.putImageData(data, 0, 0);
+      const url = cv.toDataURL('image/png');
+      tintCache.set(key, url);
+      resolve(url);
+    };
+    im.onerror = () => resolve(src);
+    im.src = src;
+  });
+}
+function TintImg({ src, color, size, scale }: { src: string; color: string; size: number | string; scale?: number }) {
+  const [url, setUrl] = useState(() => tintCache.get(tintKey(src, color)) ?? '');
+  useEffect(() => { let live = true; tintPicture(src, color).then((u) => { if (live) setUrl(u); }); return () => { live = false; }; }, [src, color]);
+  return url
+    ? <img src={url} alt="" width={size} height={size} style={{ display: 'block', objectFit: 'contain', width: size, height: size, transform: scale ? `scale(${scale})` : undefined }} />
+    : <span style={{ display: 'block', width: size, height: size }} />;
+}
+
 function PathGlyph({ w, h, d, color, size }: { w: number; h: number; d: string; color: string; size: number | string }) {
   return <svg viewBox={viewBoxOf(w, h, d)} width={size} height={size} fill={color} aria-hidden="true" style={{ display: 'block' }}><path d={d} /></svg>;
 }
 
-export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string }) {
-  const look = getLook(name);
+export function CatIcon({ name, type, folder, size = 40, color: colorOver }: { name: string; type?: 'income' | 'expense'; folder?: boolean; size?: number | string; color?: string }) {
+  const look0 = getLook(name);
+  const look = colorOver ? { ...look0, c: colorOver } : look0;
   if (look?.img) return <img src={look.img} alt="" width={size} height={size} style={{ display: 'block', objectFit: 'contain', width: size, height: size }} />;
   if (look?.d && look.w && look.h) {
     const color = look.c ?? TEAL;
@@ -153,6 +203,7 @@ export function CatIcon({ name, type, folder, size = 40 }: { name: string; type?
   }
   const img0 = IMAGES[norm(name)];
   const img = img0 && !(type === 'income' && img0.startsWith('/cat/do-')) ? img0 : undefined;
+  if (img && img.startsWith('/cat/do-') && look?.c) return <TintImg src={img} color={look.c} size={size} scale={IMG_SCALE[img]} />;
   if (img) return <img src={img} alt="" width={size} height={size} style={{ display: 'block', objectFit: 'contain', width: size, height: size, transform: IMG_SCALE[img] ? `scale(${IMG_SCALE[img]})` : undefined }} />;
   const [icon, base] = pick(name, type);
   const color = look?.c ?? base;
