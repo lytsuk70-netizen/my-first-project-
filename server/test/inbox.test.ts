@@ -88,3 +88,11 @@ test('a transfer between own accounts is recorded once, never as an expense', as
   assert.match([...notes.values()].find((n) => n.text.startsWith('GOK-RESULT t1')).text, /записано переказ: Моно → Кредо/);
   assert.match([...notes.values()].find((n) => n.text.startsWith('GOK-RESULT t2')).text, /ПОМИЛКА: схоже, переказ/);
 });
+
+test('edit: one recorded operation gets another category', async () => {
+  await pool.query("INSERT INTO own_categories (user_id, id, name, type) VALUES ($1,'kran','Кран-1 УБПР','expense')", [U]);
+  notes.set('e1', { entryId: 'e1', text: 'GOK-INBOX ' + JSON.stringify({ items: [{ type: 'edit', account: 'Моно', amount: '15', date: '2026-12-15', match: 'парковка', category: 'Кран-1 УБПР' }] }), version: 'v1' });
+  await IN.poll(U);
+  assert.equal((await pool.query("SELECT category_id FROM own_tx WHERE user_id = $1 AND id = 'tx_p1'", [U])).rows[0].category_id, 'kran');
+  assert.equal((await pool.query("SELECT category_id FROM bank_inbox WHERE user_id = $1 AND talko_id = 'tx_p1'", [U])).rows[0].category_id, 'kran');
+});

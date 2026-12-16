@@ -34,6 +34,21 @@ export async function addItem(userId: string, noteId: string, i: number, it: Jso
     const r = await BTG.learnNote(userId, { accountId: acc.id, amount: String(it.amount ?? ''), date: String(it.date ?? '').slice(0, 10), note, categoryId: cat?.id ?? null });
     return `правило: отримувач «${r.merchant}» → «${note}»${cat ? ' · ' + cat.name : ''}; змінено записів: ${r.changed}`;
   }
+  // fix one recorded operation: {"type":"edit","account":"Приват","amount":"180","date":"2026-12-16","match":"Юзикова","category":"Кран-1 УБПР","description"?:"…"}
+  if (it.type === 'edit') {
+    const acc = await resolve(userId, 'own_accounts', String(it.account ?? ''));
+    const kind = it.kind === 'income' ? 'income' : 'expense';
+    const cat = it.category ? await resolve(userId, 'own_categories', String(it.category), kind) : null;
+    const date = String(it.date ?? '').slice(0, 10);
+    const { rows } = await pool.query(`SELECT id, description FROM own_tx WHERE user_id = $1 AND deleted_at IS NULL AND account_id = $2 AND type = $3
+      AND floor(amount) = floor($4::numeric) AND op_date = $5::date AND ($6::text IS NULL OR description ILIKE '%' || $6 || '%')`,
+      [userId, acc.id, kind, String(it.amount ?? '').replace(',', '.'), date, it.match ? String(it.match) : null]);
+    if (rows.length !== 1) throw new Error(rows.length ? `таких записів ${rows.length} — уточніть` : 'такого запису не знайшов');
+    const description = it.description != null ? String(it.description) : undefined;
+    await OWN.editTransaction(userId, rows[0].id, { categoryId: cat?.id, description });
+    await BTG.followEdit(userId, rows[0].id, { categoryId: cat?.id, description });
+    return `змінено: ${acc.name} ${it.amount} «${rows[0].description}»${cat ? ' → ' + cat.name : ''}${description != null ? ' · коментар «' + description + '»' : ''}`;
+  }
   // a transfer between his own accounts: {"type":"transfer","from":"Моно","to":"Кредо","amount":"18932","date":"2026-12-16","amountTo"?: for FX, "description"?}
   if (it.type === 'transfer') {
     const amount = String(it.amount ?? '').replace(/\s/g, '').replace(',', '.');
