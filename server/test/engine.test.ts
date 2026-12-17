@@ -63,3 +63,44 @@ test('voice: category names with digits do not eat the sum (Г-4/1 500 → 500 o
     assert.equal(r.draft.amount, a, t); assert.equal(r.draft.categoryId, c, t);
   }
 });
+
+test('voice: «4 дроб 1» without the letter, «mon Bank», «стаття» left out of the comment', async () => {
+  const { interpret } = await import('../src/engine/commands.ts');
+  const accs = [{ id: 'm', name: 'Моно', currency: 'UAH' }];
+  const cats = [{ id: 'g', name: 'Г-4/1', type: 'expense' as const }];
+  for (const t of ['300₴ mon Bank Стаття 4 дроб 1 Доставка матеріалу', 'Г 4 дробь 1 300 гривень моно']) {
+    const r: any = interpret(t, accs, cats, { lang: 'uk', defaultType: 'expense' });
+    assert.equal(r.draft.amount, '300', t); assert.equal(r.draft.categoryId, 'g', t); assert.equal(r.draft.accountId, 'm', t);
+  }
+  const r: any = interpret('300₴ mon Bank Стаття 4 дроб 1 Доставка матеріалу', accs, cats, { lang: 'uk', defaultType: 'expense' });
+  assert.equal(r.draft.comment, 'Доставка матеріалу');
+});
+
+test('voice learns from corrections: removed words become the chosen category/account; comment words need two times', async () => {
+  const { interpretLearned, learn } = await import('../src/engine/voiceLearn.ts');
+  const accs = [{ id: 'm', name: 'Моно', currency: 'UAH' }, { id: 'p', name: 'Приват', currency: 'UAH' }, { id: 'k', name: 'Кредо', currency: 'UAH' }];
+  const cats = [{ id: 'g', name: 'Г-4/1', type: 'expense' as const }, { id: 'pv3', name: 'ПВ-3', type: 'expense' as const }, { id: 'h', name: 'Харчі', type: 'expense' as const }];
+  const o = { lang: 'uk' as const, defaultType: 'expense' as const };
+  const run = (p: string, L: any) => (interpretLearned(p, accs, cats, L, o) as any).draft;
+  let L: any = {};
+  let d = run('гараж 300 моно доставка', L);
+  assert.equal(d.categoryId, null);
+  L = learn(L, { phrase: 'гараж 300 моно доставка', parsed: d, final: { accountId: 'm', categoryId: 'g', comment: 'Доставка' } }, accs, cats, o);
+  assert.deepEqual(Object.keys(L), ['cat:гараж']); // «моно», «300», «доставка» are not learned
+  d = run('гараж 450 приват цемент', L);
+  assert.equal(d.categoryId, 'g'); assert.equal(d.accountId, 'p'); assert.equal(d.amount, '450'); assert.equal(d.comment.toLowerCase(), 'цемент');
+  // account words
+  d = run('150 картка харчі', L);
+  L = learn(L, { phrase: '150 картка харчі', parsed: d, final: { accountId: 'p', categoryId: 'h', comment: '' } }, accs, cats, o);
+  assert.equal(run('90 картка харчі', L).accountId, 'p');
+  // a word kept in the comment: only after the same choice twice
+  for (const [p, a] of [['бетономішалка 500 кредо', '500'], ['бетономішалка 200 кредо', '200']]) {
+    assert.equal(run(p, L).categoryId, null, p);
+    L = learn(L, { phrase: p, parsed: { ...run(p, L), amount: a }, final: { accountId: 'k', categoryId: 'pv3', comment: 'Бетономішалка' } }, accs, cats, o);
+  }
+  assert.equal(run('бетономішалка 700 кредо', L).categoryId, 'pv3');
+  // corrected again: the new choice wins
+  d = run('гараж 100 моно', L);
+  L = learn(L, { phrase: 'гараж 100 моно', parsed: d, final: { accountId: 'm', categoryId: 'pv3', comment: '' } }, accs, cats, o);
+  assert.equal(run('гараж 120 моно', L).categoryId, 'pv3');
+});

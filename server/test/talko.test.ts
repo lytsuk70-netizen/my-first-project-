@@ -151,6 +151,10 @@ test('backup to Google Drive: script with the key, link checked, copy holds TALK
   const key = st.script.match(/TOKEN = '([^']+)'/)[1];
   assert.equal((await api('POST', '/backup', { url: 'https://evil.example.com/x' })).status, 400);
   await ok('POST', '/backup/phone', { ops: [{ id: 'op1', kind: 'transfer', body: { amount: '4900' } }] });
+  // what voice input learned is kept on the server and goes into the copy
+  assert.deepEqual((await ok('GET', '/talko/voice-learn')).data, {});
+  await ok('PUT', '/talko/voice-learn', { data: { 'cat:гараж': { kind: 'cat', id: 'g', n: 1, strong: true, at: 1 } } });
+  assert.equal((await ok('GET', '/talko/voice-learn')).data['cat:гараж'].id, 'g');
   // the real link is script.google.com; here it points at the fake Google
   await pool.query("UPDATE drive_backup SET url = $1", [`http://127.0.0.1:${port}/exec`]);
   const r = await ok('POST', '/backup/now');
@@ -162,6 +166,7 @@ test('backup to Google Drive: script with the key, link checked, copy holds TALK
   assert.equal(data.transactions.length, r.operations);
   assert.ok(data.transactions.length >= 250);
   assert.equal(data.phoneQueue[0].body.amount, '4900');
+  assert.equal(data.voiceLearn['cat:гараж'].id, 'g');
   assert.ok(data.accounts.accounts.length >= 2);
   const st2 = await ok('GET', '/backup');
   assert.equal(st2.connected, true); assert.ok(st2.lastAt); assert.equal(st2.lastError, null);

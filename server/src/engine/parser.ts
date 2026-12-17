@@ -264,6 +264,9 @@ function detectDate(text: string, now: Date): Date {
  * letters-only marker «qcat<index>q» (index digits as a..j) that parseVoice turns back into the category.
  */
 const MARK_RE = /qcat([a-j]+)q/;
+// between the parts of a coded name: spaces, dashes, slashes, or a spoken «дріб / дроб / дробь / слеш / тире / на»
+const SEP = '(?:[\\s\\-–—/\\\\.]|(?<=\\s|\\d)(?:дріб|дроб|дробь|слеш|slash|тире|на)(?=\\s|\\d))*';
+const SLASHED = '(?:\\s*(?:/|\\\\)\\s*|\\s*(?:дріб|дроб|дробь|слеш|slash)\\s*)';
 const markOf = (i: number) => 'qcat' + String(i).replace(/\d/g, (d) => String.fromCharCode(97 + Number(d))) + 'q';
 export function takeCodedCategories(text: string, categories: ParseCategory[]): string {
   const list = categories.map((c, i) => ({ c, i })).filter(({ c }) => /\d/.test(c.name))
@@ -274,9 +277,16 @@ export function takeCodedCategories(text: string, categories: ParseCategory[]): 
     const parts = c.name.toLowerCase().match(/\p{L}+|\d+/gu) ?? [];
     if (parts.length < 2 && !/\p{L}/u.test(c.name)) continue;
     const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const sep = '(?:[\\s\\-–—/\\\\.]|\\s(?:дріб|слеш|на|тире)\\s)*';
+    const sep = SEP;
     const body = parts.map(esc).join(sep);
     const re = new RegExp(`(?<![\\p{L}\\d])${body}(?![\\p{L}\\d])`, 'giu');
+    out = out.replace(re, ` ${markOf(i)} `);
+  }
+  // «4 дріб 1» / «4/1» without the letter (iPhone drops a lone «Г»): the name that is one letter + those numbers (Г-4/1)
+  for (const { c, i } of list) {
+    const m = c.name.toLowerCase().match(/^(\p{L})\s*[-–—]?\s*(\d+)\s*\/\s*(\d+)$/u);
+    if (!m) continue;
+    const re = new RegExp(`(?<![\\p{L}\\d/])${m[2]}${SLASHED}${m[3]}(?![\\d/])`, 'giu');
     out = out.replace(re, ` ${markOf(i)} `);
   }
   // a short form up to the first number («кран 1» for «Кран-1 УБПР») when only one such name starts that way
@@ -288,7 +298,7 @@ export function takeCodedCategories(text: string, categories: ParseCategory[]): 
     const same = list.filter(({ c: o }) => ((o.name.toLowerCase().match(/\p{L}+|\d+/gu) ?? []).slice(0, k + 1).join(' ') === head.join(' ')));
     if (same.length !== 1) continue;
     const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const sep = '(?:[\\s\\-–—/\\\\.]|\\s(?:дріб|слеш|на|тире)\\s)*';
+    const sep = SEP;
     const re = new RegExp(`(?<![\\p{L}\\d])${head.map(esc).join(sep)}(?![\\p{L}\\d])`, 'giu');
     out = out.replace(re, ` ${markOf(i)} `);
   }
@@ -366,6 +376,7 @@ export function parseVoice(
       if (EXPENSE_WORDS.some((x) => n.startsWith(x)) || INCOME_WORDS.some((x) => n.startsWith(x))) return false;
       if (detectCurrency(n)) return false;
       if (/^(вчора|позавчора|yesterday|сьогодні|today)$/.test(n)) return false;
+      if (/^(стаття|статтю|статті|статья|статью|рахунок|категорія|категорію)$/.test(n)) return false;
       return true;
     });
 

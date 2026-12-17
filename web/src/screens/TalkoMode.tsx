@@ -17,7 +17,8 @@ import { CatIcon, viewBoxOf, loadPhotoWork, autoBackground, eraseAt, undoPhoto, 
 import { loadPhoto, detectCorners, cropToPage, pagesToPdf, bytesToBase64, type ScanPage, type Pt } from '../scan';
 import type { Op } from '../talkoSync';
 // the same voice parser as the server, run on the phone: no waiting for the server or TALKO
-import { interpret } from '../../../server/src/engine/commands';
+import { interpretLearned, learnedWords } from '../../../server/src/engine/voiceLearn';
+import * as VM from '../voiceMemory';
 import type { Draft } from '../../../server/src/engine/parser';
 
 interface TAccount { id: string; name: string; type: string; currency: string; balance: string }
@@ -126,6 +127,7 @@ export function TalkoShell() {
   // most used accounts and categories go first; the order is taken when the app opens and on each tab switch,
   // so tiles do not jump under the finger while entering several expenses in a row
   const [usageVer, setUsageVer] = useState(0);
+  useEffect(() => { VM.syncFromServer(); }, []);
   useEffect(() => { US.refresh().then((ch) => ch && setUsageVer((v) => v + 1)).catch(() => { /* offline: keep the last counts */ }); }, []);
   const accKey = data.accounts.map((a) => a.id).join(',');
   const catKey = data.categories.map((c) => c.id + ':' + (c.parentId ?? '')).join(',');
@@ -254,6 +256,8 @@ function TxSheet({ type, amount, accountId, categoryId, comment, onClose, title 
     enqueue({ id: SY.uid(), kind: 'add', tmpId, at: now.toISOString(), tries: 0,
       body: { type: f.type, amount: n, accountId: f.accountId, categoryId: f.categoryId, projectId: f.projectId || null, description: f.description, date: f.date },
       item: { id: tmpId, type: f.type, amount: n, currency: a.currency, accountId: f.accountId, categoryName: categories.find((c) => c.id === f.categoryId)?.name ?? '', comment: f.description, counterparty: '', occurredAt: now.toISOString(), localDate: f.date, time: f.date === todayISO() ? now.toTimeString().slice(0, 5) : null } });
+    // dictated? what was corrected here is remembered for the next time (Юрій 17.12)
+    VM.settle({ amount: n, accountId: f.accountId, categoryId: f.categoryId, comment: f.description }, accounts, categories);
     toast(t.saved); onClose();
   }
   void setPending; void setBusy; void setError;
@@ -493,6 +497,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
     const tmpId = 'tmp-' + SY.uid();
     const item: TTx = { id: tmpId, type, amount: n, currency: acc.currency, accountId, categoryName: cat, comment: '', counterparty: '', occurredAt: now.toISOString(), localDate: todayISO(), time: now.toTimeString().slice(0, 5) };
     const description = voiceComment.current; voiceComment.current = '';
+    VM.settle({ amount: n, accountId, categoryId, comment: description }, accounts, categories);
     const full: TTx = { ...item, comment: description, categoryId } as TTx;
     enqueue({ id: SY.uid(), kind: 'add', tmpId, at: now.toISOString(), tries: 0, body: { type, amount: n, accountId, categoryId, projectId: null, description, date: todayISO() }, item: { ...item, comment: description } });
     setSel(tmpId); setExpr(''); setFolder(null);
@@ -512,6 +517,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
       enqueue({ id: SY.uid(), kind: 'add', tmpId, at: now.toISOString(), tries: 0,
         body: { type, amount: n, accountId: acc.id, categoryId: d.categoryId, projectId: null, description: d.comment ?? '', date: day },
         item: { id: tmpId, type, amount: n, currency: acc.currency, accountId: acc.id, categoryName: cat, comment: d.comment ?? '', counterparty: '', occurredAt: now.toISOString(), localDate: day, time: now.toTimeString().slice(0, 5) } });
+      VM.settle({ amount: n, accountId: acc.id, categoryId: d.categoryId, comment: d.comment ?? '' }, accounts, categories);
       setSel(tmpId);
       toast(`Записано: ${money(n, acc.currency)} · ${cat} · ${acc.name}`);
       return true;
@@ -1932,7 +1938,8 @@ function TVoice({ defaultType, onClose, onDraft }: { defaultType: 'income' | 'ex
     if (!phrase.trim()) return;
     try {
       // expenses, incomes and transfers are understood on the phone at once
-      const local = interpret(phrase, accounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency })), categories.map((c) => ({ id: c.id, name: c.name, type: c.type })), { lang: lang === 'en' ? 'en' : 'uk', defaultType });
+      const local = interpretLearned(phrase, accounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency })), categories.map((c) => ({ id: c.id, name: c.name, type: c.type })), VM.learned(), { lang: lang === 'en' ? 'en' : 'uk', defaultType });
+      if (local.intent === 'transaction') VM.dictated(phrase, { accountId: local.draft.accountId, categoryId: local.draft.categoryId, amount: local.draft.amount });
       if (local.intent === 'transaction' && onDraft && onDraft(local.draft)) { recRef.current?.abort?.(); onClose(); return; }
       if (local.intent === 'transaction') { setDraft(local.draft); return; }
       if (local.intent === 'transfer') { setTransfer({ fromAccountId: local.fromAccountId, toAccountId: local.toAccountId, amount: local.amount }); return; }
@@ -1949,7 +1956,7 @@ function TVoice({ defaultType, onClose, onDraft }: { defaultType: 'income' | 'ex
       onText: setText,
       onEnd: () => setListening(false),
       onError: (e) => { setListening(false); setError(e === 'not-allowed' || e === 'service-not-allowed' ? 'Дозвольте мікрофон для застосунку в налаштуваннях' : e); },
-      pick: bestAlt([...accounts.map((a) => a.name), ...categories.map((c) => c.name)]),
+      pick: bestAlt([...accounts.map((a) => a.name), ...categories.map((c) => c.name), ...learnedWords(VM.learned())]),
     });
     setListening(true);
   }

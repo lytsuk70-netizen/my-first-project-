@@ -74,9 +74,10 @@ export async function build(userId: string) {
       pool.query('SELECT talko_id, at FROM talko_tx_time WHERE user_id = $1', [userId]),
       pool.query('SELECT key, type, category_id FROM payee_rules WHERE user_id = $1', [userId]).catch(() => ({ rows: [] })),
       pool.query("SELECT id, raw, type, amount, currency, merchant, occurred_at, account_id, category_id, status, talko_id FROM bank_inbox WHERE user_id = $1 AND occurred_at > now() - interval '60 days' ORDER BY id", [userId]),
+      pool.query('SELECT data FROM voice_learn WHERE user_id = $1', [userId]).catch(() => ({ rows: [] as any[] })),
     ]),
   ]);
-  const [phone, tlog, files, times, rules, inbox] = q;
+  const [phone, tlog, files, times, rules, inbox, voice] = q;
   // photos/scans kept in the app's own database go into the copy too (while the copy stays a sensible size)
   const own = await pool.query('SELECT id, name, content_type, length(data)::int AS size FROM own_files WHERE user_id = $1 ORDER BY id', [userId]).catch(() => ({ rows: [] as any[] }));
   const total = own.rows.reduce((a: number, f: any) => a + f.size, 0);
@@ -89,7 +90,7 @@ export async function build(userId: string) {
     accounts, categories, transactions: tx.items, transactionsComplete: tx.complete,
     transfers: Array.isArray(transfers) ? transfers : [], transfersError: Array.isArray(transfers) ? null : (transfers as any).error,
     phoneQueue: phone.rows[0]?.ops ?? [], phoneQueueAt: phone.rows[0]?.at ?? null,
-    transferLog: tlog.rows, files: files.rows, ownFiles, times: times.rows, payeeRules: rules.rows, bankInbox: inbox.rows,
+    transferLog: tlog.rows, files: files.rows, ownFiles, times: times.rows, payeeRules: rules.rows, bankInbox: inbox.rows, voiceLearn: voice.rows[0]?.data ?? {},
   };
 }
 

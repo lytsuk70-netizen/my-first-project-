@@ -180,6 +180,13 @@ export function createApp() {
     res.json(await BK.setUrl(uid(req), b.url));
   }));
   api.post('/backup/now', h(async (req, res) => res.json(await BK.run(uid(req)))));
+  api.get('/talko/voice-learn', h(async (req, res) => { const r = await pool.query('SELECT data FROM voice_learn WHERE user_id = $1', [uid(req)]); res.json({ data: r.rows[0]?.data ?? {} }); }));
+  api.put('/talko/voice-learn', h(async (req, res) => {
+    const b = z.object({ data: z.record(z.string().max(120), z.object({ kind: z.enum(['acc', 'cat']), id: z.string().max(100), n: z.number().int().min(0), strong: z.boolean(), at: z.number() })) }).parse(req.body);
+    if (Object.keys(b.data).length > 3000) return res.status(400).json({ error: 'too_many' });
+    await pool.query('INSERT INTO voice_learn (user_id, data, at) VALUES ($1,$2::jsonb,now()) ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, at = now()', [uid(req), JSON.stringify(b.data)]);
+    res.json({ ok: true });
+  }));
   api.post('/backup/phone', h(async (req, res) => { const b = z.object({ ops: z.array(z.any()).max(2000) }).parse(req.body); await BK.savePhone(uid(req), b.ops); res.json({ ok: true }); }));
 
   api.post('/auth/password', h(async (req, res) => {
