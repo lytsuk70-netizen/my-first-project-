@@ -53,3 +53,13 @@ test('RateBook picks latest rate on/before date, inverse and cross rates', () =>
   assert.equal(cross.rate.toDecimalPlaces(6).toString(), new Decimal(45).div(41.5).toDecimalPlaces(6).toString());
   assert.equal(book.find('PLN', 'UAH', '2026-02-02'), null);
 });
+
+test('voice: category names with digits do not eat the sum (Г-4/1 500 → 500 on Г-4/1)', async () => {
+  const { interpret } = await import('../src/engine/commands.ts');
+  const accs = [{ id: 'm', name: 'Моно', currency: 'UAH' }];
+  const cats = [{ id: 'g', name: 'Г-4/1', type: 'expense' as const }, { id: 'kr', name: 'Кран-1 УБПР', type: 'expense' as const }];
+  for (const [t, a, c] of [['Г-4/1 500 гривень з моно', '500', 'g'], ['г41 1500 моно', '1500', 'g'], ['кран 1 250 моно', '250', 'kr']]) {
+    const r: any = interpret(t, accs, cats, { lang: 'uk', defaultType: 'expense' });
+    assert.equal(r.draft.amount, a, t); assert.equal(r.draft.categoryId, c, t);
+  }
+});

@@ -2,7 +2,7 @@
  * Voice command interpreter: turns a phrase into an intent the app can execute.
  * It never changes data by itself — transactions and transfers come back as drafts to confirm.
  */
-import { ACCOUNT_ALIASES, extractAmounts, matchCategory, norm, parseVoice, spokenNumbers, spokenBanks, translit, words, type Draft, type ParseAccount, type ParseCategory } from './parser.js';
+import { ACCOUNT_ALIASES, extractAmounts, matchCategory, norm, parseVoice, takeCodedCategories, spokenNumbers, spokenBanks, translit, words, type Draft, type ParseAccount, type ParseCategory } from './parser.js';
 
 export type NavTarget = 'expense' | 'income' | 'accounts' | 'transfers' | 'feed' | 'reports' | 'categories' | 'projects' | 'rates' | 'inbox' | 'settings' | 'integrations';
 export type Period = 'today' | 'yesterday' | 'week' | 'month' | 'prevMonth' | 'year';
@@ -70,6 +70,9 @@ export function accountMentions(text: string, accounts: ParseAccount[]) {
 
 export function interpret(text: string, accounts: ParseAccount[], categories: ParseCategory[], opts: { lang?: 'uk' | 'en'; defaultType?: 'income' | 'expense' } = {}): Command {
   text = spokenBanks(spokenNumbers(text));
+  // sums are read without the digits of category names («Г-4/1 500» is 500); parseVoice gets the original phrase
+  const original = text;
+  text = takeCodedCategories(text, categories).replace(/qcat[a-j]+q/g, ' ');
   const en = opts.lang === 'en';
   const q = (uk: string, e: string) => (en ? e : uk);
   const toks = words(text);
@@ -117,6 +120,6 @@ export function interpret(text: string, accounts: ParseAccount[], categories: Pa
   }
 
   // 4) a new expense / income
-  if (amounts.length) return { intent: 'transaction', draft: parseVoice(text, accounts, categories, { lang: opts.lang, defaultType: opts.defaultType }) };
+  if (amounts.length) return { intent: 'transaction', draft: parseVoice(original, accounts, categories, { lang: opts.lang, defaultType: opts.defaultType }) };
   return { intent: 'unknown' };
 }

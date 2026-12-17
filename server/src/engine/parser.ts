@@ -258,6 +258,43 @@ function detectDate(text: string, now: Date): Date {
 
 // ---------- voice ----------
 
+/**
+ * Category names with digits («Г-4/1», «Кран-1 УБПР», «Паркінг 12», «ПВ-3») are taken out of a dictated phrase before the
+ * sums are read, so «Г-4/1 500 гривень» is 500 ₴ on «Г-4/1», not «41500» or nothing (17.12). The name is swapped for a
+ * letters-only marker «qcat<index>q» (index digits as a..j) that parseVoice turns back into the category.
+ */
+const MARK_RE = /qcat([a-j]+)q/;
+const markOf = (i: number) => 'qcat' + String(i).replace(/\d/g, (d) => String.fromCharCode(97 + Number(d))) + 'q';
+export function takeCodedCategories(text: string, categories: ParseCategory[]): string {
+  const list = categories.map((c, i) => ({ c, i })).filter(({ c }) => /\d/.test(c.name))
+    .sort((a, b) => b.c.name.length - a.c.name.length);
+  let out = text;
+  for (const { c, i } of list) {
+    // «Г-4/1» → г [-] 4 [/ дріб слеш] 1; letters and numbers may come with or without spaces/dashes/slashes
+    const parts = c.name.toLowerCase().match(/\p{L}+|\d+/gu) ?? [];
+    if (parts.length < 2 && !/\p{L}/u.test(c.name)) continue;
+    const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const sep = '(?:[\\s\\-–—/\\\\.]|\\s(?:дріб|слеш|на|тире)\\s)*';
+    const body = parts.map(esc).join(sep);
+    const re = new RegExp(`(?<![\\p{L}\\d])${body}(?![\\p{L}\\d])`, 'giu');
+    out = out.replace(re, ` ${markOf(i)} `);
+  }
+  // a short form up to the first number («кран 1» for «Кран-1 УБПР») when only one such name starts that way
+  for (const { c, i } of list) {
+    const parts = c.name.toLowerCase().match(/\p{L}+|\d+/gu) ?? [];
+    const k = parts.findIndex((x) => /^\d+$/.test(x));
+    if (k < 1 || k === parts.length - 1) continue;
+    const head = parts.slice(0, k + 1);
+    const same = list.filter(({ c: o }) => ((o.name.toLowerCase().match(/\p{L}+|\d+/gu) ?? []).slice(0, k + 1).join(' ') === head.join(' ')));
+    if (same.length !== 1) continue;
+    const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const sep = '(?:[\\s\\-–—/\\\\.]|\\s(?:дріб|слеш|на|тире)\\s)*';
+    const re = new RegExp(`(?<![\\p{L}\\d])${head.map(esc).join(sep)}(?![\\p{L}\\d])`, 'giu');
+    out = out.replace(re, ` ${markOf(i)} `);
+  }
+  return out;
+}
+
 export function parseVoice(
   text: string,
   accounts: ParseAccount[],
@@ -269,11 +306,15 @@ export function parseVoice(
   const missing: Draft['missing'] = [];
   const questions: string[] = [];
 
+  text = takeCodedCategories(text, categories);
+  const marked = text.match(MARK_RE);
+  const codedCat = marked ? categories[Number(marked[1].replace(/[a-j]/g, (l) => String(l.charCodeAt(0) - 97)))] : undefined;
+  text = text.replace(new RegExp(MARK_RE.source, 'g'), ' ').replace(/\s+/g, ' ').trim();
   let type = detectType(text);
   const amounts = [...new Set(extractAmounts(text))];
   let currency = detectCurrency(text);
   const accMatch = matchAccounts(text, accounts);
-  let catMatch = matchCategory(text, categories, type);
+  let catMatch = codedCat ? { id: codedCat.id, usedTokens: new Set<string>() } as ReturnType<typeof matchCategory> : matchCategory(text, categories, type);
   if (!type && catMatch.id) type = categories.find((c) => c.id === catMatch.id)!.type;
   if (!type) type = opts.defaultType ?? null;
   if (type && !catMatch.id) catMatch = matchCategory(text, categories, type);
