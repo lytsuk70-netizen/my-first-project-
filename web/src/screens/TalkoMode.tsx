@@ -923,7 +923,7 @@ function TAccounts() {
   );
 }
 
-interface TTr { id: string; talkoId?: string | null; fromAccountId: string; toAccountId: string; amount: string; amountTo: string | null; description: string; date: string }
+interface TTr { id: string; talkoId?: string | null; fromAccountId: string; toAccountId: string; amount: string; amountTo: string | null; description: string; date: string; opId?: string }
 
 function AccountPicker({ title, value, onPick, onClose }: { title: string; value: string; onPick: (id: string) => void; onClose: () => void }) {
   const { accounts } = useTalko();
@@ -942,6 +942,8 @@ function AccountPicker({ title, value, onPick, onClose }: { title: string; value
   );
 }
 
+/** Transfers sent from the phone a moment ago, by their queue id, until the server lists them. */
+const justSent = new Map<string, { tr: TTr; at: number }>();
 function TTransferList({ days }: { days?: number }) {
   const { t, lang } = useT();
   const { accounts, version, outbox, toast, changed } = useTalko();
@@ -954,7 +956,18 @@ function TTransferList({ days }: { days?: number }) {
   const cur = (id: string) => accounts.find((a) => a.id === id)?.currency ?? 'UAH';
   // queued transfers (not in TALKO yet) on top, marked ⟳
   const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: o.body.description || '', opId: o.id, date: o.body.date ?? localDay(o.at) }] : []);
-  const items = [...queued, ...(list.data ?? cached)].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
+  // a transfer that has just left the phone's queue stays on screen until the server's list shows it
+  // (17.12: «щоб він не зникав, а потім знову з'являвся, а зразу з'являвся»)
+  const server = list.data ?? cached;
+  const now = Date.now();
+  for (const q of queued) if (q.opId) justSent.set(q.opId, { tr: { ...q, id: 's:' + q.opId }, at: now });
+  const sent: TTr[] = [];
+  for (const [opId, s] of justSent) {
+    if (queued.some((q) => q.opId === opId)) continue;
+    const twin = server.some((t) => t.fromAccountId === s.tr.fromAccountId && t.toAccountId === s.tr.toAccountId && Number(t.amount) === Number(s.tr.amount) && t.date === s.tr.date);
+    if (twin || now - s.at > 120_000) justSent.delete(opId); else sent.push(s.tr);
+  }
+  const items = [...queued, ...sent, ...server].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
   const groups: Array<[string, TTr[]]> = [];
   // like «Деньги ОК»: «Сьогодні» is always there, even without transfers
   if (!days) groups.push([todayISO(), []]);
@@ -977,12 +990,12 @@ function TTransferList({ days }: { days?: number }) {
           {xs.map((x) => {
             const fx = x.amountTo && cur(x.fromAccountId) !== cur(x.toAccountId);
             const row = (
-              <div className="m-tr" onClick={() => { if (!x.id.startsWith('q:')) setOpen(x); else if ((x as any).opId && confirm('Прибрати цей переказ? Він ще не збережений на сервері.')) SY.discard((x as any).opId); }}>
+              <div className="m-tr" onClick={() => { if (x.id.startsWith('s:')) return; if (!x.id.startsWith('q:')) setOpen(x); else if ((x as any).opId && confirm('Прибрати цей переказ? Він ще не збережений на сервері.')) SY.discard((x as any).opId); }}>
                 <div><div>{name(x.fromAccountId)} → {name(x.toAccountId)}</div><small>{fx ? fxRateText(Number(x.amount), cur(x.fromAccountId), Number(x.amountTo), cur(x.toAccountId)) + (x.description ? ' · ' + x.description : '') : (x.description || fmtDay(d, lang, t))}</small></div>
                 <div className="num c-expense">{money(x.amount, cur(x.fromAccountId))}{fx && ` (${money(x.amountTo!, cur(x.toAccountId))})`}</div>
               </div>
             );
-            return !x.id.startsWith('q:') ? <SwipeDel key={x.id + ':' + nonce} onDelete={() => remove(x)}>{row}</SwipeDel> : <div key={x.id}>{row}</div>;
+            return !x.id.startsWith('q:') && !x.id.startsWith('s:') ? <SwipeDel key={x.id + ':' + nonce} onDelete={() => remove(x)}>{row}</SwipeDel> : <div key={x.id}>{row}</div>;
           })}
         </div>
       ))}
