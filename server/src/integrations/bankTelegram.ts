@@ -275,6 +275,17 @@ async function handle(userId: string, chatId: string, m: any) {
 }
 
 /** The payment a bot line «✅ 770 ₴ — Здоров'я (OXFMED…)» is about: same whole sum (and payee), last 3 days. */
+/** The payment named in the bot's «✍️ Напишіть коментар до 1 420 ₴ — Думна Ангелина: …» or «✅ Коментар додано до 57 ₴ — Таврія В: …». */
+async function paymentOfPrompt(userId: string, line: string): Promise<number | null> {
+  const mm = line.match(/^\s*(?:✍️?|✅)\s*(?:Напишіть коментар до|Коментар додано до)\s*([\d\s\u00a0\u202f]+)\s*₴(?:\s*—\s*([^:]+))?:/u);
+  if (!mm) return null;
+  const whole = Number(mm[1].replace(/[\s\u00a0\u202f]/g, ''));
+  const who = (mm[2] ?? '').trim();
+  const { rows } = await pool.query(`SELECT id, merchant FROM bank_inbox WHERE user_id = $1 AND status = 'saved' AND created_at > now() - interval '3 days'
+    AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $2 ORDER BY created_at DESC`, [userId, whole]);
+  const pick = who ? rows.find((r: any) => String(r.merchant ?? '').trim() === who) ?? rows.find((r: any) => r.merchant && who.startsWith(String(r.merchant).slice(0, 12))) : rows.length === 1 ? rows[0] : null;
+  return pick ? Number(pick.id) : null;
+}
 async function paymentOfLine(userId: string, line: string): Promise<number | null> {
   const mm = line.match(/^\s*[✅🔔]\s*([\d\s\u00a0\u202f]+)\s*₴(?:.*\(([^)]*)\))?/u);
   if (!mm) return null;
@@ -735,6 +746,14 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   // a comment typed after a newer payment came, or long after the button, must not land on the old payment (14.12)
   const wait = wrow?.await_comment && wrow.fresh && !wrow.newer ? wrow.await_comment : null;
   if (wrow?.await_comment && !wait) await pool.query('UPDATE bank_bots SET await_comment = NULL WHERE user_id = $1', [userId]);
+  // a reply to the bot's own «✍️ Напишіть коментар до 1 420 ₴ — …» goes to exactly that payment, whatever came after it
+  // (17.12: the answer for 1 420 ₴ Думна Ангелина landed on 57 ₴ Таврія В that came later)
+  const promptId = m.reply_to_message && !m.forward_origin && !m.forward_date ? await paymentOfPrompt(userId, String(m.reply_to_message.text ?? '')) : null;
+  if (promptId) {
+    await pool.query('UPDATE bank_bots SET await_comment = NULL WHERE user_id = $1', [userId]);
+    await botCall(token, 'sendMessage', { chat_id: chat, text: await addComment(userId, promptId, text) });
+    return;
+  }
   // a reply to the bot's «✅ 770 ₴ — …» line that is not a category = a comment for exactly that payment
   const repId = m.reply_to_message ? await paymentOfLine(userId, String(m.reply_to_message.text ?? '')) : null;
   if (wait && !m.forward_origin && !m.forward_date && !/^\s*[-+]?\d[\d\s.,]*\s*(₴|грн|uah|\$|€)/iu.test(text)) {
