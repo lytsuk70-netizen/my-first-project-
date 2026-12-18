@@ -19,7 +19,7 @@
   --radius: 14px;
   --nav-h: 64px;
   color-scheme: dark;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family: -apple-system, 'SF Pro Text', 'SF Pro Display', BlinkMacSystemFont, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   -webkit-text-size-adjust: 100%;
 }
 * { box-sizing: border-box; }
@@ -533,3 +533,9 @@ html, body, .app { overflow-x: clip; overscroll-behavior-x: none; }
 /* own photo → icon: the picture to tap on (checkerboard shows what is already gone) */
 .m-photowork { display: block; max-width: 100%; max-height: 42vh; margin: 0 auto; border-radius: 8px; touch-action: manipulation;
   background: repeating-conic-gradient(#3a3a3c 0% 25%, #2c2c2e 0% 50%) 50% / 16px 16px; }
+/* 18.12 Юрій: font and weight exactly like «Деньги ОК» everywhere — the iPhone system font (SF Pro), regular weight;
+   only the screen title is semibold and the tab labels medium, as there */
+*, *::before, *::after { font-family: inherit; font-weight: 400 !important; letter-spacing: normal !important; -webkit-font-smoothing: antialiased; }
+input, select, textarea, button { font-family: inherit; }
+.topbar h1, .m-title { font-weight: 600 !important; }
+.nav button { font-weight: 500 !important; }
