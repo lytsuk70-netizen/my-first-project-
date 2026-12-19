@@ -1726,7 +1726,7 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   const acc = accounts.find((a) => a.id === accountId);
   const cat = categories.find((c) => c.id === categoryId);
   // entries that live on the phone (queued, or not yet seen in TALKO's list) are in the history too
-  const catNames = cat ? new Set([cat.name, ...categories.filter((c) => c.parentId === cat.id).map((c) => c.name)]) : null;
+  const catNames = cat ? new Set(subtree(categories, cat.id).map((c) => c.name)) : null;
   const local = [...outbox.flatMap((o) => o.kind === 'add' ? [{ ...o.item, id: o.tmpId }] : []), ...SY.unconfirmed()]
     .filter((x) => x.type === type && x.localDate >= from && x.localDate <= to && (!accountId || x.accountId === accountId) && (!catNames || catNames.has(x.categoryName ?? ''))
       && (!query || `${x.comment ?? ''} ${x.categoryName ?? ''}`.toLowerCase().includes(query.toLowerCase())));
@@ -1809,9 +1809,38 @@ function TFeed() {
 
 // ---------- reports ----------
 
+/** A category and everything inside it, at any depth (folders inside folders too). */
+function subtree(cats: TCategory[], id: string): TCategory[] {
+  const out: TCategory[] = []; const seen = new Set<string>(); const todo = [id];
+  while (todo.length) { const x = todo.pop()!; if (seen.has(x)) continue; seen.add(x); const c = cats.find((k) => k.id === x); if (c) out.push(c); todo.push(...cats.filter((k) => k.parentId === x).map((k) => k.id)); }
+  return out;
+}
+/** Report slices: every operation counts in its top folder (Юрій 19.12 «по всім папкам»); inside a folder — its direct items. The «Особисті …» root is no folder. */
+function groupReport(rows: { id: string; name: string; total: string; count: number }[], cats: TCategory[], inside: string | null) {
+  const byId = new Map(cats.map((c) => [c.id, c]));
+  const isRoot = (c: TCategory | undefined) => !c || (!c.parentId && /особист/i.test(c.name)) || /^(exp|inc)_/.test(c.id);
+  const slot = (id: string): string | null => {
+    let c = byId.get(id); if (!c) return inside ? null : id;
+    const path: string[] = [];
+    for (let i = 0; c && !isRoot(c) && i < 20; i++) { path.unshift(c.id); c = c.parentId ? byId.get(c.parentId) : undefined; }
+    if (!path.length) return inside ? null : id;
+    if (!inside) return path[0];
+    const at = path.indexOf(inside); return at >= 0 && at < path.length - 1 ? path[at + 1] : at === path.length - 1 ? id : null;
+  };
+  const g = new Map<string, { id: string; name: string; cents: number; count: number }>();
+  for (const r of rows) {
+    const k = slot(r.id); if (k === null) continue;
+    const e = g.get(k) ?? { id: k, name: byId.get(k)?.name ?? r.name, cents: 0, count: 0 };
+    e.cents += Math.round(Number(r.total) * 100); e.count += r.count; g.set(k, e);
+  }
+  const total = [...g.values()].reduce((s, x) => s + x.cents, 0);
+  return [...g.values()].sort((a, b) => b.cents - a.cents).map((x) => ({ id: x.id, name: x.name, total: (x.cents / 100).toFixed(2), count: x.count, percent: total ? Math.round((x.cents * 10000) / total) / 100 : 0, folder: x.id !== '—' && cats.some((k) => k.parentId === x.id) }));
+}
+
 function TReports() {
   const { t, lang } = useT();
-  const { version } = useTalko();
+  const { version, categories } = useTalko();
+  const [inside, setInside] = useState<string | null>(null);
   const [month, setMonth] = useState(todayISO().slice(0, 7));
   const [kind, setKind] = useState<'expense' | 'income'>('expense');
   const [y, m] = month.split('-').map(Number);
@@ -1819,6 +1848,10 @@ function TReports() {
   const r = useAsyncT(() => get('/talko/report' + qs({ from, to })), [from, to, version], `gok.report.${from}.${to}`);
   const shift = (d: number) => { const dt = new Date(Date.UTC(y, m - 1 + d, 1)); setMonth(dt.toISOString().slice(0, 7)); };
   const sec = r.data?.[kind];
+  const slices = sec ? groupReport(sec.byCategory, categories, inside) : [];
+  const insideCat = inside ? categories.find((c) => c.id === inside) : null;
+  const upTo = insideCat?.parentId && !/особист/i.test(categories.find((c) => c.id === insideCat.parentId)?.name ?? 'особист') ? insideCat.parentId : null;
+  const insideTotal = slices.reduce((s, x) => s + Math.round(Number(x.total) * 100), 0) / 100;
   const fmt = (v: string) => money(v, r.data?.baseCurrency);
   return (
     <>
@@ -1828,8 +1861,8 @@ function TReports() {
         <button className="icon-btn" onClick={() => shift(1)}>{Icons.chevR}</button>
       </div>
       <div className="seg" style={{ marginBottom: 12 }}>
-        <button className={kind === 'expense' ? 'on c-expense' : ''} onClick={() => setKind('expense')}>{t.expenses}</button>
-        <button className={kind === 'income' ? 'on c-income' : ''} onClick={() => setKind('income')}>{t.income}</button>
+        <button className={kind === 'expense' ? 'on c-expense' : ''} onClick={() => { setKind('expense'); setInside(null); }}>{t.expenses}</button>
+        <button className={kind === 'income' ? 'on c-income' : ''} onClick={() => { setKind('income'); setInside(null); }}>{t.income}</button>
       </div>
       {r.error && <div className="error">{r.error}</div>}
       {r.loading && !r.data && <div className="empty">…</div>}
@@ -1840,9 +1873,9 @@ function TReports() {
             <div className="stat"><div className="l">{t.total}</div><div className="v num" style={{ color: kind === 'expense' ? 'var(--expense)' : 'var(--income)', fontSize: 20 }}>{fmt(sec.total)}</div><div className="l">{sec.count} {t.count}</div></div>
             <div className="stat"><div className="l">{t.net}</div><div className={'v num ' + (r.data.net.startsWith('-') ? 'c-expense' : 'c-income')}>{fmt(r.data.net)}</div></div>
           </div>
-          <div className="section-title">{t.byCategory}</div>
+          <div className="section-title">{insideCat ? <button style={{ background: "none", border: 0, padding: 0, color: "var(--accent, #0a84ff)", font: "inherit" }} onClick={() => setInside(upTo)}>‹ {t.byCategory}</button> : t.byCategory}{insideCat ? ` · 📁 ${insideCat.name}` : ''}</div>
           <div className="card">
-            {sec.byCategory.length ? <Donut otherLabel={t.other} centerTop={fmt(sec.total)} slices={sec.byCategory.map((c: any, i: number) => ({ key: c.id, label: c.name, value: c.total, display: fmt(c.total), percent: c.percent, color: i < 8 ? PALETTE[i] : '#8e8e93', sub: `${c.count} ${t.count}` }))} /> : <div className="empty">{t.nothing}</div>}
+            {slices.length ? <Donut otherLabel={t.other} centerTop={fmt(insideCat ? insideTotal.toFixed(2) : sec.total)} slices={slices.map((c, i) => ({ key: c.id, label: (c.folder ? '📁 ' : '') + c.name, value: c.total, display: fmt(c.total), percent: c.percent, color: i < 8 ? PALETTE[i] : '#8e8e93', sub: `${c.count} ${t.count}`, onClick: c.folder ? () => setInside(c.id) : undefined }))} /> : <div className="empty">{t.nothing}</div>}
           </div>
           <div className="section-title">{t.trend}</div>
           <div className="card">
