@@ -1395,7 +1395,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   }
   function save() {
     const v = val.trim();
-    if (mode === 'amount') { const n = normalizeAmountInput(v); if (!(Number(n) > 0)) { toast('Невірна сума', true); return; } if (n !== tx.amount) edit({ amount: n }); }
+    if (mode === 'amount') { const n = normalizeAmountInput(v); if (!(Number(n) > 0)) { toast('Невірна сума', true); return; } if (Number(n) !== Number(tx.amount)) edit({ amount: n }); }
     if (mode === 'date' && v && v !== tx.localDate) edit({ date: v });
     if (mode === 'time' && /^\d{2}:\d{2}$/.test(v)) {
       // a bank time written in the comment would win, so it is changed there too

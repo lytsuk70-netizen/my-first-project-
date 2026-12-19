@@ -483,6 +483,9 @@ async function archiveOne(userId: string, id: number, projectId: string | null =
     }
     if (!tid) throw new Error('запис не збережено');
     await pool.query('UPDATE bank_inbox SET talko_id = $2, archive_error = NULL WHERE id = $1', [id, tid]);
+    // the bank notice joined an entry typed by hand with the same whole sum: the bank's kopecks win (19.12: 57 typed, bank 57.60)
+    await pool.query(`UPDATE own_tx SET amount = $3::numeric, amount_base = NULL WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL
+      AND floor(amount) = floor($3::numeric) AND amount <> $3::numeric`, [userId, String(tid), input.amount]).catch(() => {});
     await pool.query('INSERT INTO talko_tx_time (user_id, talko_id, at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [userId, String(tid), at]).catch(() => {});
     return String(tid);
   } catch (e: any) {
