@@ -233,7 +233,7 @@ function TxSheet({ type, amount, accountId, categoryId, comment, onClose, title 
   const [pending, setPending] = useState<{ token: string; preview: unknown } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const cats = categories.filter((c) => c.type === f.type);
+  const cats = categories.filter((c) => c.type === f.type && shownCat(c));
   // personal categories (and ПВ) first, like the entry screen; «Усі статті» shows the business ones too
   const [allCats, setAllCats] = useState(false);
   const [openFolder, setOpenFolder] = useState<string | null>(null);
@@ -324,7 +324,8 @@ function CatEmoji({ name, type, folder, size = '1em', color }: { name: string; t
 }
 /** Categories kept in TALKO but not shown as buttons (not in Юрій's list). */
 const HIDDEN_CATS = new Set(['відрядження']);
-const shownCat = (c: { name: string }) => !HIDDEN_CATS.has(c.name.toLowerCase().trim());
+// 19.12 Юрій «Забери»: TALKO's built-in business categories (ids exp_…/inc_…: OPEX, COGS, Маркетинг…) are not shown in the app (kept in data)
+const shownCat = (c: { id?: string; name: string }) => !HIDDEN_CATS.has(c.name.toLowerCase().trim()) && !/^(exp|inc)_/.test(c.id ?? '');
 
 /** Categories shown as big buttons: the personal ones and construction objects; the rest sit behind «Всі статті». */
 function mainCategories(cats: TCategory[], type: 'income' | 'expense') {
@@ -700,7 +701,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
         <Sheet title="Всі статті" onClose={() => setAll(false)}>
           <FolderManager type={type} />
           <div className="m-cats">
-            {categories.filter((c) => c.type === type).map((c) => (
+            {categories.filter((c) => c.type === type && shownCat(c)).map((c) => (
               <button key={c.id} className="m-cat" onClick={() => pick(c.id)}><span className="ic"><CatEmoji name={c.name} /></span><span className="lbl">{c.name}</span></button>
             ))}
           </div>
@@ -742,7 +743,7 @@ function FolderManager({ type }: { type: 'income' | 'expense' }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const root = personalRoot(categories, type);
-  const own = categories.filter((c) => c.type === type);
+  const own = categories.filter((c) => c.type === type && shownCat(c));
   const folders = folderIds(categories);
   const folderList = own.filter((c) => folders.has(c.id) && c.id !== root?.id);
   const movable = own.filter((c) => !folders.has(c.id) && c.id !== root?.id && (c.parentId === root?.id || folders.has(c.parentId ?? '') || /пв-?\s*\d/i.test(c.name)));
@@ -1501,7 +1502,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
     setUploading(false);
     if (ok) toast((ok > 1 ? `Додано ${ok} файлів` : 'Збережено') + (navigator.onLine ? ' — надсилаю' : ' в телефоні — надішлю, коли з’явиться зв’язок'));
   }
-  const cats = categories.filter((c) => c.type === tx.type);
+  const cats = categories.filter((c) => c.type === tx.type && (shownCat(c) || c.id === tx.categoryId));
   const mine = mainCategories(categories, tx.type);
   const mineIds = new Set(mine.map((c) => c.id));
   // like «Деньги ОК»: a folder (Сім'я, Дім…) opens to show its categories; a category is picked with one tap
@@ -1738,7 +1739,7 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   const months: Period[] = Array.from({ length: 24 }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); return { kind: 'month' as const, ym: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }; });
   const years: Period[] = [0, 1, 2].map((i) => ({ kind: 'year' as const, y: String(now.getFullYear() - i) }));
   const pid = (p: Period) => p.kind === 'year' ? 'y' + p.y : 'm' + p.ym;
-  const cats = categories.filter((c) => c.type === type);
+  const cats = categories.filter((c) => c.type === type && shownCat(c));
   const ordered = cats.filter((c) => !c.parentId || !cats.some((x) => x.id === c.parentId)).flatMap((p) => [p, ...cats.filter((c) => c.parentId === p.id)]);
   if (pick === 'period') return <ListPicker title="Період" value={pid(period)} onClose={() => setPick(null)}
     items={[...years.map((p) => ({ id: pid(p), label: periodName(p), folder: true })), ...months.map((p) => ({ id: pid(p), label: periodName(p) }))]}
