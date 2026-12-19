@@ -26,6 +26,8 @@ export const TARGETS = [
 const NAMES: Record<string, string> = { 'витрати фоп луцюк ю.п.': 'fop', 'пв-3': 'pv3', 'витрати пв-3': 'pv3', 'витрати пв-5': 'pv5', 'пв-5': 'pv5', 'пв': 'pv', 'баня': 'banya', 'пв-6': 'pv6', 'витрати пв-6': 'pv6' };
 const CAT_CONTRIB = 'gC8k4eUSxgzmWCnudj2j'; // income «Внесок власника»
 const CAT_PAYOUT = 'exp_div_owner';         // expense «Виплати власнику»
+/** App categories that still exist in TALKO (Юрій 19.12 removed the rest). */
+const TALKO_KEEP = new Set<string>([...TARGETS.flatMap((t) => t.cats), CAT_CONTRIB, 'dfhrmKGQ02BvSMfIL3IN']);
 const REASON = 'Юрій, 14.12: рахунки ФОП/ПВ у TALKO з «Гроші ОК»';
 /** Ids TALKO itself made (the app's own ones carry a prefix like tx_/cat_/tr_). */
 const talkoLike = (id: string | null | undefined) => !!id && /^[A-Za-z0-9]{18,22}$/.test(id);
@@ -56,7 +58,8 @@ export async function desired(userId: string): Promise<{ docs: Doc[]; skipped: J
     const uah = t.currency === 'UAH' ? Number(t.amount) : t.amount_base !== null ? Number(t.amount_base) : null;
     if (uah === null) { skipped.push({ id: t.id, date: t.d, amount: t.amount, currency: t.currency, description: t.description, why: 'немає суми в гривнях' }); continue; }
     const desc = (t.description || '').trim() || '—';
-    const category = talkoLike(t.category_id) ? t.category_id : target.cats[0];
+    // 19.12 Юрій: the app's personal categories are gone from TALKO — only these stay there (targets, «Внесок власника», «Комерція 4» income, TALKO's own exp_/inc_)
+    const category = TALKO_KEEP.has(t.category_id) || /^(exp|inc)_/.test(t.category_id ?? '') ? t.category_id : t.type === 'income' ? 'inc_other' : target.cats[0];
     docs.push({ key: `${t.id}:main`, ownId: t.id, target: target.name, account: target.account, type: t.type, amount: round2(uah), date: t.d, categoryId: category, projectId: target.project, description: desc });
     if (t.type === 'expense' && t.account_id !== target.account) {
       const from = accName.get(t.account_id) ?? 'особистих';
