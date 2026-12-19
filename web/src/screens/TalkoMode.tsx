@@ -1760,7 +1760,7 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
       {search && <input className="input" autoFocus type="search" placeholder="Пошук: отримувач, коментар" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 8 }} />}
       {openTx && <TEditTx tx={shown.find((x) => x.id === openTx.id) ?? openTx} onClose={() => setOpenTx(null)} />}
       {/* the filters scroll away with the list (Юрій, 07.12: hiding them on scroll resized the list and it jerked) */}
-      <div className="m-histbody">
+      <div className="m-histbody" style={{ ['--sumh' as any]: acc ? '52px' : '28px' }}>
         <div className="m-histtop">
         <button className="m-accrow" onClick={() => setPick('period')}><span>{query ? 'Уся історія (пошук)' : periodName(period)}</span><span>›</span></button>
         <div className="m-histfilters">
@@ -1768,7 +1768,11 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
           <button className="m-accrow" onClick={() => setPick('category')}><span className="ellipsis">{cat?.name ?? 'Усі статті'}</span><span>›</span></button>
         </div>
         </div>
-        <div className="m-day m-histsum">{type === 'expense' ? 'Витрачено' : 'Отримано'} {query ? 'за весь час' : 'за період'}: <b className="num">{total}</b>{loading && ' · оновлюю…'}</div>
+        {/* 19.12 Юрій: the chosen account's balance stays in sight while scrolling */}
+        <div className={'m-day m-histsum' + (acc ? ' two' : '')}>
+          {acc && <div>Залишок {acc.name}: <span className="num c-balance">{money(acc.balance, acc.currency)}</span></div>}
+          <div>{type === 'expense' ? 'Витрачено' : 'Отримано'} {query ? 'за весь час' : 'за період'}: <b className="num">{total}</b>{loading && ' · оновлюю…'}</div>
+        </div>
         {items === null && loading ? <div className="empty">Завантаження…</div> : (
           <TxList items={shown} onSelect={(id) => { const it = shown.find((x) => x.id === id); if (it) setOpenTx(it); }}
             onDelete={async (i) => { enqueue({ id: SY.uid(), kind: 'delete', txId: i.id, at: new Date().toISOString(), tries: 0, item: i }); }} />
