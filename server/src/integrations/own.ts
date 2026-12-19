@@ -65,7 +65,8 @@ export async function visibleAccountIds(userId: string): Promise<Set<string>> {
 }
 
 export async function categories(userId: string) {
-  const { rows } = await pool.query('SELECT id, name, type, parent_id FROM own_categories WHERE user_id = $1 AND NOT deleted ORDER BY created_at, name', [userId]);
+  // 19.12 Юрій: TALKO's own folders (built-in business categories, ids exp_…/inc_…) never appear in «Гроші ОК», also if an import brings them again
+  const { rows } = await pool.query("SELECT id, name, type, parent_id FROM own_categories WHERE user_id = $1 AND NOT deleted AND id !~ '^(exp|inc)_' ORDER BY created_at, name", [userId]);
   return rows.map((c: any) => ({ id: c.id, name: c.name, type: c.type, parentId: c.parent_id || null }));
 }
 

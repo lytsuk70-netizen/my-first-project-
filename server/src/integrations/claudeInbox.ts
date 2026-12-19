@@ -69,6 +69,19 @@ export async function addItem(userId: string, noteId: string, i: number, it: Jso
     if (r.status !== 'saved') throw new Error('переказ не записано');
     return `записано переказ: ${from.name} → ${to.name} · ${amount} · ${date}`;
   }
+  // TALKO's built-in folders in the app's books: {"type":"talkocats"} lists them with how many operations use each;
+  // {"type":"talkocats","apply":true} deletes them (soft) — only when no operation uses any of them (19.12 Юрій «повидаляй», after his «так»)
+  if (it.type === 'talkocats') {
+    const { rows } = await pool.query(`SELECT c.id, c.name, c.type, c.parent_id,
+        (SELECT count(*)::int FROM own_tx t WHERE t.user_id = c.user_id AND t.category_id = c.id AND t.deleted_at IS NULL) AS n
+      FROM own_categories c WHERE c.user_id = $1 AND NOT c.deleted AND c.id ~ '^(exp|inc)_' ORDER BY c.type, COALESCE(c.parent_id, c.id), c.parent_id NULLS FIRST, c.name`, [userId]);
+    const used = rows.filter((r: any) => r.n > 0);
+    const list = rows.map((r: any) => `${r.type === 'income' ? 'дохід' : 'витрата'} · ${r.parent_id ? '   ' : '📁 '}${r.name} · операцій ${r.n}`).join('\n');
+    if (!it.apply) return `TALKO-статей у застосунку: ${rows.length}, з операціями: ${used.length}\n${list}`;
+    if (used.length) throw new Error(`не видалено: є операції в ${used.map((r: any) => r.name).join(', ')}`);
+    const d = await pool.query("UPDATE own_categories SET deleted = true WHERE user_id = $1 AND NOT deleted AND id ~ '^(exp|inc)_'", [userId]);
+    return `видалено статей TALKO: ${d.rowCount}`;
+  }
   // read-only check of one account: {"type":"audit","account":"Приват","from":"2026-12-15"} → exact balance, bank notices (with the bank's balance), app entries
   if (it.type === 'audit') {
     const acc = await resolve(userId, 'own_accounts', String(it.account ?? ''));

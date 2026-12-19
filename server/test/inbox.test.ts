@@ -104,3 +104,14 @@ test('audit: read-only report of one account (exact balance, bank notices, entri
   assert.match(r, /РАХУНОК Моно: застосунок показує .*, точно -?\d/);
   assert.match(r, /ЗАСТОСУНОК/); assert.match(r, /ПЕРЕКАЗИ:\n16\.12 · з рахунку · 18932/);
 });
+
+test('talkocats: lists TALKO built-in categories with their use; deletes only when none is used', async () => {
+  await pool.query("INSERT INTO own_categories (user_id, id, name, type) VALUES ($1,'exp_opex','Операційні витрати (OPEX)','expense'),($1,'exp_opex_rent','Оренда','expense')", [U]);
+  await pool.query("UPDATE own_categories SET parent_id = 'exp_opex' WHERE user_id = $1 AND id = 'exp_opex_rent'", [U]);
+  notes.set('c1', { entryId: 'c1', text: 'GOK-INBOX ' + JSON.stringify({ items: [{ type: 'talkocats' }] }), version: 'v1' });
+  await IN.poll(U);
+  assert.match([...notes.values()].find((n) => n.text.startsWith('GOK-RESULT c1')).text, /TALKO-статей у застосунку: 2, з операціями: 0/);
+  notes.set('c2', { entryId: 'c2', text: 'GOK-INBOX ' + JSON.stringify({ items: [{ type: 'talkocats', apply: true }] }), version: 'v1' });
+  await IN.poll(U);
+  assert.match([...notes.values()].find((n) => n.text.startsWith('GOK-RESULT c2')).text, /видалено статей TALKO: 2/);
+});
