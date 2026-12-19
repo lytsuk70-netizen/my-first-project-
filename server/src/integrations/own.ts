@@ -120,7 +120,7 @@ export async function transactions(userId: string, q: TxQuery) {
     FROM own_tx t JOIN own_accounts a ON a.user_id = t.user_id AND a.id = t.account_id AND NOT a.hidden
     LEFT JOIN own_categories c ON c.user_id = t.user_id AND c.id = t.category_id
     WHERE t.user_id = $1 AND t.deleted_at IS NULL AND ($10::boolean OR NOT t.no_cash) AND ($2::date IS NULL OR t.op_date >= $2) AND ($3::date IS NULL OR t.op_date <= $3)
-      AND ($4::text IS NULL OR t.type = $4) AND ($5::text IS NULL OR t.account_id = $5) AND ($6::text IS NULL OR t.category_id = $6) AND ($7::text IS NULL OR t.project_id = $7)
+      AND ($4::text IS NULL OR t.type = $4) AND ($5::text IS NULL OR t.account_id = $5) AND ($6::text IS NULL OR t.category_id IN (WITH RECURSIVE k(id) AS (SELECT $6::text UNION SELECT c2.id FROM own_categories c2 JOIN k ON c2.parent_id = k.id WHERE c2.user_id = $1) SELECT id FROM k)) AND ($7::text IS NULL OR t.project_id = $7)
       AND ($8::text IS NULL OR t.description ILIKE '%' || $8 || '%' OR t.counterparty ILIKE '%' || $8 || '%' OR c.name ILIKE '%' || $8 || '%')
     ORDER BY t.op_date DESC, t.created_at DESC, t.id DESC LIMIT $9`,
   [userId, q.from ?? null, q.to ?? null, q.type ?? null, q.accountId ?? null, q.categoryId ?? null, q.projectId ?? null, q.q || null, max + 1, !!q.withHistory]);

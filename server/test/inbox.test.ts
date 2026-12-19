@@ -115,3 +115,11 @@ test('talkocats: lists TALKO built-in categories with their use; deletes only wh
   await IN.poll(U);
   assert.match([...notes.values()].find((n) => n.text.startsWith('GOK-RESULT c2')).text, /видалено статей TALKO: 2/);
 });
+
+test('history by a folder (Дім) shows the operations of the categories inside it', async () => {
+  await pool.query("INSERT INTO own_categories (user_id, id, name, type) VALUES ($1,'dim','Дім','expense'),($1,'kom','Комунальні','expense')", [U]);
+  await pool.query("UPDATE own_categories SET parent_id = 'dim' WHERE user_id = $1 AND id = 'kom'", [U]);
+  await pool.query("INSERT INTO own_tx (user_id, id, type, amount, account_id, category_id, op_date) VALUES ($1,'k1','expense',300,'mono','kom','2026-12-10')", [U]);
+  const r = await OWN.transactions(U, { categoryId: 'dim', from: '2026-12-01', to: '2026-12-31' });
+  assert.deepEqual(r.items.map((x: any) => x.id), ['k1']);
+});
