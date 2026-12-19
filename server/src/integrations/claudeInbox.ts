@@ -94,9 +94,13 @@ export async function addItem(userId: string, noteId: string, i: number, it: Jso
           ?? (JSON.stringify(r).match(/(mcpc_[A-Za-z0-9]+)/)?.[1] ?? null);
         let r: Json = await talko(userId, 'talko_delete_category', { categoryId: id });
         const tok = tokIn(r);
-        if (tok) r = await talko(userId, 'talko_delete_category', { categoryId: id, confirmationToken: tok, confirmationReason: 'Юрій 19.12: прибрати статті «Гроші ОК» з TALKO' });
-        else throw new Error('TALKO не дав підтвердження: ' + JSON.stringify(r).slice(0, 150));
-        if (r.requiresConfirmation || r.error || tokIn(r) === tok) throw new Error(String(r.error?.message ?? r.error ?? r.message ?? 'не підтверджено'));
+        if (!tok) throw new Error('TALKO не дав підтвердження: ' + JSON.stringify(r).slice(0, 150));
+        let t: string | null = tok;
+        for (let round = 0; t && round < 3; round++) {
+          r = await talko(userId, 'talko_delete_category', { categoryId: id, confirmationToken: t, confirmationReason: 'Юрій 19.12: прибрати статті «Гроші ОК» з TALKO', ...(r.preview?.fingerprint || r.fingerprint ? { fingerprint: r.preview?.fingerprint ?? r.fingerprint } : {}) });
+          t = r.requiresConfirmation ? tokIn(r) : null;
+        }
+        if (r.requiresConfirmation || r.error) throw new Error('не підтверджено: ' + JSON.stringify(r).slice(0, 150));
         ok++;
       } catch (e: any) { bad.push(`${id}: ${String(e?.message ?? e).slice(0, 120)}`); }
     }
