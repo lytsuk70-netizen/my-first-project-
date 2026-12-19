@@ -589,6 +589,52 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
     if (!padHidden && st.dy > 50) setPadHidden(true);
     if (padHidden && st.dy < -25) setPadHidden(false);
   };
+  // 19.12 Юрій «миттєво»: a key press re-renders only the amount — the grid and the list stay mounted and are rebuilt only when their data changes
+  const pickRef = useRef(pick); pickRef.current = pick;
+  const catSig = categories.map((c) => c.id + ':' + c.name + ':' + (c.parentId ?? '')).join(',');
+  const gridEl = useMemo(() => (
+          <div className="m-cats" style={hasAmount ? undefined : { display: 'none' }}>
+            <button className="m-cat" onClick={() => setCatsOpen(true)}><span className="ic"><svg viewBox="0 0 448 512" width={40} height={40} fill="#a3437f"><path d="M64 32C28.7 32 0 60.7 0 96V416c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V96c0-35.3-28.7-64-64-64H64zm48 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16z" /></svg></span><span className="lbl">Всі статті</span></button>
+            {cats.filter(shownCat).map((c) => (
+              <button key={c.id} className="m-cat" disabled={busy} onClick={() => pickRef.current(c.id)} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onContextMenu={(e) => e.preventDefault()}>
+                <span className="ic"><CatEmoji name={c.name} type={type} folder={folders.has(c.id) && c.id !== folder && !/пв-?\s*\d/i.test(c.name)} size={44} /></span>
+                <span className="lbl">{c.name.replace(/^Витрати\s+/i, '')}</span>
+              </button>
+            ))}
+            {/* a folder opens over the grid, like «Деньги ОК»: the grid dims, the folder's icons show under its name */}
+            {folder && (
+              <div className="m-fold-ov" onClick={() => setFolder(null)}>
+                <div className="m-fold" onClick={(e) => e.stopPropagation()}>
+                  <div className="m-fold-h">{folderName}</div>
+                  <div className="m-cats">
+                    {folderKids.map((c) => (
+                      <button key={c.id} className="m-cat" disabled={busy} onClick={() => pickRef.current(c.id)} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onContextMenu={(e) => e.preventDefault()}>
+                        <span className="ic"><CatEmoji name={c.name} type={type} size={44} /></span>
+                        <span className="lbl">{c.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+            <div className="m-hint">{'Натисніть статтю — витрата запишеться. Утримайте — додати коментар чи дату.'}</div>
+          </div>
+  ), [cats, folder, catSig, type, hasAmount]); // eslint-disable-line react-hooks/exhaustive-deps
+  const itemsSig = items.map((x) => [x.id, x.amount, x.currency, x.comment, x.categoryName, x.localDate, x.time, x.accountId].join('|')).join('\n');
+  const pendSig = [...pendingIds].join(',');
+  const listEl = useMemo(() => (
+          <TxList items={items} compact dayHeads selected={sel} pending={pendingIds} onSelect={(id) => { setSel(id); if (id.startsWith('bank-')) { toast(BANK_WAIT); return; } const it = items.find((x) => x.id === id); if (it) setOpenTx(it); }}
+            onYesterday={(i) => {
+              if (i.id.startsWith('bank-')) { toast(BANK_WAIT); return; } const d = new Date(); d.setDate(d.getDate() - 1);
+              moveDate(i, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+            }}
+            onDate={(i) => { if (i.id.startsWith('bank-')) { toast(BANK_WAIT); return; } setEdit({ id: i.id, kind: 'date', value: i.localDate ?? todayISO() }); }}
+            onDelete={async (i) => {
+              if (i.id.startsWith('bank-')) { toast(BANK_WAIT); return; } if (sel === i.id) setSel(null);
+              enqueue({ id: SY.uid(), kind: 'delete', txId: i.id, at: new Date().toISOString(), tries: 0, item: i });
+            }}
+            />
+  ), [itemsSig, pendSig, sel]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className={'m-entry ' + (exp ? 'exp' : 'inc')}>
       <div className="m-head">
@@ -631,49 +677,11 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
       {/* today's header lives in the list (sticky, replaced by the next day's while scrolling); the strip only when today is empty */}
       {!items.some((x) => x.localDate === todayISO()) && <div className="m-strip">{exp ? 'Витрачено сьогодні' : 'Отримано сьогодні'}: <b className="num">{totalTxt}</b></div>}
       <div className="m-mid">
-        {hasAmount ? (
-          <div className="m-cats">
-            <button className="m-cat" onClick={() => setCatsOpen(true)}><span className="ic"><svg viewBox="0 0 448 512" width={40} height={40} fill="#a3437f"><path d="M64 32C28.7 32 0 60.7 0 96V416c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V96c0-35.3-28.7-64-64-64H64zm48 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16z" /></svg></span><span className="lbl">Всі статті</span></button>
-            {cats.filter(shownCat).map((c) => (
-              <button key={c.id} className="m-cat" disabled={busy} onClick={() => pick(c.id)} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onContextMenu={(e) => e.preventDefault()}>
-                <span className="ic"><CatEmoji name={c.name} type={type} folder={folders.has(c.id) && c.id !== folder && !/пв-?\s*\d/i.test(c.name)} size={44} /></span>
-                <span className="lbl">{c.name.replace(/^Витрати\s+/i, '')}</span>
-              </button>
-            ))}
-            {/* a folder opens over the grid, like «Деньги ОК»: the grid dims, the folder's icons show under its name */}
-            {folder && (
-              <div className="m-fold-ov" onClick={() => setFolder(null)}>
-                <div className="m-fold" onClick={(e) => e.stopPropagation()}>
-                  <div className="m-fold-h">{folderName}</div>
-                  <div className="m-cats">
-                    {folderKids.map((c) => (
-                      <button key={c.id} className="m-cat" disabled={busy} onClick={() => pick(c.id)} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onContextMenu={(e) => e.preventDefault()}>
-                        <span className="ic"><CatEmoji name={c.name} type={type} size={44} /></span>
-                        <span className="lbl">{c.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-            <div className="m-hint">{busy ? 'Записую…' : 'Натисніть статтю — витрата запишеться. Утримайте — додати коментар чи дату.'}</div>
-          </div>
-        ) : (
-          <div>
-          <TxList items={items} compact dayHeads selected={sel} pending={pendingIds} onSelect={(id) => { setSel(id); if (id.startsWith('bank-')) { toast(BANK_WAIT); return; } const it = items.find((x) => x.id === id); if (it) setOpenTx(it); }}
-            onYesterday={(i) => {
-              if (i.id.startsWith('bank-')) { toast(BANK_WAIT); return; } const d = new Date(); d.setDate(d.getDate() - 1);
-              moveDate(i, `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
-            }}
-            onDate={(i) => { if (i.id.startsWith('bank-')) { toast(BANK_WAIT); return; } setEdit({ id: i.id, kind: 'date', value: i.localDate ?? todayISO() }); }}
-            onDelete={async (i) => {
-              if (i.id.startsWith('bank-')) { toast(BANK_WAIT); return; } if (sel === i.id) setSel(null);
-              enqueue({ id: SY.uid(), kind: 'delete', txId: i.id, at: new Date().toISOString(), tries: 0, item: i });
-            }}
-            />
+        {gridEl}
+        <div style={hasAmount ? { display: 'none' } : undefined}>
+          {listEl}
           <button className="m-histlink" onClick={() => setHist(true)}>Історія</button>
-          </div>
-        )}
+        </div>
       </div>
       </div>
       {padHidden ? (
