@@ -2460,6 +2460,31 @@ function TBackup() {
 /** Local calendar day of an ISO time (a queued change keeps the day it was made). */
 function localDay(iso: string) { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 
+/**
+ * Volume slider that follows the finger (Юрій 19.12: «бігунки погано реагують на рух»): the phone's own slider fought the page
+ * scroll and rebuilt the sounds on every step. Here the whole wide strip is the grip, the page does not scroll under the finger,
+ * the number moves at once and the sound is rebuilt only when the finger is lifted.
+ */
+function VolSlider({ value, onMove, onDone }: { value: number; onMove: (v: number) => void; onDone: (v: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const cur = useRef(value);
+  const at = (x: number) => { const r = ref.current!.getBoundingClientRect(); return Math.round(Math.max(0, Math.min(1, (x - r.left) / r.width)) * 20) / 20; };
+  const move = (x: number) => { const v = at(x); if (v !== cur.current) { cur.current = v; onMove(v); } };
+  const pct = Math.round(value * 100);
+  return (
+    <div ref={ref} role="slider" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
+      style={{ position: 'relative', height: 44, marginTop: 4, touchAction: 'none', cursor: 'pointer' }}
+      onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); cur.current = value; move(e.clientX); }}
+      onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) move(e.clientX); }}
+      onPointerUp={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); onDone(cur.current); }}
+      onPointerCancel={() => onDone(cur.current)}>
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 19, height: 6, borderRadius: 3, background: '#3a3a3c' }} />
+      <div style={{ position: 'absolute', left: 0, width: pct + '%', top: 19, height: 6, borderRadius: 3, background: '#30d158' }} />
+      <div style={{ position: 'absolute', left: `calc(${pct}% - 14px)`, top: 8, width: 28, height: 28, borderRadius: 14, background: '#fff', boxShadow: '0 1px 4px rgba(0,0,0,.5)' }} />
+    </div>
+  );
+}
+
 function TSounds() {
   const [ch, setCh] = useState(SND.choice());
   const [vol, setVol] = useState(SND.volume());
@@ -2477,18 +2502,14 @@ function TSounds() {
       </div>
       <div className="card" style={{ marginBottom: 12 }}>
         <b>Загальна гучність: {Math.round(vol * 100)}%</b>
-        <input type="range" min={0} max={100} step={5} value={Math.round(vol * 100)} style={{ width: '100%', marginTop: 10, accentColor: '#30d158' }}
-          onChange={(e) => { const v = Number(e.target.value) / 100; SND.setVolume(v); setVol(v); }}
-          onPointerUp={() => SND.play('income')} onTouchEnd={() => SND.play('income')} />
+        <VolSlider value={vol} onMove={setVol} onDone={(v) => { SND.setVolume(v); setVol(v); SND.play('income'); }} />
       </div>
       {rows.map(([ev, title]) => (
         <div key={ev} className="card" style={{ marginBottom: 12 }}>
           <b>{title}</b>
           {ch[ev] !== 'off' && <div style={{ marginTop: 8 }}>
             <div className="faint">Гучність: {Math.round(evVol[ev] * 100)}%</div>
-            <input type="range" min={0} max={100} step={5} value={Math.round(evVol[ev] * 100)} style={{ width: '100%', marginTop: 6, accentColor: '#30d158' }}
-              onChange={(e) => { const v = Number(e.target.value) / 100; SND.setEventVolume(ev, v); setEvVol((x) => ({ ...x, [ev]: v })); }}
-              onPointerUp={() => SND.play(ev)} onTouchEnd={() => SND.play(ev)} />
+            <VolSlider value={evVol[ev]} onMove={(v) => setEvVol((x) => ({ ...x, [ev]: v }))} onDone={(v) => { SND.setEventVolume(ev, v); setEvVol((x) => ({ ...x, [ev]: v })); SND.play(ev); }} />
           </div>}
           <div className="list" style={{ marginTop: 8 }}>
             {[...SND.OPTIONS[ev], { id: 'off', name: 'Без звуку' }].map((o) => (
