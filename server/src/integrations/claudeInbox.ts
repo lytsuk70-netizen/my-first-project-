@@ -82,6 +82,23 @@ export async function addItem(userId: string, noteId: string, i: number, it: Jso
     const d = await pool.query("UPDATE own_categories SET deleted = true WHERE user_id = $1 AND NOT deleted AND id ~ '^(exp|inc)_'", [userId]);
     return `видалено статей TALKO: ${d.rowCount}`;
   }
+  // Юрій 19.12 («так» on the card): remove the app's categories from TALKO itself. {"type":"talkodel","ids":["…"]} — in the given order
+  // (children before folders); each one through TALKO's own preview + confirmation; TALKO refuses one that still has operations.
+  if (it.type === 'talkodel') {
+    const ids: string[] = Array.isArray(it.ids) ? it.ids.map(String).filter((x: string) => /^[A-Za-z0-9]{15,25}$/.test(x) && !/^(exp|inc)_/.test(x)) : [];
+    if (!ids.length) throw new Error('немає ids');
+    let ok = 0; const bad: string[] = [];
+    for (const id of ids) {
+      try {
+        let r: Json = await talko(userId, 'talko_delete_category', { categoryId: id });
+        const tok = r.confirmationToken ?? r.preview?.confirmationToken;
+        if (tok) r = await talko(userId, 'talko_delete_category', { categoryId: id, confirmationToken: tok, confirmationReason: 'Юрій 19.12: прибрати статті «Гроші ОК» з TALKO' });
+        if (r.requiresConfirmation || r.error) throw new Error(String(r.error?.message ?? r.error ?? r.message ?? 'не підтверджено'));
+        ok++;
+      } catch (e: any) { bad.push(`${id}: ${String(e?.message ?? e).slice(0, 120)}`); }
+    }
+    return `видалено з TALKO статей: ${ok} з ${ids.length}${bad.length ? '\nНЕ видалено:\n' + bad.join('\n') : ''}`;
+  }
   // read-only check of one account: {"type":"audit","account":"Приват","from":"2026-12-15"} → exact balance, bank notices (with the bank's balance), app entries
   if (it.type === 'audit') {
     const acc = await resolve(userId, 'own_accounts', String(it.account ?? ''));
