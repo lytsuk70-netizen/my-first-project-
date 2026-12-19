@@ -90,14 +90,20 @@ export async function addItem(userId: string, noteId: string, i: number, it: Jso
     let ok = 0; const bad: string[] = [];
     for (const id of ids) {
       try {
+        const tokIn = (r: Json): string | null => r.confirmationToken ?? r.approvalId ?? r.preview?.confirmationToken
+          ?? (JSON.stringify(r).match(/(mcpc_[A-Za-z0-9]+)/)?.[1] ?? null);
         let r: Json = await talko(userId, 'talko_delete_category', { categoryId: id });
-        const tok = r.confirmationToken ?? r.preview?.confirmationToken;
+        const tok = tokIn(r);
         if (tok) r = await talko(userId, 'talko_delete_category', { categoryId: id, confirmationToken: tok, confirmationReason: 'Юрій 19.12: прибрати статті «Гроші ОК» з TALKO' });
-        if (r.requiresConfirmation || r.error) throw new Error(String(r.error?.message ?? r.error ?? r.message ?? 'не підтверджено'));
+        else throw new Error('TALKO не дав підтвердження: ' + JSON.stringify(r).slice(0, 150));
+        if (r.requiresConfirmation || r.error || tokIn(r) === tok) throw new Error(String(r.error?.message ?? r.error ?? r.message ?? 'не підтверджено'));
         ok++;
       } catch (e: any) { bad.push(`${id}: ${String(e?.message ?? e).slice(0, 120)}`); }
     }
-    return `видалено з TALKO статей: ${ok} з ${ids.length}${bad.length ? '\nНЕ видалено:\n' + bad.join('\n') : ''}`;
+    // check in TALKO itself what is really gone (the first run counted previews as done)
+    const left = new Set(((await talko(userId, 'talko_list_finance_categories', {})).categories ?? []).map((c: Json) => String(c.id)));
+    const still = ids.filter((x) => left.has(x));
+    return `видалено з TALKO статей: ${ids.length - still.length} з ${ids.length} (перевірено в TALKO), відповідей «ок» ${ok}${still.length ? '\nЛИШИЛИСЬ: ' + still.join(', ') : ''}${bad.length ? '\nПомилки:\n' + bad.slice(0, 20).join('\n') : ''}`;
   }
   // read-only check of one account: {"type":"audit","account":"Приват","from":"2026-12-15"} → exact balance, bank notices (with the bank's balance), app entries
   if (it.type === 'audit') {
