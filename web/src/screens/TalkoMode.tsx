@@ -475,7 +475,14 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   const shown = chosen && !first.some((a) => a.id === chosen.id) ? [...first.slice(0, PAGE - 1), chosen] : first;
   void page; void setPage;
   const folders = folderIds(categories.filter(shownCat));
-  const cats = mainCategories(categories, type).filter((c) => !c.parentId || !folders.has(c.parentId) || !mainCategories(categories, type).some((m) => m.id === c.parentId));
+  // 19.12 Юрій: no folders on this screen — only the categories he uses most, the most used on top; the rest via «Всі статті»
+  const cats = useMemo(() => {
+    const own = categories.filter((c) => c.type === type && shownCat(c));
+    const isFolder = (c: TCategory) => folders.has(c.id) && !/пв-?\s*\d/i.test(c.name) && own.some((k) => k.parentId === c.id);
+    const leaves = own.filter((c) => !isFolder(c));
+    const used = leaves.map((c, i) => ({ c, i, s: US.scoreC(c.id) })).filter((x) => x.s > 0).sort((p, q) => q.s - p.s || p.i - q.i).map((x) => x.c);
+    return used.length ? used : mainCategories(categories, type).filter((c) => !isFolder(c));
+  }, [categories, type]); // eslint-disable-line react-hooks/exhaustive-deps
   const folderName = folder ? categories.find((c) => c.id === folder)?.name : null;
   const folderKids = folder ? categories.filter((c) => c.parentId === folder && shownCat(c)) : [];
   const todayTotal = items.filter((x) => x.localDate === todayISO()).reduce((s: Record<string, number>, x: TTx) => ({ ...s, [x.currency]: (s[x.currency] ?? 0) + whole(x.amount) }), {});

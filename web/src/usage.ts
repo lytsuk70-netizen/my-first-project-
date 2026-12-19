@@ -50,7 +50,7 @@ export async function refresh(force = false): Promise<boolean> {
 }
 
 const scoreA = (id: string) => (u.seedA[id] ?? 0) + (u.localA[id] ?? 0);
-const scoreC = (id: string) => (u.seedC[id] ?? 0) + (u.localC[id] ?? 0);
+export const scoreC = (id: string) => (u.seedC[id] ?? 0) + (u.localC[id] ?? 0);
 
 /** Most used accounts first; equal ones keep TALKO's order. */
 export function sortAccounts<T extends { id: string }>(list: T[]): T[] {
