@@ -1516,8 +1516,10 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   });
   if (mode === 'account') return <ListPicker title="Рахунок" value={tx.accountId} onClose={() => setMode(null)}
     items={accounts.map((a) => ({ id: a.id, label: a.name, sub: money(a.balance, a.currency) }))} onPick={moveAccount} />;
-  if (mode === 'category') return <ListPicker title="Стаття" value={tx.categoryId ?? ''} onClose={() => setMode(null)}
-    items={catTree} onPick={(id) => { if (id !== tx.categoryId) edit({ categoryId: id }, { categoryName: categories.find((c) => c.id === id)?.name }); }} />;
+  void catTree;
+  // 19.12 Юрій: the category picker looks like the «Витрати» grid — icons, the most used on top, «Всі статті» for the rest
+  if (mode === 'category') return <CatGridPicker type={tx.type} value={tx.categoryId ?? ''} onClose={() => setMode(null)}
+    onPick={(id) => { setMode(null); if (id !== tx.categoryId) edit({ categoryId: id }, { categoryName: categories.find((c) => c.id === id)?.name }); }} />;
   const comment = cleanComment(tx.comment, tx.categoryName, acc?.name);
   // the saved text is remembered here: the list may show it a moment later or with line breaks folded, and the ✓ must not stay (Юрій, 15.12)
   const norm = (x: string) => x.replace(/\s+/g, ' ').trim();
@@ -1835,6 +1837,55 @@ function groupReport(rows: { id: string; name: string; total: string; count: num
   }
   const total = [...g.values()].reduce((s, x) => s + x.cents, 0);
   return [...g.values()].sort((a, b) => b.cents - a.cents).map((x) => ({ id: x.id, name: x.name, total: (x.cents / 100).toFixed(2), count: x.count, percent: total ? Math.round((x.cents * 10000) / total) / 100 : 0, folder: x.id !== '—' && cats.some((k) => k.parentId === x.id) }));
+}
+
+/** Category picker as an icon grid, like the «Витрати» screen: «Всі статті» first, then the most used categories; «Всі статті» shows every category, folders open over the grid. */
+function CatGridPicker({ type, value, onPick, onClose }: { type: 'income' | 'expense'; value: string; onPick: (id: string) => void; onClose: () => void }) {
+  const { categories } = useTalko();
+  const [all, setAll] = useState(false);
+  const [folder, setFolder] = useState<string | null>(null);
+  const own = categories.filter((c) => c.type === type && (shownCat(c) || c.id === value));
+  const isRoot = (c: TCategory) => !c.parentId && /особист/i.test(c.name);
+  const isFolder = (c: TCategory) => !isRoot(c) && !/пв-?\s*\d/i.test(c.name) && own.some((k) => k.parentId === c.id);
+  const folderSet = new Set(own.filter(isFolder).map((c) => c.id));
+  const used = useMemo(() => {
+    const leaves = own.filter((c) => !isRoot(c) && !isFolder(c));
+    const u = leaves.map((c, i) => ({ c, i, s: US.scoreC(c.id) })).filter((x) => x.s > 0).sort((p, q) => q.s - p.s || p.i - q.i).map((x) => x.c);
+    const list = u.length ? u : leaves;
+    const cur = own.find((c) => c.id === value);
+    return cur && !list.some((c) => c.id === cur.id) && !isFolder(cur) ? [cur, ...list] : list;
+  }, [categories, type]); // eslint-disable-line react-hooks/exhaustive-deps
+  const top = own.filter((c) => !isRoot(c) && !(c.parentId && folderSet.has(c.parentId)));
+  const kids = folder ? own.filter((c) => c.parentId === folder) : [];
+  const tile = (c: TCategory) => {
+    const f = folderSet.has(c.id);
+    const on = c.id === value || (f && own.some((k) => k.parentId === c.id && k.id === value));
+    return (
+      <button key={c.id} className="m-cat" onClick={() => (f ? setFolder(c.id) : onPick(c.id))} style={on ? { background: 'var(--surface-2, #2c2c2e)', borderRadius: 14 } : undefined}>
+        <span className="ic"><CatEmoji name={c.name} type={type} folder={f} size={44} /></span>
+        <span className="lbl">{c.name.replace(/^Витрати\s+/i, '')}</span>
+      </button>
+    );
+  };
+  return (
+    <div className="m-hist">
+      <div className="m-picker-top"><button onClick={() => (all ? setAll(false) : onClose())} aria-label="Назад">‹</button><b>{all ? 'Всі статті' : 'Стаття'}</b><span /></div>
+      <div className="m-histbody">
+        <div className="m-cats" style={{ position: 'relative' }}>
+          {!all && <button className="m-cat" onClick={() => setAll(true)}><span className="ic"><svg viewBox="0 0 448 512" width={40} height={40} fill="#a3437f"><path d="M64 32C28.7 32 0 60.7 0 96V416c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V96c0-35.3-28.7-64-64-64H64zm48 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16z" /></svg></span><span className="lbl">Всі статті</span></button>}
+          {(all ? top : used).map(tile)}
+        </div>
+        {folder && (
+          <div className="m-fold-ov" onClick={() => setFolder(null)}>
+            <div className="m-fold" onClick={(e) => e.stopPropagation()}>
+              <div className="m-fold-h">{categories.find((c) => c.id === folder)?.name}</div>
+              <div className="m-cats">{kids.map(tile)}</div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function TReports() {
