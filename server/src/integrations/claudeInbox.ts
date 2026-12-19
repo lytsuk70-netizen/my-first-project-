@@ -93,6 +93,12 @@ export async function addItem(userId: string, noteId: string, i: number, it: Jso
         const tokIn = (r: Json): string | null => r.confirmationToken ?? r.approvalId ?? r.preview?.confirmationToken
           ?? (JSON.stringify(r).match(/(mcpc_[A-Za-z0-9]+)/)?.[1] ?? null);
         let r: Json = await talko(userId, 'talko_delete_category', { categoryId: id });
+        // this connection first gets a plain preview with a fingerprint: the same call with it asks for the confirmation
+        for (let k = 0; k < 2 && !tokIn(r) && (r.fingerprint || r.preview?.fingerprint); k++) {
+          if (Array.isArray(r.blockers) && r.blockers.length) throw new Error('TALKO не дає: ' + JSON.stringify(r.blockers).slice(0, 150));
+          r = await talko(userId, 'talko_delete_category', { categoryId: id, fingerprint: r.fingerprint ?? r.preview?.fingerprint, ...(k ? { confirmed: true } : {}) });
+        }
+        if (r.deleted) { ok++; continue; }
         const tok = tokIn(r);
         if (!tok) throw new Error('TALKO не дав підтвердження: ' + JSON.stringify(r).slice(0, 150));
         let t: string | null = tok;
