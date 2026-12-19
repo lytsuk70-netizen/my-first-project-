@@ -96,3 +96,11 @@ test('edit: one recorded operation gets another category', async () => {
   assert.equal((await pool.query("SELECT category_id FROM own_tx WHERE user_id = $1 AND id = 'tx_p1'", [U])).rows[0].category_id, 'kran');
   assert.equal((await pool.query("SELECT category_id FROM bank_inbox WHERE user_id = $1 AND talko_id = 'tx_p1'", [U])).rows[0].category_id, 'kran');
 });
+
+test('audit: read-only report of one account (exact balance, bank notices, entries)', async () => {
+  notes.set('a1', { entryId: 'a1', text: 'GOK-INBOX ' + JSON.stringify({ items: [{ type: 'audit', account: 'Моно', from: '2026-12-01' }] }), version: 'v1' });
+  await IN.poll(U);
+  const r = [...notes.values()].find((n) => n.text.startsWith('GOK-RESULT a1')).text;
+  assert.match(r, /РАХУНОК Моно: застосунок показує .*, точно -?\d/);
+  assert.match(r, /ЗАСТОСУНОК/); assert.match(r, /ПЕРЕКАЗИ:\n16\.12 · з рахунку · 18932/);
+});

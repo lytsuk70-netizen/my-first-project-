@@ -69,6 +69,32 @@ export async function addItem(userId: string, noteId: string, i: number, it: Jso
     if (r.status !== 'saved') throw new Error('переказ не записано');
     return `записано переказ: ${from.name} → ${to.name} · ${amount} · ${date}`;
   }
+  // read-only check of one account: {"type":"audit","account":"Приват","from":"2026-12-15"} → exact balance, bank notices (with the bank's balance), app entries
+  if (it.type === 'audit') {
+    const acc = await resolve(userId, 'own_accounts', String(it.account ?? ''));
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(it.from ?? '')) ? String(it.from) : new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10);
+    const all = await OWN.accounts(userId);
+    const me = (all.accounts as any[]).find((a) => a.id === acc.id);
+    const exact = (await pool.query(`SELECT (a.opening_balance
+        + COALESCE((SELECT sum(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END) FROM own_tx t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.deleted_at IS NULL AND NOT COALESCE(t.no_cash, false)), 0)
+        + COALESCE((SELECT sum(COALESCE(r.amount_to, r.amount)) FROM own_transfers r WHERE r.user_id = a.user_id AND r.to_account_id = a.id AND r.deleted_at IS NULL), 0)
+        - COALESCE((SELECT sum(r.amount) FROM own_transfers r WHERE r.user_id = a.user_id AND r.from_account_id = a.id AND r.deleted_at IS NULL), 0))::text AS b
+      FROM own_accounts a WHERE a.user_id = $1 AND a.id = $2`, [userId, acc.id]).catch((e) => ({ rows: [{ b: 'помилка ' + e.message }] }))).rows[0]?.b;
+    const out = [`РАХУНОК ${acc.name}: застосунок показує ${me?.balance}, точно ${exact}`];
+    const bank = await pool.query(`SELECT to_char(occurred_at AT TIME ZONE 'Europe/Kyiv', 'DD.MM HH24:MI') AS t, type, amount, status, talko_id, substring(raw from 'Бал\.?\s*([-\d\s.,]+)') AS bal
+      FROM bank_inbox WHERE user_id = $1 AND account_id = $2 AND occurred_at >= $3::date ORDER BY occurred_at`, [userId, acc.id, from]);
+    out.push('БАНК (час · тип · сума · статус · залишок у банку · id):');
+    for (const b of bank.rows) out.push(`${b.t} · ${b.type} · ${b.amount} · ${b.status} · ${(b.bal ?? '').trim()} · ${b.talko_id ?? ''}`);
+    const tx = await pool.query(`SELECT id, to_char(op_date, 'DD.MM') AS d, type, amount::text AS amount, source, left(description, 40) AS d2, to_char(created_at AT TIME ZONE 'Europe/Kyiv', 'DD.MM HH24:MI') AS c
+      FROM own_tx WHERE user_id = $1 AND account_id = $2 AND deleted_at IS NULL AND op_date >= $3::date ORDER BY op_date, created_at`, [userId, acc.id, from]);
+    out.push('ЗАСТОСУНОК (дата · тип · сума · джерело · коментар · створено · id):');
+    for (const t of tx.rows) out.push(`${t.d} · ${t.type} · ${t.amount} · ${t.source} · ${t.d2} · ${t.c} · ${t.id}`);
+    const tr = await pool.query(`SELECT to_char(op_date, 'DD.MM') AS d, from_account_id = $2 AS out, amount::text AS amount, amount_to::text AS amount_to, left(description, 30) AS d2
+      FROM own_transfers WHERE user_id = $1 AND (from_account_id = $2 OR to_account_id = $2) AND deleted_at IS NULL AND op_date >= $3::date ORDER BY op_date, created_at`, [userId, acc.id, from]);
+    out.push('ПЕРЕКАЗИ:');
+    for (const t of tr.rows) out.push(`${t.d} · ${t.out ? 'з рахунку' : 'на рахунок'} · ${t.out ? t.amount : (t.amount_to ?? t.amount)} · ${t.d2}`);
+    return out.join('\n');
+  }
   const type = it.type === 'income' ? 'income' : it.type === 'expense' ? 'expense' : null;
   if (!type) throw new Error('type має бути expense або income');
   const amount = String(it.amount ?? '').replace(/\s/g, '').replace(',', '.');
