@@ -282,7 +282,7 @@ async function paymentOfPrompt(userId: string, line: string): Promise<number | n
   const whole = Number(mm[1].replace(/[\s\u00a0\u202f]/g, ''));
   const who = (mm[2] ?? '').trim();
   const { rows } = await pool.query(`SELECT id, merchant FROM bank_inbox WHERE user_id = $1 AND status = 'saved' AND created_at > now() - interval '3 days'
-    AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $2 ORDER BY created_at DESC`, [userId, whole]);
+    AND $2 IN (floor(replace(replace(amount, ' ', ''), ',', '.')::numeric), round(replace(replace(amount, ' ', ''), ',', '.')::numeric)) ORDER BY created_at DESC`, [userId, whole]);
   const pick = who ? rows.find((r: any) => String(r.merchant ?? '').trim() === who) ?? rows.find((r: any) => r.merchant && who.startsWith(String(r.merchant).slice(0, 12))) : rows.length === 1 ? rows[0] : null;
   return pick ? Number(pick.id) : null;
 }
@@ -291,7 +291,7 @@ async function paymentOfLine(userId: string, line: string): Promise<number | nul
   if (!mm) return null;
   const whole = Number(mm[1].replace(/[\s\u00a0\u202f]/g, ''));
   const { rows } = await pool.query(`SELECT id, merchant FROM bank_inbox WHERE user_id = $1 AND status = 'saved' AND created_at > now() - interval '3 days'
-    AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $2 ORDER BY created_at DESC`, [userId, whole]);
+    AND $2 IN (floor(replace(replace(amount, ' ', ''), ',', '.')::numeric), round(replace(replace(amount, ' ', ''), ',', '.')::numeric)) ORDER BY created_at DESC`, [userId, whole]);
   const pick = mm[2] ? rows.find((r: any) => r.merchant && mm[2].startsWith(String(r.merchant).slice(0, 12))) ?? rows[0] : rows[0];
   return pick ? Number(pick.id) : null;
 }
@@ -670,7 +670,8 @@ function startBot(userId: string) {
   })();
 }
 
-function money0(a: unknown) { return `${Math.floor(num(a)).toLocaleString('uk-UA')} ₴`; }
+// whole hryvnias, rounded: under 50 kopecks down, 50 and more up (Юрій 19.12)
+function money0(a: unknown) { return `${Math.round(num(a)).toLocaleString('uk-UA')} ₴`; }
 
 async function onUpdate(userId: string, token: string, b: any, u: any) {
   if (u.callback_query) {
@@ -871,7 +872,7 @@ async function correctByText(userId: string, token: string, chat: string, text: 
   const sc = splitComment(name); name = sc.name || name; const comment = sc.comment;
   // the latest payment of that sum the bot recorded in the last 3 days
   const { rows } = await pool.query(`SELECT id, amount, merchant, type, account_id, category_id, talko_id, occurred_at FROM bank_inbox WHERE user_id = $1 AND status = 'saved'
-    AND created_at > now() - interval '3 days' AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $2 ORDER BY occurred_at DESC LIMIT 1`, [userId, whole]);
+    AND created_at > now() - interval '3 days' AND $2 IN (floor(replace(replace(amount, ' ', ''), ',', '.')::numeric), round(replace(replace(amount, ' ', ''), ',', '.')::numeric)) ORDER BY occurred_at DESC LIMIT 1`, [userId, whole]);
   const it = rows[0]; if (!it) return false;
   const all = await TK.categories(userId);
   const type = it.type === 'income' ? 'income' : 'expense';

@@ -4,8 +4,8 @@ export function fmtAmount(value: string | null | undefined, currency?: string, o
   if (value === null || value === undefined) return '—';
   // amounts are kept to the kopeck but shown in whole units (Юрій: «рахуй копійки, але не показуй»)
   const n = Number(String(value).replace(',', '.'));
-  // kopecks/cents are dropped, never rounded up: 264 125,56 $ shows as 264 125 $ (Юрій, 05.12)
-  if (Number.isFinite(n)) value = String(Math.trunc(n + (n >= 0 ? 1e-6 : -1e-6)) || 0);
+  // Юрій 19.12: rounded to whole units — under 50 kopecks down, 50 and more up (5 933,45 → 5 933; 5 933,50 → 5 934)
+  if (Number.isFinite(n)) value = String(wholeUnits(n) || 0);
   const neg = value.startsWith('-');
   const [i, f] = value.replace('-', '').split('.');
   const int = i.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
@@ -14,6 +14,9 @@ export function fmtAmount(value: string | null | undefined, currency?: string, o
   const sign = neg ? '−' : opts.sign ? '+' : '';
   return `${sign}${body}${sym ? ' ' + sym : ''}`;
 }
+
+/** Whole units, half away from zero (works on 2-decimal values without float slips). */
+export function wholeUnits(n: number): number { const c = Math.round(Math.abs(n) * 100); return Math.sign(n) * Math.floor((c + 50) / 100); }
 
 export const SYMBOLS: Record<string, string> = { UAH: '₴', USD: '$', EUR: '€', PLN: 'zł', GBP: '£', CHF: 'Fr', CZK: 'Kč', CAD: 'C$', JPY: '¥', BTC: '₿' };
 export const money = (v: string | null | undefined, c?: string, sign = false) => fmtAmount(v, c, { symbol: SYMBOLS, sign });

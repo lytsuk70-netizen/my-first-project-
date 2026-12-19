@@ -8,7 +8,7 @@ import { api, del, get, post, put, qs } from '../api';
 import { Bars, Donut } from '../components/Charts';
 import { ErrorBox, Field, Icons, Sheet, fmtDay } from '../components/ui';
 import { useT } from '../i18n';
-import { money, normalizeAmountInput, todayISO } from '../money';
+import { money, normalizeAmountInput, todayISO, wholeUnits } from '../money';
 import * as FQ from '../fileQueue';
 import * as SY from '../talkoSync';
 import * as US from '../usage';
@@ -376,7 +376,7 @@ function applyEdit(x: TTx, o: Extract<Op, { kind: 'edit' }>): TTx {
 /** YYYY-MM-DD of today + offset days, in the phone's time zone. */
 function isoDay(offset = 0) { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 /** Day/period totals = the sum of the whole hryvnias shown on each row, like «Деньги ОК» (16.12: 2 410 vs 2 409). */
-const whole = (a: string | number) => Math.trunc(Number(a));
+const whole = (a: string | number) => wholeUnits(Number(String(a).replace(',', '.')));
 function sumByCurrency(list: TTx[]) {
   const m: Record<string, number> = {};
   for (const x of list) m[x.currency] = (m[x.currency] ?? 0) + whole(x.amount);
@@ -2651,7 +2651,7 @@ function TBankInbox({ onClose, onDone }: { onClose: () => void; onDone: () => vo
                 <div className="t1">{it.merchant || it.raw.slice(0, 60)}</div>
                 <div className="t2">{accounts.find((a) => a.id === it.accountId)?.name ?? 'Приват'} · {new Date(it.occurredAt).toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{it.type === 'income' ? ' · дохід' : ''}</div>
               </div>
-              <b className="num" style={{ color: it.type === 'income' ? 'var(--income)' : 'var(--expense)' }}>{it.amount ? Math.floor(Number(String(it.amount).replace(',', '.'))) + ' ₴' : '?'}</b>
+              <b className="num" style={{ color: it.type === 'income' ? 'var(--income)' : 'var(--expense)' }}>{it.amount ? wholeUnits(Number(String(it.amount).replace(',', '.'))) + ' ₴' : '?'}</b>
               <button className="btn small" style={{ marginLeft: 8 }} onClick={async () => { setItems((x) => (x ?? []).filter((y) => y.id !== it.id)); await post('/bank-inbox/' + it.id + '/ignore').catch(() => {}); onDone(); }}>Пропустити</button>
             </div>
           ))}
