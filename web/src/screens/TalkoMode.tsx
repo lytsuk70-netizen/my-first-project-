@@ -2464,6 +2464,7 @@ function TSounds() {
   const [ch, setCh] = useState(SND.choice());
   const [vol, setVol] = useState(SND.volume());
   const [fastOn, setFastOn] = useState(SND.fast());
+  const [evVol, setEvVol] = useState(() => Object.fromEntries((Object.keys(SND.OPTIONS) as SND.SoundEvent[]).map((e) => [e, SND.eventVolume(e)])) as Record<SND.SoundEvent, number>);
   const rows: Array<[SND.SoundEvent, string]> = [['income', 'Надходження коштів'], ['expense', 'Витрата'], ['transfer', 'Переказ з рахунку на рахунок'], ['delete', 'Видалення операції'], ['keys', 'Клацання клавіш калькулятора'], ['backspace', 'Клавіша стирання ⌫'], ['comma', 'Клавіша коми']];
   return (
     <div>
@@ -2475,7 +2476,7 @@ function TSounds() {
         </button>
       </div>
       <div className="card" style={{ marginBottom: 12 }}>
-        <b>Гучність звуків: {Math.round(vol * 100)}%</b>
+        <b>Загальна гучність: {Math.round(vol * 100)}%</b>
         <input type="range" min={0} max={100} step={5} value={Math.round(vol * 100)} style={{ width: '100%', marginTop: 10, accentColor: '#30d158' }}
           onChange={(e) => { const v = Number(e.target.value) / 100; SND.setVolume(v); setVol(v); }}
           onPointerUp={() => SND.play('income')} onTouchEnd={() => SND.play('income')} />
@@ -2483,9 +2484,15 @@ function TSounds() {
       {rows.map(([ev, title]) => (
         <div key={ev} className="card" style={{ marginBottom: 12 }}>
           <b>{title}</b>
+          {ch[ev] !== 'off' && <div style={{ marginTop: 8 }}>
+            <div className="faint">Гучність: {Math.round(evVol[ev] * 100)}%</div>
+            <input type="range" min={0} max={100} step={5} value={Math.round(evVol[ev] * 100)} style={{ width: '100%', marginTop: 6, accentColor: '#30d158' }}
+              onChange={(e) => { const v = Number(e.target.value) / 100; SND.setEventVolume(ev, v); setEvVol((x) => ({ ...x, [ev]: v })); }}
+              onPointerUp={() => SND.play(ev)} onTouchEnd={() => SND.play(ev)} />
+          </div>}
           <div className="list" style={{ marginTop: 8 }}>
             {[...SND.OPTIONS[ev], { id: 'off', name: 'Без звуку' }].map((o) => (
-              <button key={o.id} className="item" onPointerDown={() => { if (o.id !== 'off') SND.playId(o.id); }} onClick={() => { SND.setChoice(ev, o.id); setCh(SND.choice()); }}>
+              <button key={o.id} className="item" onPointerDown={() => { if (o.id !== 'off') SND.playId(o.id, SND.effVolume(ev)); }} onClick={() => { SND.setChoice(ev, o.id); setCh(SND.choice()); }}>
                 <span className="ic">{o.id === 'off' ? '🔇' : '▶️'}</span><div className="main"><div className="t1">{o.name}</div></div>{ch[ev] === o.id ? <span style={{ color: '#30d158', fontSize: 20 }}>✓</span> : null}
               </button>
             ))}
