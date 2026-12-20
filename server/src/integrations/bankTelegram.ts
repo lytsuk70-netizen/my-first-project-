@@ -303,6 +303,11 @@ async function notifyBot(userId: string, id: number, r: any) {
   const { rows } = await pool.query('SELECT token_enc, chat_id FROM bank_bots WHERE user_id = $1', [userId]);
   if (!rows[0]?.chat_id) return;
   const token = decrypt(rows[0].token_enc);
+  if (r.status === 'pending') {
+    // one side of a transfer between Юрій's own banks: when the other side is already here, it is a «Переказ»
+    const paired = await pairTransfers(userId).catch((e) => { console.error('[bank] pair', e?.message ?? e); return new Map<number, string>(); });
+    if (paired.has(id)) { await botCall(token, 'sendMessage', { chat_id: rows[0].chat_id, text: paired.get(id)! }); return; }
+  }
   const line = resultLine(r);
   // a recorded payment gets its own «✍️ Додати коментар» button, so a comment always goes to this one
   const markup = r.status === 'pending' ? await catKeyboard(userId, id, r.cats ?? [])
@@ -653,7 +658,10 @@ export async function removeBot(userId: string) {
 
 export async function startAllBots() {
   const { rows } = await pool.query('SELECT user_id FROM bank_bots');
-  for (const r of rows) startBot(r.user_id);
+  for (const r of rows) {
+    startBot(r.user_id);
+    pairTransfers(r.user_id).then((m) => { if (m.size) notifyOwners([...new Set(m.values())].join('\n')); }).catch(() => {});
+  }
 }
 
 function startBot(userId: string) {
@@ -723,7 +731,9 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
         // money between Юрій's own cards is a «Переказ», not an expense or income: not written from here
         await pool.query("UPDATE bank_inbox SET status = 'ignored' WHERE id = $1 AND user_id = $2 AND status = 'pending'", [Number(id), userId]);
         await botCall(token, 'editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
-        await botCall(token, 'sendMessage', { chat_id: chat, text: '🔁 Це переказ між вашими рахунками — як витрату чи дохід не записую. Сам переказ внесіть у застосунку (Переказ) або напишіть Claude.' });
+        const paired = await pairTransfers(userId).catch(() => new Map<number, string>());
+        await botCall(token, 'sendMessage', { chat_id: chat, text: paired.get(Number(id))
+          ?? '🔁 Це переказ між вашими рахунками — як витрату чи дохід не записую. Щойно прийде друга частина з іншого банку, запишу переказ сам.' });
         return;
       }
       if (kind === 'm') {
@@ -965,4 +975,39 @@ export async function handleReady(userId: string, chat: string, key: string, raw
   try { r = await processItem(userId, id, raw, at, pre); }
   catch (e: any) { await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]); r = { status: 'error', error: e?.message ?? String(e) }; }
   await notifyBot(userId, id, r).catch((e) => console.error('[bank] notify', e?.message ?? e));
+}
+
+/**
+ * Money between Юрій's own banks (Кредо → Моно, Моно → Кредо, Приват ↔ …): the debit on one bank and the credit on the
+ * other become ONE «Переказ» in the app, never an expense or income, never twice (Юрій, 20.12). Pairs: opposite types,
+ * same amount, different accounts in the same currency, within 30 minutes, and at least one side is Юрій himself
+ * (his name as payee) or has no payee (Кредобанк SMS). Returns the inbox ids that became a transfer, with a line each.
+ */
+const SELF = /луцюк\s+ю|lutsiuk|lutsyuk|на свою карт|між власними|своїх рахунк|переказ|переведення|transfer|monobank|моно|кредобанк|kredo|приватбанк|privat/i;
+export async function pairTransfers(userId: string): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant FROM bank_inbox
+    WHERE user_id = $1 AND status IN ('pending','ignored') AND account_id IS NOT NULL AND type IN ('income','expense')
+      AND occurred_at > now() - interval '3 days' ORDER BY occurred_at`, [userId]);
+  if (rows.length < 2) return out;
+  const acc = (await TK.accounts(userId)).accounts as any[];
+  const byId = new Map(acc.map((a: any) => [String(a.id), a]));
+  const used = new Set<number>();
+  for (const e of rows.filter((r: any) => r.type === 'expense')) {
+    if (used.has(e.id)) continue;
+    const i = rows.find((r: any) => r.type === 'income' && !used.has(r.id) && r.account_id !== e.account_id
+      && num(r.amount) === num(e.amount)
+      && Math.abs(new Date(r.occurred_at).getTime() - new Date(e.occurred_at).getTime()) <= 30 * 60_000
+      && byId.get(r.account_id)?.currency === byId.get(e.account_id)?.currency
+      && (SELF.test(e.merchant ?? '') || SELF.test(r.merchant ?? '') || !e.merchant || !r.merchant));
+    if (!i) continue;
+    const date = kyivDay(new Date(e.occurred_at));
+    const already = await OWN.findTransfer(userId, { fromAccountId: e.account_id, toAccountId: i.account_id, amount: String(e.amount), date });
+    if (!already) await OWN.transfer(userId, { fromAccountId: e.account_id, toAccountId: i.account_id, amount: String(e.amount), date, description: '' }, 'ok');
+    await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = ANY($1)", [[e.id, i.id]]);
+    used.add(e.id); used.add(i.id);
+    const line = `🔁 Переказ ${byId.get(e.account_id)?.name ?? '?'} → ${byId.get(i.account_id)?.name ?? '?'} ${money0(e.amount)}${already ? ' (вже був у застосунку)' : ' записано'}`;
+    out.set(e.id, line); out.set(i.id, line);
+  }
+  return out;
 }
