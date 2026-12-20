@@ -375,18 +375,27 @@ const ASK_ALWAYS = /кондитерськ/i;
 // only the internet card's own notices are ignored — Privat marks the card as «5*69» (money arriving on it, its purchases)
 const INTERNET_CARD = (t: string) => /(^|[^\d*.,])\d\*69(?![\d.,])/.test(t) && !/(^|[^\d*.,])\d\*55(?![\d.,])/.test(t);
 
-async function processItem(userId: string, id: number, text: string, at: Date) {
+type Pre = { amount: string; currency: string; type: 'income' | 'expense'; merchant: string; accountId: string };
+async function processItem(userId: string, id: number, text: string, at: Date, pre?: Pre) {
   const [acc, cats] = await Promise.all([TK.accounts(userId), TK.categories(userId)]);
   const accounts = acc.accounts.map((a: any) => ({ id: String(a.id), name: String(a.name), currency: String(a.currency) }));
-  const p = parseSms(text, accounts, cats.map((c: any) => ({ id: c.id, name: c.name, type: c.type })), { now: at });
-  if (!p.amount) { await pool.query("UPDATE bank_inbox SET status = 'skip' WHERE id = $1", [id]); return { status: 'skip' as const }; } // not a payment (codes, news…)
-  // Юрій's internet card *0169 (07.12): ignored — money put on it is recorded once, from Приват, with what it was for
-  if (INTERNET_CARD(text)) { await pool.query("UPDATE bank_inbox SET status = 'card' WHERE id = $1", [id]); return { status: 'skip' as const }; }
-  const currency = p.currency ?? 'UAH';
-  const privat = accounts.filter((a) => /^приват$/i.test(a.name.trim()) && a.currency === currency);
-  const accountId = p.accountId && accounts.some((a) => a.id === p.accountId && BANK_RE.test(a.name)) ? p.accountId : privat[0]?.id ?? null;
-  // PrivatBank: «-279.89₴ Дім та ремонт. Щодня 4*55 20:14 Бал. 15 122.11₴» → bank category «Дім та ремонт», payee «Щодня»
-  const pb = text.match(/^\s*[-+]?[\d\s.,]+\s*(?:₴|грн|uah|\$|usd|€|eur)\s+([^.\n]+)\.\s*(.+?)\s+\d\*\d{2}\b/iu);
+  let p: { amount: string | null; currency?: string | null; type: 'income' | 'expense' | null; merchant?: string | null; accountId?: string | null };
+  let accountId: string | null; let currency: string; let pb: RegExpMatchArray | null = null;
+  if (pre) {
+    // monobank webhook (20.12): amount, payee and card come ready; the rest of the way is the same as for Приват
+    p = { amount: pre.amount, currency: pre.currency, type: pre.type, merchant: pre.merchant, accountId: pre.accountId };
+    currency = pre.currency; accountId = pre.accountId;
+  } else {
+    p = parseSms(text, accounts, cats.map((c: any) => ({ id: c.id, name: c.name, type: c.type })), { now: at }) as any;
+    if (!p.amount) { await pool.query("UPDATE bank_inbox SET status = 'skip' WHERE id = $1", [id]); return { status: 'skip' as const }; } // not a payment (codes, news…)
+    // Юрій's internet card *0169 (07.12): ignored — money put on it is recorded once, from Приват, with what it was for
+    if (INTERNET_CARD(text)) { await pool.query("UPDATE bank_inbox SET status = 'card' WHERE id = $1", [id]); return { status: 'skip' as const }; }
+    currency = p.currency ?? 'UAH';
+    const privat = accounts.filter((a) => /^приват$/i.test(a.name.trim()) && a.currency === currency);
+    accountId = p.accountId && accounts.some((a) => a.id === p.accountId && BANK_RE.test(a.name)) ? p.accountId : privat[0]?.id ?? null;
+    // PrivatBank: «-279.89₴ Дім та ремонт. Щодня 4*55 20:14 Бал. 15 122.11₴» → bank category «Дім та ремонт», payee «Щодня»
+    pb = text.match(/^\s*[-+]?[\d\s.,]+\s*(?:₴|грн|uah|\$|usd|€|eur)\s+([^.\n]+)\.\s*(.+?)\s+\d\*\d{2}\b/iu);
+  }
   const merchant0 = (pb ? pb[2] : (p.merchant || '')).replace(/\s+/g, ' ').trim();
   // long bank payee → the place's own name (+ kind of business), for every bank (Юрій, 14.12); fixed comments win
   const merchant = fixedNote(merchant0) ?? fixedNote(text) ?? shortPayee(merchant0, pb?.[1] ?? '');
@@ -406,7 +415,7 @@ async function processItem(userId: string, id: number, text: string, at: Date) {
   await pool.query('UPDATE bank_inbox SET type = $2, amount = $3, currency = $4, merchant = $5, account_id = $6, category_id = $7, fixed_note = $8 WHERE id = $1',
     [id, type, p.amount, currency, merchant, accountId, categoryId, fixed]);
   // money moved between Юрій's own accounts and already entered in the app as a transfer: not asked about (Юрій, 10.12)
-  if (type && await transferCovers(userId, { type, accountId, amount: p.amount, at })) {
+  if (type && await transferCovers(userId, { type, accountId, amount: p.amount!, at })) {
     await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = $1", [id]);
     return { status: 'skip' as const };
   }
@@ -925,4 +934,26 @@ function chunk<T>(a: T[], n: number): T[][] { return Array.from({ length: Math.c
 export async function notifyOwners(text: string) {
   const { rows } = await pool.query('SELECT token_enc, chat_id FROM bank_bots WHERE chat_id IS NOT NULL');
   for (const r of rows) await botCall(decrypt(r.token_enc), 'sendMessage', { chat_id: r.chat_id, text }).catch(() => {});
+}
+
+/**
+ * A monobank payment (webhook or statement) goes the same way as a Приват notice: payee rules, duplicate check,
+ * bot message with category buttons. One row per monobank operation id, so a repeat is ignored.
+ */
+export async function handleMono(userId: string, accountId: string, item: { id: string; time: number; amount: number; description?: string; comment?: string; currencyCode?: number; operationAmount?: number }) {
+  if (!item?.id || !item.amount) return;
+  const at = new Date(Number(item.time) * 1000);
+  const type: 'income' | 'expense' = item.amount < 0 ? 'expense' : 'income';
+  const amount = (Math.abs(item.amount) / 100).toFixed(2);
+  const merchant = String(item.description ?? '').replace(/\s+/g, ' ').trim();
+  const raw = `monobank ${type === 'expense' ? '−' : '+'}${amount} ₴ ${merchant}${item.comment ? ' · ' + item.comment : ''}`;
+  let h = 0; for (const ch of String(item.id)) h = (h * 31 + ch.charCodeAt(0)) % 9007199254740881;
+  const ins = await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at) VALUES ($1,'mono',$2,$3,$4)
+    ON CONFLICT (user_id, chat_id, msg_id) DO NOTHING RETURNING id`, [userId, h, raw, at]);
+  if (!ins.rows.length) return;
+  const id = ins.rows[0].id as number;
+  let r: any;
+  try { r = await processItem(userId, id, raw, at, { amount, currency: 'UAH', type, merchant, accountId }); }
+  catch (e: any) { await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]); r = { status: 'error', error: e?.message ?? String(e) }; }
+  await notifyBot(userId, id, r).catch((e) => console.error('[mono] notify', e?.message ?? e));
 }

@@ -29,6 +29,7 @@ import * as OWN from './integrations/own.js';
 import * as OI from './integrations/ownImport.js';
 import * as BTG from './integrations/bankTelegram.js';
 import * as MIR from './integrations/talkoMirror.js';
+import * as MH from './integrations/monoHook.js';
 import { IntegrationError } from './integrations/http.js';
 
 type H = (req: Request, res: Response) => Promise<unknown>;
@@ -122,6 +123,13 @@ export function createApp() {
   // Claude connector (MCP over Streamable HTTP). Token in the path (claude.ai custom connector) or as Bearer.
   app.all(['/mcp', '/mcp/:token'], h(async (req, res) => { await MCP.handleMcp(req, res); }));
 
+  // monobank webhook: GET is monobank's check of the address, POST is a payment. Answer at once, work after.
+  app.get('/api/hooks/mono/:key', (_req, res) => { res.status(200).send('ok'); });
+  app.post('/api/hooks/mono/:key', (req, res) => {
+    res.status(200).send('ok');
+    MH.onEvent(String(req.params.key), req.body).catch((e) => console.error('[mono hook]', e?.message ?? e));
+  });
+
   // SMS forwarding (Android forwarder apps, iPhone Shortcuts): token in the URL, JSON {text} or plain text body.
   app.post('/api/hooks/ingest/:token', express.text({ type: ['text/*'], limit: '64kb' }), h(async (req, res) => {
     if (HOOK.rateLimited(req.params.token)) return res.status(429).json({ error: 'too_many' });
@@ -184,6 +192,13 @@ export function createApp() {
 
   // any change (not a read) means the next backup copy on Google Drive is due
   api.use((req, _res, next) => { if (req.method !== 'GET' && !req.path.startsWith('/backup')) BK.markDirty(uid(req)); next(); });
+  api.get('/mono', h(async (req, res) => res.json(await MH.status(uid(req)))));
+  api.post('/mono', h(async (req, res) => {
+    const b = z.object({ token: z.string().trim().min(20).max(200) }).parse(req.body);
+    const base = process.env.RENDER_EXTERNAL_URL || `https://${req.get('host')}`;
+    res.json(await MH.connect(uid(req), b.token, base.replace(/\/$/, '')));
+  }));
+  api.delete('/mono', h(async (req, res) => res.json(await MH.disconnect(uid(req)))));
   api.get('/backup', h(async (req, res) => res.json(await BK.status(uid(req)))));
   api.post('/backup', h(async (req, res) => {
     const b = z.object({ url: z.string().url().max(500).refine((u) => /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u), 'Посилання має бути на кшталт https://script.google.com/macros/s/…/exec') }).parse(req.body);

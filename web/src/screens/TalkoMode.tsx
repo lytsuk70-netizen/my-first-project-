@@ -2381,7 +2381,7 @@ function TMenu() {
     <>
       <div className="topbar">
         {screen && <button className="icon-btn" onClick={() => setScreen(null)} aria-label="back">{Icons.back}</button>}
-        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват у Telegram' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'own' ? 'Власна база' : screen === 'mirror' ? 'Рахунки бізнесу в TALKO' : t.menu}</h1>
+        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват і Моно' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'own' ? 'Власна база' : screen === 'mirror' ? 'Рахунки бізнесу в TALKO' : t.menu}</h1>
       </div>
       {!screen && (
         <>
@@ -2396,7 +2396,7 @@ function TMenu() {
             <button className="item" onClick={() => setScreen('own')}><span className="ic">🏠</span><div className="main"><div className="t1">Власна база (без TALKO)</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('mirror')}><span className="ic">🏢</span><div className="main"><div className="t1">ФОП, ПВ, Баня → TALKO</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('backup')}><span className="ic">💾</span><div className="main"><div className="t1">Резервні копії на Google Диск</div></div>{Icons.chevR}</button>
-            <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Сповіщення Привату з Telegram</div></div>{Icons.chevR}</button>
+            <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Сповіщення Привату й Моно</div></div>{Icons.chevR}</button>
           </div>
           <button className="btn danger block" style={{ marginTop: 16 }} onClick={async () => { await post('/auth/logout'); try { localStorage.removeItem('gok.me'); } catch { /* ignore */ } location.reload(); }}>{t.logout}</button>
         </>
@@ -2413,6 +2413,8 @@ function TMenu() {
         <TBankTg />
         <div className="faint" style={{ margin: '16px 4px 8px' }}><b>2. Бот «Гроші ОК»:</b> пише вам, що записано, і дає кнопки статей для нових отримувачів. Йому також можна пересилати сповіщення вручну.</div>
         <TBankBot />
+        <div className="faint" style={{ margin: '16px 4px 8px' }}><b>3. monobank:</b> покупки з картки Моно приходять самі, одразу після оплати.</div>
+        <TMono />
       </>}
     </>
   );
@@ -2604,6 +2606,44 @@ function TMirror() {
         </div>
       ))}
       {p?.skipped?.length > 0 && <div className="card"><div className="error">Без суми в гривнях, не переноситься: {p.skipped.map((x: any) => `${x.date} ${x.amount} ${x.currency}`).join(', ')}</div></div>}
+    </div>
+  );
+}
+
+/** monobank personal API token → webhook: card payments come in by themselves (20.12). */
+function TMono() {
+  const [st, setSt] = useState<any>(null);
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const load = () => get('/mono').then(setSt).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, []);
+  const go = async (fn: () => Promise<void>) => { setBusy(true); setError(null); try { await fn(); } catch (e: any) { setError(e.message); } finally { setBusy(false); } };
+  const connect = () => go(async () => { const r: any = await post('/mono', { token }); setToken(''); setDone(`Підключено: ${r.cards} карт., рахунок «${r.account}». Покупки за останні 2 дні підтягнуться протягом кількох хвилин.`); await load(); });
+  if (!st) return <div className="card"><div className="faint">{error ?? 'Завантаження…'}</div></div>;
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      {st.connected
+        ? <>
+            <b style={{ color: '#30d158' }}>✅ monobank підключено</b>
+            <div className="faint" style={{ marginTop: 6 }}>Кожна покупка з картки Моно сама записується на рахунок «Моно», а бот пише, що записано.</div>
+            {st.lastEvent && <div className="faint" style={{ marginTop: 6 }}>Остання операція: {new Date(st.lastEvent).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}</div>}
+            {done && <div style={{ marginTop: 6 }}>{done}</div>}
+            {st.lastError && <div className="error" style={{ marginTop: 6 }}>{st.lastError}</div>}
+            <button className="btn block" style={{ marginTop: 10 }} disabled={busy} onClick={() => go(async () => { await del('/mono'); setDone(null); await load(); })}>Відключити monobank</button>
+          </>
+        : <>
+            <ol className="faint" style={{ margin: '0 0 10px 18px', padding: 0, lineHeight: 1.5 }}>
+              <li>На комп'ютері відкрийте <a href="https://api.monobank.ua/" target="_blank" rel="noreferrer">api.monobank.ua</a> і відскануйте QR-код застосунком monobank.</li>
+              <li>Скопіюйте токен (довгий рядок) і вставте сюди.</li>
+            </ol>
+            <input className="input" placeholder="Токен monobank" autoCapitalize="off" autoCorrect="off" value={token} enterKeyHint="go" onChange={(e) => setToken(e.target.value.trim())}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !busy && token.length >= 20) connect(); }} />
+            <button className="btn primary block" style={{ marginTop: 10 }} disabled={busy || token.length < 20} onClick={connect}>{busy ? 'Підключаю…' : 'Підключити monobank'}</button>
+          </>}
+      {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}
+      <div style={{ height: 140 }} />
     </div>
   );
 }

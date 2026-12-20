@@ -1,0 +1,82 @@
+/**
+ * monobank → «Гроші ОК» without TALKO: the user pastes a personal API token (api.monobank.ua) in the app once;
+ * we register a webhook, and every card payment goes through the same path as a Приват notice
+ * (payee rules, duplicate check, bot message with category buttons). The token is kept encrypted.
+ */
+import { randomBytes } from 'node:crypto';
+import { pool } from '../db.js';
+import { encrypt, decrypt } from '../secrets.js';
+import { http, IntegrationError } from './http.js';
+import * as OWN from './own.js';
+import { handleMono } from './bankTelegram.js';
+
+const API = 'https://api.monobank.ua';
+
+async function mono(token: string, path: string, init?: { method?: string; body?: string }) {
+  const res = await http(API + path, { method: init?.method ?? 'GET', headers: { 'X-Token': token, 'Content-Type': 'application/json' }, body: init?.body });
+  if (res.status === 429) throw new IntegrationError('monobank: забагато запитів, спробуйте за хвилину', 429);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new IntegrationError(`monobank: ${body.errorDescription ?? 'HTTP ' + res.status}`, res.status);
+  }
+  const t = await res.text();
+  return t ? JSON.parse(t) : {};
+}
+
+/** The app account the Mono card money goes to: «Моно» in hryvnias. */
+async function monoAccount(userId: string): Promise<{ id: string; name: string }> {
+  const { accounts } = await OWN.accounts(userId) as any;
+  const a = accounts.find((x: any) => x.currency === 'UAH' && /^моно$/i.test(String(x.name).trim()))
+    ?? accounts.find((x: any) => x.currency === 'UAH' && /моно|mono/i.test(String(x.name)) && !/деп/i.test(String(x.name)));
+  if (!a) throw new IntegrationError('У застосунку немає рахунку «Моно» в гривнях', 400);
+  return { id: String(a.id), name: String(a.name) };
+}
+
+export async function connect(userId: string, token: string, baseUrl: string) {
+  token = token.trim();
+  const info = await mono(token, '/personal/client-info');
+  const cards: string[] = (info.accounts ?? []).filter((a: any) => a.currencyCode === 980).map((a: any) => String(a.id));
+  if (!cards.length) throw new IntegrationError('monobank: не знайдено гривневих карток', 400);
+  const acc = await monoAccount(userId);
+  const old = (await pool.query('SELECT hook_key FROM mono_hooks WHERE user_id = $1', [userId])).rows[0];
+  const key = old?.hook_key ?? randomBytes(18).toString('base64url');
+  await pool.query(`INSERT INTO mono_hooks (user_id, token_enc, hook_key, account_id, cards, last_error, updated_at) VALUES ($1,$2,$3,$4,$5,NULL,now())
+    ON CONFLICT (user_id) DO UPDATE SET token_enc = $2, account_id = $4, cards = $5, last_error = NULL, updated_at = now()`,
+    [userId, encrypt(token), key, acc.id, JSON.stringify(cards)]);
+  await mono(token, '/personal/webhook', { method: 'POST', body: JSON.stringify({ webHookUrl: `${baseUrl}/api/hooks/mono/${key}` }) });
+  // payments made before the connection (last 2 days) come through the statement; duplicates are skipped there
+  catchUp(userId, token, cards, acc.id).catch((e) => pool.query('UPDATE mono_hooks SET last_error = $2 WHERE user_id = $1', [userId, String(e?.message ?? e).slice(0, 300)]));
+  return { ok: true, account: acc.name, cards: cards.length, name: info.name ?? null };
+}
+
+async function catchUp(userId: string, token: string, cards: string[], accountId: string) {
+  const from = Math.floor((Date.now() - 2 * 86400_000) / 1000);
+  for (let i = 0; i < cards.length; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 61_000)); // the API allows one statement request a minute
+    const items: any[] = await mono(token, `/personal/statement/${cards[i]}/${from}`);
+    for (const it of items.sort((a, b) => a.time - b.time)) await handleMono(userId, accountId, it);
+  }
+}
+
+export async function status(userId: string) {
+  const r = (await pool.query('SELECT account_id, cards, last_event, last_error, updated_at FROM mono_hooks WHERE user_id = $1', [userId])).rows[0];
+  if (!r) return { connected: false };
+  return { connected: true, cards: (r.cards ?? []).length, lastEvent: r.last_event, lastError: r.last_error, since: r.updated_at };
+}
+
+export async function disconnect(userId: string) {
+  const r = (await pool.query('SELECT token_enc FROM mono_hooks WHERE user_id = $1', [userId])).rows[0];
+  if (r) await mono(decrypt(r.token_enc), '/personal/webhook', { method: 'POST', body: JSON.stringify({ webHookUrl: '' }) }).catch(() => {});
+  await pool.query('DELETE FROM mono_hooks WHERE user_id = $1', [userId]);
+  return { ok: true };
+}
+
+/** monobank POSTs {type:"StatementItem", data:{account, statementItem}}; unknown keys and other cards are ignored. */
+export async function onEvent(key: string, body: any) {
+  if (body?.type !== 'StatementItem' || !body?.data?.statementItem) return;
+  const h = (await pool.query('SELECT user_id, account_id, cards FROM mono_hooks WHERE hook_key = $1', [key])).rows[0];
+  if (!h) return;
+  if (!(h.cards ?? []).includes(String(body.data.account))) return;
+  await pool.query('UPDATE mono_hooks SET last_event = now() WHERE user_id = $1', [h.user_id]);
+  await handleMono(h.user_id, h.account_id, body.data.statementItem);
+}
