@@ -136,13 +136,13 @@ export function createApp() {
   app.get('/api/hooks/sms/:key', (req, res) => {
     const textIn = typeof req.query.text === 'string' ? req.query.text : '';
     res.status(200).json({ ok: true });
-    if (textIn) SMSH.onSms(String(req.params.key), textIn.slice(0, 2000)).catch((e) => console.error('[sms hook]', e?.message ?? e));
+    SMSH.onSms(String(req.params.key), textIn.slice(0, 2000), 'GET').catch((e) => console.error('[sms hook]', e?.message ?? e));
   });
   app.post('/api/hooks/sms/:key', express.urlencoded({ extended: false, limit: '8kb' }), express.text({ type: () => true, limit: '8kb' }), (req, res) => {
     const b: any = req.body;
     const textIn = typeof b === 'string' ? b : String(b?.text ?? b?.message ?? b?.body ?? b?.['Вміст'] ?? Object.values(b ?? {}).find((v) => typeof v === 'string' && /Zalyshok/i.test(v)) ?? '');
     res.status(200).json({ ok: true });
-    if (textIn) SMSH.onSms(String(req.params.key), textIn.slice(0, 2000)).catch((e) => console.error('[sms hook]', e?.message ?? e));
+    SMSH.onSms(String(req.params.key), textIn.slice(0, 2000), `POST ${String(req.headers['content-type'] ?? '').split(';')[0] || '-'}`).catch((e) => console.error('[sms hook]', e?.message ?? e));
   });
 
   // SMS forwarding (Android forwarder apps, iPhone Shortcuts): token in the URL, JSON {text} or plain text body.
@@ -210,7 +210,7 @@ export function createApp() {
   api.get('/sms-hook', h(async (req, res) => {
     const k = await SMSH.hookKey(uid(req));
     const base = (process.env.RENDER_EXTERNAL_URL || `https://${req.get('host')}`).replace(/\/$/, '');
-    res.json({ url: `${base}/api/hooks/sms/${k.key}`, lastEvent: k.lastEvent });
+    res.json({ ...k, key: undefined, url: `${base}/api/hooks/sms/${k.key}` });
   }));
   api.get('/mono', h(async (req, res) => res.json(await MH.status(uid(req)))));
   api.post('/mono', h(async (req, res) => {

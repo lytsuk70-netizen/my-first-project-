@@ -2624,6 +2624,7 @@ function TKredo() {
       {st.lastEvent
         ? <b style={{ color: '#30d158' }}>✅ SMS Кредобанку приходять (остання: {new Date(st.lastEvent).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })})</b>
         : <div className="faint">Адреса для автоматизації «Команди»:</div>}
+      {st.lastHit && <div className="faint" style={{ marginTop: 6 }}>Останній виклик: {new Date(st.lastHit).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} · {st.lastHitKind}</div>}
       <div style={{ marginTop: 8, fontSize: 13, overflowWrap: 'anywhere', userSelect: 'all', WebkitUserSelect: 'all' as any }}>{st.url}</div>
       <button className="btn primary block" style={{ marginTop: 10 }} onClick={copy}>{copied ? '✅ Скопійовано' : '📋 Скопіювати адресу'}</button>
       <div style={{ height: 140 }} />

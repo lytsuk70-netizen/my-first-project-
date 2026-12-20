@@ -27,8 +27,8 @@ export function parseKredo(text: string) {
 }
 
 export async function hookKey(userId: string) {
-  const r = (await pool.query('SELECT hook_key, last_event FROM sms_hooks WHERE user_id = $1', [userId])).rows[0];
-  if (r) return { key: r.hook_key as string, lastEvent: r.last_event };
+  const r = (await pool.query('SELECT hook_key, last_event, last_hit, last_hit_kind, hits FROM sms_hooks WHERE user_id = $1', [userId])).rows[0];
+  if (r) return { key: r.hook_key as string, lastEvent: r.last_event, lastHit: r.last_hit, lastHitKind: r.last_hit_kind, hits: r.hits };
   const key = randomBytes(18).toString('base64url');
   await pool.query('INSERT INTO sms_hooks (user_id, hook_key) VALUES ($1,$2) ON CONFLICT (user_id) DO NOTHING', [userId, key]);
   return { key: (await pool.query('SELECT hook_key FROM sms_hooks WHERE user_id = $1', [userId])).rows[0].hook_key as string, lastEvent: null };
@@ -40,10 +40,16 @@ async function kredoAccount(userId: string, currency: string) {
     ?? accounts.find((a: any) => a.currency === currency && /кредо/i.test(String(a.name)));
 }
 
-export async function onSms(key: string, text: string) {
+/** What reached the address (method, size, whether it was a payment) — never the text itself. */
+export async function noteHit(key: string, kind: string) {
+  await pool.query('UPDATE sms_hooks SET last_hit = now(), last_hit_kind = $2, hits = hits + 1 WHERE hook_key = $1', [key, kind.slice(0, 120)]);
+}
+
+export async function onSms(key: string, text: string, how = 'POST') {
   const h = (await pool.query('SELECT user_id FROM sms_hooks WHERE hook_key = $1', [key])).rows[0];
   if (!h) return false;
-  const p = parseKredo(text);
+  const p = text ? parseKredo(text) : null;
+  await noteHit(key, !text ? `${how}: порожньо` : p ? `${how}: платіж ${p.type === 'expense' ? '−' : '+'}${p.amount}` : `${how}: текст ${text.length} симв., не платіж`);
   if (!p) return true; // codes, news: dropped
   const acc = await kredoAccount(h.user_id, p.currency);
   if (!acc) return true;
