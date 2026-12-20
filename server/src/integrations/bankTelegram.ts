@@ -1002,7 +1002,7 @@ export async function handleReady(userId: string, chat: string, key: string, raw
  * same amount, different accounts in the same currency, within 2 days (Кредо SMS can come much later), closest first, and at least one side is Юрій himself
  * (his name as payee) or has no payee (Кредобанк SMS). Returns the inbox ids that became a transfer, with a line each.
  */
-const SELF = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|luts?iuk\s+y|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой)(?![a-zа-яіїєґ'’])|iban|на свою карт|між власними|своїх рахунк|переказ|переведення|transfer|monobank|моно|кредобанк|kredo|приватбанк|privat/i;
+const SELF = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|luts?iuk\s+y|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой)(?![a-zа-яіїєґ'’])|iban|на свою карт|між власними|своїх рахунк|переказ|переведення|transfer|monobank|моно|кредобанк|kredo|приватбанк|privat|безготівков|зарахуван|поповнен/i;
 // Юрій himself as payee — stricter than SELF: only these are held back without the other side
 // (JS \\b does not see Cyrillic letters, so word edges are spelled out: «Мій Кредо IBAN» was missed, 20.12)
 const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой|мои|мої)(?![a-zа-яіїєґ'’])|на свою карт|між власними|своїх рахунк|свого рахунк|власними коштами/i;
@@ -1050,7 +1050,8 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
     // his own account's IBAN on the other side = his own money, whatever the payee text says (20.12: 3 ₴ «Поповнення свого рахунку»)
     const me = ME.test(x.merchant ?? '') || !!target(x);
     // Кредобанк SMS have no payee: only checked against a transfer already in the app (the other bank's side)
-    if (used.has(x.id) || (!me && x.merchant)) continue;
+    // a neutral payee («Безготівкове зарахування» on Приват, 20.12) is checked against transfers in the app too
+    if (used.has(x.id) || (!me && x.merchant && !SELF.test(x.merchant))) continue;
     const day = new Date(x.occurred_at);
     // a) the transfer is already in the app (made by hand, or from the other bank's side earlier)
     const { rows: tr } = await pool.query(`SELECT from_account_id, to_account_id FROM own_transfers WHERE user_id = $1 AND deleted_at IS NULL
