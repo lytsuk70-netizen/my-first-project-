@@ -6,7 +6,8 @@
 import { randomBytes } from 'node:crypto';
 import { pool } from '../db.js';
 import * as OWN from './own.js';
-import { handleReady } from './bankTelegram.js';
+import { handleReady, notifyOwners } from './bankTelegram.js';
+let warnedEmpty = 0;
 
 const CUR: Record<string, string> = { UAH: 'UAH', USD: 'USD', EUR: 'EUR', PLN: 'PLN' };
 
@@ -50,6 +51,11 @@ export async function onSms(key: string, text: string, how = 'POST') {
   if (!h) return false;
   const p = text ? parseKredo(text) : null;
   await noteHit(key, !text ? `${how}: порожньо` : p ? `${how}: платіж ${p.type === 'expense' ? '−' : '+'}${p.amount}` : `${how}: текст ${text.length} симв., не платіж`);
+  if (!text && Date.now() - warnedEmpty > 3600_000) {
+    // the automation ran but sent nothing: the action misses «Метод: POST» / «Тіло запиту: Файл» (20.12)
+    warnedEmpty = Date.now();
+    await notifyOwners(`⚠️ SMS Кредобанку дійшло до сервера порожнім (${how}). У «Командах» → автоматизація Zalyshok → дія «Отримати вміст URL» → «›»: Метод — POST, Тіло запиту — Файл → «Вхідні дані команди».`).catch(() => {});
+  }
   if (!p) return true; // codes, news: dropped
   const acc = await kredoAccount(h.user_id, p.currency);
   if (!acc) return true;
