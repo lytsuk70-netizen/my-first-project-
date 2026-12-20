@@ -1007,6 +1007,7 @@ const SELF = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|luts?iuk\s+y
 // (JS \\b does not see Cyrillic letters, so word edges are spelled out: «Мій Кредо IBAN» was missed, 20.12)
 const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой|мои|мої)(?![a-zа-яіїєґ'’])|на свою карт|між власними|своїх рахунк|свого рахунк|власними коштами/i;
 export async function pairTransfers(userId: string): Promise<Map<number, string>> {
+  await repairTransfers(userId).catch((e) => console.error('[bank] repair', e?.message ?? e));
   const out = new Map<number, string>();
   const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant, counter_iban FROM bank_inbox
     WHERE user_id = $1 AND status IN ('pending','ignored') AND account_id IS NOT NULL AND type IN ('income','expense')
@@ -1074,6 +1075,34 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
     out.set(x.id, '');
   }
   return out;
+}
+
+/**
+ * Every bank payment that names one of Юрій's own IBANs is its OWN transfer: one notice = one transfer, amounts never
+ * summed. A notice marked 'transfer' with no transfer of its own behind it (20.12: a test undone by hand left 1 ₴ rows
+ * marked 'transfer' with nothing in the app) goes back to the queue, and the one-sided step below writes it again.
+ */
+async function repairTransfers(userId: string) {
+  const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, counter_iban FROM bank_inbox
+    WHERE user_id = $1 AND status = 'transfer' AND counter_iban IS NOT NULL AND account_id IS NOT NULL
+      AND occurred_at > now() - interval '3 days' ORDER BY occurred_at`, [userId]);
+  if (!rows.length) return;
+  const { rows: ib } = await pool.query('SELECT iban, account_id FROM own_ibans WHERE user_id = $1', [userId]);
+  const ibans = new Map(ib.map((r: any) => [r.iban, String(r.account_id)]));
+  const { rows: tr } = await pool.query(`SELECT id, from_account_id, to_account_id, amount, amount_to, op_date::text AS d FROM own_transfers
+    WHERE user_id = $1 AND deleted_at IS NULL AND op_date >= current_date - 4`, [userId]);
+  const usedFrom = new Set<string>(); const usedTo = new Set<string>();
+  for (const x of rows) {
+    const other = ibans.get(sha256(x.counter_iban)); if (!other || other === String(x.account_id)) continue;
+    const out = x.type === 'expense';
+    const from = out ? String(x.account_id) : other; const to = out ? other : String(x.account_id);
+    const day = kyivDay(new Date(x.occurred_at)); const used = out ? usedFrom : usedTo;
+    const t = tr.find((t: any) => !used.has(t.id) && t.from_account_id === from && t.to_account_id === to
+      && num(out ? t.amount : (t.amount_to ?? t.amount)) === num(x.amount)
+      && Math.abs(new Date(t.d).getTime() - new Date(day).getTime()) <= 2 * 86400_000);
+    if (t) { used.add(t.id); continue; }
+    await pool.query("UPDATE bank_inbox SET status = 'pending', error = NULL WHERE id = $1", [x.id]);
+  }
 }
 
 /** «/стан»: bank account balances in the app (exact), transfers and bank notices of the last 2 days — to compare with the banks. */
