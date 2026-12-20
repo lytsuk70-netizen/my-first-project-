@@ -777,6 +777,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   }
   if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
   if (!text) return;
+  if (/^\/(стан|stan|state|status)\b/i.test(text)) { await botCall(token, 'sendMessage', { chat_id: chat, text: await stateText(userId) }); return; }
   // the comment asked for with «✍️ Додати коментар»
   const wrow = (await pool.query(`SELECT await_comment, (await_comment_at > now() - interval '30 minutes') AS fresh,
       EXISTS (SELECT 1 FROM bank_inbox x WHERE x.user_id = $1 AND x.id > bank_bots.await_comment AND x.status IN ('saved','pending')) AS newer
@@ -1044,4 +1045,22 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
     out.set(x.id, '');
   }
   return out;
+}
+
+/** «/стан»: bank account balances in the app (exact), transfers and bank notices of the last 2 days — to compare with the banks. */
+async function stateText(userId: string) {
+  const acc = (await TK.accounts(userId)).accounts as any[];
+  const byId = new Map(acc.map((a: any) => [String(a.id), a]));
+  const banks = acc.filter((a: any) => /^(приват|моно|кредо)$/i.test(String(a.name).trim()));
+  const { rows: tr } = await pool.query(`SELECT from_account_id, to_account_id, amount::text, op_date::text FROM own_transfers
+    WHERE user_id = $1 AND deleted_at IS NULL AND op_date >= current_date - 1 ORDER BY created_at`, [userId]);
+  const { rows: ib } = await pool.query(`SELECT type, amount, merchant, status, account_id, occurred_at FROM bank_inbox
+    WHERE user_id = $1 AND occurred_at > now() - interval '2 days' AND status NOT IN ('skip','card') ORDER BY occurred_at`, [userId]);
+  const st: Record<string, string> = { saved: '✅', transfer: '🔁', pending: '❓', ignored: '⏸', dup: '↩︎', error: '⚠️' };
+  const hm = (d: Date) => d.toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return [
+    '💳 Залишки в застосунку:', ...banks.map((a: any) => `${a.name}: ${Number(a.balance).toFixed(2)} ₴`),
+    '', '🔁 Перекази за 2 дні:', ...(tr.length ? tr.map((t: any) => `${t.op_date.slice(8, 10)}.${t.op_date.slice(5, 7)} ${byId.get(t.from_account_id)?.name ?? '?'} → ${byId.get(t.to_account_id)?.name ?? '?'} ${Number(t.amount).toFixed(2)}`) : ['немає']),
+    '', '🔔 Сповіщення банків за 2 дні:', ...(ib.length ? ib.map((x: any) => `${st[x.status] ?? x.status} ${hm(new Date(x.occurred_at))} ${byId.get(x.account_id)?.name ?? ''} ${x.type === 'income' ? '+' : '−'}${Number(x.amount).toFixed(2)} ${x.merchant ?? ''}`.trim()) : ['немає']),
+  ].join('\n').slice(0, 4000);
 }
