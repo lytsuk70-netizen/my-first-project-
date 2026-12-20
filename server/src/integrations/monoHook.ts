@@ -82,23 +82,25 @@ export async function onEvent(key: string, body: any) {
 }
 
 /**
- * Mono operations saved before the IBAN was kept (20.12): their counterIban is fetched once from the statement,
- * then waiting transfers are paired again — so the bot itself sorts out which own account the money went to.
+ * After every server start (deploys too): the last 2 days of each Mono card are read once. A payment whose webhook
+ * came while the server was restarting is processed now (20.12: 3 ₴ Моно → Кредо was lost that way), IBANs missing on
+ * saved rows are filled in, and waiting transfers are paired again — the bot sorts it out itself.
  */
 export async function backfillIbans() {
-  const { rows } = await pool.query(`SELECT DISTINCT h.user_id, h.token_enc, h.cards FROM mono_hooks h JOIN bank_inbox b ON b.user_id = h.user_id
-    WHERE b.chat_id = 'mono' AND b.counter_iban IS NULL AND b.status IN ('pending','ignored') AND b.occurred_at > now() - interval '3 days'`);
+  const { rows } = await pool.query('SELECT user_id, token_enc, cards, account_id FROM mono_hooks');
   for (const h of rows) {
     const token = decrypt(h.token_enc);
-    const from = Math.floor((Date.now() - 3 * 86400_000) / 1000);
+    const from = Math.floor((Date.now() - 2 * 86400_000) / 1000);
     for (let i = 0; i < (h.cards ?? []).length; i++) {
       if (i) await new Promise((r) => setTimeout(r, 61_000));
       const items: any[] = await mono(token, `/personal/statement/${h.cards[i]}/${from}`).catch(() => []);
-      for (const it of items) {
-        if (!it.counterIban) continue;
-        let k = 0; for (const ch of String(it.id)) k = (k * 31 + ch.charCodeAt(0)) % 9007199254740881;
-        await pool.query("UPDATE bank_inbox SET counter_iban = $3 WHERE user_id = $1 AND chat_id = 'mono' AND msg_id = $2 AND counter_iban IS NULL",
-          [h.user_id, k, String(it.counterIban).replace(/\s/g, '').toUpperCase()]);
+      for (const it of items.sort((a, b) => a.time - b.time)) {
+        if (it.counterIban) {
+          let k = 0; for (const ch of String(it.id)) k = (k * 31 + ch.charCodeAt(0)) % 9007199254740881;
+          await pool.query("UPDATE bank_inbox SET counter_iban = $3 WHERE user_id = $1 AND chat_id = 'mono' AND msg_id = $2 AND counter_iban IS NULL",
+            [h.user_id, k, String(it.counterIban).replace(/\s/g, '').toUpperCase()]);
+        }
+        await handleMono(h.user_id, h.account_id, it); // already saved → nothing happens
       }
     }
     const m = await pairTransfers(h.user_id);
