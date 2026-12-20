@@ -1057,8 +1057,12 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
     // a) the transfer is already in the app (made by hand, or from the other bank's side earlier)
     const { rows: tr } = await pool.query(`SELECT from_account_id, to_account_id FROM own_transfers WHERE user_id = $1 AND deleted_at IS NULL
       AND ${x.type === 'income' ? 'to_account_id' : 'from_account_id'} = $2 AND coalesce(${x.type === 'income' ? 'amount_to' : 'amount'}, amount) = $3::numeric
-      AND op_date BETWEEN $4::date - 2 AND $4::date + 2 LIMIT 1`, [userId, x.account_id, String(x.amount), kyivDay(day)]);
-    if (tr[0]) {
+      AND op_date BETWEEN $4::date - 2 AND $4::date + 2`, [userId, x.account_id, String(x.amount), kyivDay(day)]);
+    // one transfer covers ONE notice on each side: two 1 ₴ Моно → Приват are two transfers, never one (20.12)
+    const { rows: cl } = await pool.query(`SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND status = 'transfer' AND account_id = $2
+      AND type = $3 AND NULLIF(regexp_replace(amount, '[^0-9.]', '', 'g'), '')::numeric = $4::numeric AND occurred_at BETWEEN $5::timestamptz - interval '2 days' AND $5::timestamptz + interval '2 days'`,
+      [userId, x.account_id, x.type, String(x.amount), day.toISOString()]);
+    if (tr.length > (cl[0]?.n ?? 0)) {
       await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = $1", [x.id]); used.add(x.id);
       out.set(x.id, `🔁 ${money0(x.amount)} — переказ ${byId.get(tr[0].from_account_id)?.name ?? '?'} → ${byId.get(tr[0].to_account_id)?.name ?? '?'} уже в застосунку`);
       continue;
