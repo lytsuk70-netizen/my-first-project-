@@ -980,7 +980,7 @@ export async function handleReady(userId: string, chat: string, key: string, raw
 /**
  * Money between Юрій's own banks (Кредо → Моно, Моно → Кредо, Приват ↔ …): the debit on one bank and the credit on the
  * other become ONE «Переказ» in the app, never an expense or income, never twice (Юрій, 20.12). Pairs: opposite types,
- * same amount, different accounts in the same currency, within 30 minutes, and at least one side is Юрій himself
+ * same amount, different accounts in the same currency, within 2 days (Кредо SMS can come much later), closest first, and at least one side is Юрій himself
  * (his name as payee) or has no payee (Кредобанк SMS). Returns the inbox ids that became a transfer, with a line each.
  */
 const SELF = /луцюк\s+ю|lutsiuk|lutsyuk|на свою карт|між власними|своїх рахунк|переказ|переведення|transfer|monobank|моно|кредобанк|kredo|приватбанк|privat/i;
@@ -995,11 +995,13 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
   const used = new Set<number>();
   for (const e of rows.filter((r: any) => r.type === 'expense')) {
     if (used.has(e.id)) continue;
-    const i = rows.find((r: any) => r.type === 'income' && !used.has(r.id) && r.account_id !== e.account_id
+    const t0 = new Date(e.occurred_at).getTime();
+    const i = rows.filter((r: any) => r.type === 'income' && !used.has(r.id) && r.account_id !== e.account_id
       && num(r.amount) === num(e.amount)
-      && Math.abs(new Date(r.occurred_at).getTime() - new Date(e.occurred_at).getTime()) <= 30 * 60_000
+      && Math.abs(new Date(r.occurred_at).getTime() - new Date(e.occurred_at).getTime()) <= 48 * 3600_000
       && byId.get(r.account_id)?.currency === byId.get(e.account_id)?.currency
-      && (SELF.test(e.merchant ?? '') || SELF.test(r.merchant ?? '') || !e.merchant || !r.merchant));
+      && (SELF.test(e.merchant ?? '') || SELF.test(r.merchant ?? '') || !e.merchant || !r.merchant))
+      .sort((a: any, b: any) => Math.abs(new Date(a.occurred_at).getTime() - t0) - Math.abs(new Date(b.occurred_at).getTime() - t0))[0];
     if (!i) continue;
     const date = kyivDay(new Date(e.occurred_at));
     const already = await OWN.findTransfer(userId, { fromAccountId: e.account_id, toAccountId: i.account_id, amount: String(e.amount), date });
