@@ -28,11 +28,16 @@ export function setTalkoFactory(f: typeof factory) { factory = f; clients.clear(
 
 const conns = new Map<string, Awaited<ReturnType<typeof factory>>>();
 
+// «not connected» is remembered for an hour: the inbox asks every minute and each read would wake the free database
+const notConnected = new Map<string, number>();
 async function connection(userId: string) {
   const cached = conns.get(userId);
   if (cached) return cached;
+  const nc = notConnected.get(userId);
+  if (nc && Date.now() - nc < 3600_000) throw new IntegrationError('TALKO не підключено');
   const row = await getIntegration(userId, 'talko');
-  if (!row || !row.enabled) throw new IntegrationError('TALKO не підключено');
+  if (!row || !row.enabled) { notConnected.set(userId, Date.now()); throw new IntegrationError('TALKO не підключено'); }
+  notConnected.delete(userId);
   const c = await factory(row.config.url, secretOf(row)!);
   conns.set(userId, c);
   return c;
@@ -99,7 +104,7 @@ export async function configureTalko(userId: string, url: string, apiKey: string
     secret: apiKey.trim(), enabled: true, status: 'ok', lastError: null,
     config: { url: u.toString(), companyId: me.companyId, companyName: me.companyName, baseCurrency: me.baseCurrency, role: me.role },
   });
-  conns.delete(userId);
+  conns.delete(userId); notConnected.delete(userId);
   await pool.query("UPDATE settings SET data_source='talko', base_currency=COALESCE((SELECT code FROM currencies WHERE code=$2), base_currency), updated_at=now() WHERE user_id=$1", [userId, me.baseCurrency ?? 'UAH']);
   return talkoStatus(userId);
 }

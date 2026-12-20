@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { migrate } from './migrate.js';
 import { pool } from './db.js';
+import { startDbUsage } from './dbUsage.js';
 import { startAllTelegram } from './integrations/telegram.js';
 import { startMonobankScheduler } from './integrations/monobank.js';
 import { startScheduler as startBackups } from './backup.js';
@@ -16,6 +17,7 @@ const port = Number(process.env.PORT ?? 3000);
 /** Last start-up problem, shown on /api/health (password masked) so it can be read from a phone. */
 export let startError: string | null = null;
 function startIntegrations() {
+  startDbUsage();
   if (process.env.DISABLE_INTEGRATIONS === 'true') return;
   startAllTelegram().catch((e) => console.error('telegram start failed', e));
   startMonobankScheduler();

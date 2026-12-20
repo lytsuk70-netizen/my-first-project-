@@ -4,6 +4,7 @@
  * The API allows one statement request per 60 s, so accounts are synced one after another.
  */
 import { pool } from '../db.js';
+import { roundAllowed } from '../dbUsage.js';
 import { matchCategory, norm, type ParseCategory, type SmsDraft } from '../engine/parser.js';
 import { ingest, parseContext } from '../services/catalog.js';
 import { currencies, getSettings } from '../services/ledger.js';
@@ -173,6 +174,7 @@ let timer: NodeJS.Timeout | null = null;
 export function startMonobankScheduler() {
   if (timer) return;
   const tick = async () => {
+    if (!roundAllowed('monobank')) return;
     const rows = (await pool.query("SELECT user_id FROM integrations WHERE kind='monobank' AND enabled AND status <> 'invalid_token'")).rows;
     for (const r of rows) await syncMonobank(r.user_id).catch((e) => console.error('monobank sync failed', e.message));
   };

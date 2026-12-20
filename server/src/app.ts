@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z, ZodError } from 'zod';
 import { pool, dbHost } from './db.js';
+import { usage } from './dbUsage.js';
 import { MoneyError } from './engine/money.js';
 import { parseVoice } from './engine/parser.js';
 import * as auth from './auth.js';
@@ -143,7 +144,7 @@ export function createApp() {
       return;
     }
     if (startErr) { res.status(500).json({ error: 'start', startError: startErr }); return; }
-    res.json({ ok: true });
+    res.json({ ok: true, dbUsage: usage() });
   });
 
   // ---------- auth ----------

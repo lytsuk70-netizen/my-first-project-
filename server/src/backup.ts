@@ -4,6 +4,7 @@
  * «Гроші ОК — копії» (the newest 90 are kept). A copy is made after changes (checked every 20 minutes) and at least daily.
  */
 import { randomBytes } from 'node:crypto';
+import { roundAllowed } from './dbUsage.js';
 import { pool } from './db.js';
 import * as TK from './integrations/talko.js';
 import { IntegrationError } from './integrations/http.js';
@@ -117,6 +118,7 @@ export async function run(userId: string) {
 /** After changes (checked hourly) and at least once a day. */
 export function startScheduler() {
   const tick = async () => {
+    if (!roundAllowed('backup')) return;
     const { rows } = await pool.query("SELECT user_id FROM drive_backup WHERE url IS NOT NULL AND (dirty OR last_at IS NULL OR last_at < now() - interval '24 hours')").catch(() => ({ rows: [] as any[] }));
     for (const x of rows) await run(x.user_id).catch((e) => console.error('[backup]', e?.message ?? e));
   };

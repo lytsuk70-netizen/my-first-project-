@@ -8,6 +8,7 @@
  * in the background. Every TALKO document is remembered (talko_mirror), so nothing is written twice.
  */
 import { pool } from '../db.js';
+import { roundAllowed } from '../dbUsage.js';
 import { talko } from './talko.js';
 import * as OWN from './own.js';
 
@@ -216,6 +217,7 @@ export function kick(userId: string) { setTimeout(() => { sync(userId).catch((e)
 
 export function startTalkoMirror() {
   const tick = async () => {
+    if (!roundAllowed('talko-mirror')) return;
     const { rows } = await pool.query('SELECT user_id FROM talko_mirror_state WHERE enabled').catch(() => ({ rows: [] as any[] }));
     for (const r of rows) await sync(r.user_id).catch((e) => console.error('talko mirror', e?.message ?? e));
   };

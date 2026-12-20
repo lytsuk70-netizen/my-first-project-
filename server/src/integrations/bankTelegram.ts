@@ -7,6 +7,7 @@
  * Nothing else from the account is read or stored.
  */
 import { shortPayee } from './payeeName.js';
+import { roundAllowed } from '../dbUsage.js';
 import { pool } from '../db.js';
 import * as OWN from './own.js';
 import { decrypt, encrypt } from '../secrets.js';
@@ -176,7 +177,7 @@ export async function startAll() {
   const { rows } = await pool.query("SELECT user_id FROM tg_user_sessions WHERE status = 'ok' AND session_enc IS NOT NULL");
   for (const r of rows) run(r.user_id).catch((e) => console.error('[bank-tg] start', e?.message ?? e));
   // safety net: every 10 minutes read the bank chat again (a dropped connection must not lose a payment)
-  setInterval(() => { for (const uid of live.keys()) catchUp(uid).catch(() => {}); }, 60 * 60_000).unref();
+  setInterval(() => { if (!roundAllowed('bank-catchup', 3 * 3600_000)) return; for (const uid of live.keys()) catchUp(uid).catch(() => {}); }, 60 * 60_000).unref();
 }
 
 async function run(userId: string) {
@@ -517,7 +518,7 @@ export async function archivePending() {
 }
 export function startArchiver() {
   // a failure here must never take the server down (10.12: a missing column crashed it every 90 s)
-  const tick = () => { archivePending().catch((e) => console.error('[bank] archive round', e?.message ?? e)); };
+  const tick = () => { if (!roundAllowed('bank-archive')) return; archivePending().catch((e) => console.error('[bank] archive round', e?.message ?? e)); };
   setTimeout(() => { tick(); setInterval(tick, 60 * 60_000).unref(); }, 90_000).unref();
 }
 
@@ -651,22 +652,31 @@ function startBot(userId: string) {
   const ctrl = new AbortController(); pollers.set(userId, ctrl);
   (async () => {
     let backoff = 5000;
+    // the bot row is read once and kept in memory: a database read on every long poll kept the free Neon
+    // database awake day and night and used up its monthly limit (20.12). It is written only when something happens.
+    let b: any = null;
+    while (!ctrl.signal.aborted && !b) {
+      const { rows } = await pool.query('SELECT * FROM bank_bots WHERE user_id = $1', [userId]).catch(() => ({ rows: null as any }));
+      if (rows && !rows[0]) return;
+      if (rows) b = rows[0]; else await new Promise((r) => setTimeout(r, 60_000));
+    }
+    if (!b) return;
+    const token = decrypt(b.token_enc);
     while (!ctrl.signal.aborted) {
-      const { rows } = await pool.query('SELECT * FROM bank_bots WHERE user_id = $1', [userId]).catch(() => ({ rows: [] as any[] }));
-      const b = rows[0]; if (!b) return;
-      const token = decrypt(b.token_enc);
       try {
         const ups: any[] = await botCall(token, 'getUpdates', { offset: Number(b.update_offset), timeout: 25, allowed_updates: ['message', 'callback_query'] }, ctrl.signal);
         for (const u of ups) {
           await onUpdate(userId, token, b, u).catch((e) => console.error('[bank-bot] update', e?.message ?? e));
           await pool.query('UPDATE bank_bots SET update_offset = $2 WHERE user_id = $1', [userId, u.update_id + 1]);
+          b.update_offset = u.update_id + 1;
           if (u.message?.text?.startsWith('/start')) b.chat_id = (await pool.query('SELECT chat_id FROM bank_bots WHERE user_id = $1', [userId])).rows[0]?.chat_id;
         }
-        if (b.last_error) await pool.query('UPDATE bank_bots SET last_error = NULL WHERE user_id = $1', [userId]);
+        if (b.last_error) { await pool.query('UPDATE bank_bots SET last_error = NULL WHERE user_id = $1', [userId]); b.last_error = null; }
         backoff = 5000;
       } catch (e: any) {
         if (ctrl.signal.aborted) return;
-        await pool.query('UPDATE bank_bots SET last_error = $2 WHERE user_id = $1', [userId, String(e?.message ?? e).slice(0, 300)]).catch(() => {});
+        const msg = String(e?.message ?? e).slice(0, 300);
+        if (b.last_error !== msg) { await pool.query('UPDATE bank_bots SET last_error = $2 WHERE user_id = $1', [userId, msg]).catch(() => {}); b.last_error = msg; }
         if (e instanceof IntegrationError && (e.status === 401 || e.status === 404)) return;
         await new Promise((r) => setTimeout(r, backoff)); backoff = Math.min(backoff * 2, 300_000);
       }
@@ -910,3 +920,9 @@ function timeFromNotice(text: string, sent: Date): Date {
   return at;
 }
 function chunk<T>(a: T[], n: number): T[][] { return Array.from({ length: Math.ceil(a.length / n) }, (_, i) => a.slice(i * n, i * n + n)); }
+
+/** A short message from the server to every linked «Гроші ОК» bot chat (limit warnings). */
+export async function notifyOwners(text: string) {
+  const { rows } = await pool.query('SELECT token_enc, chat_id FROM bank_bots WHERE chat_id IS NOT NULL');
+  for (const r of rows) await botCall(decrypt(r.token_enc), 'sendMessage', { chat_id: r.chat_id, text }).catch(() => {});
+}

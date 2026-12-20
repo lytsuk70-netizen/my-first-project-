@@ -4,6 +4,7 @@
  * (an earlier write is looked for first).
  */
 import { pool } from '../db.js';
+import { roundAllowed } from '../dbUsage.js';
 import * as TK from './talko.js';
 import * as OWN from './own.js';
 
@@ -75,6 +76,7 @@ function kick(userId: string) { setTimeout(() => { archiveTransfers(userId).catc
 /** Every 10 minutes: whatever still waits goes to the archive again. */
 export function startTransferArchiver() {
   const tick = async () => {
+    if (!roundAllowed('transfer-archive')) return;
     try {
       const { rows } = await pool.query('SELECT DISTINCT user_id FROM talko_transfer_log WHERE pending_archive');
       for (const r of rows) await archiveTransfers(r.user_id);
