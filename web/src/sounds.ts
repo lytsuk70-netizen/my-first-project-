@@ -98,7 +98,7 @@ const bufs = new Map<string, AudioBuffer>();
 function context() {
   if (ctx) return ctx;
   const AC = (window as any).AudioContext || (window as any).webkitAudioContext; if (!AC) return null;
-  try { const nav = navigator as any; if (nav.audioSession) nav.audioSession.type = 'playback'; ctx = new AC({ latencyHint: 'interactive' }) as AudioContext; } catch { ctx = null; }
+  try { const nav = navigator as any; if (nav.audioSession) nav.audioSession.type = 'ambient'; ctx = new AC({ latencyHint: 'interactive' }) as AudioContext; } catch { ctx = null; }
   return ctx;
 }
 function decode(id: string, ab: ArrayBuffer) {
@@ -121,11 +121,11 @@ function silentWav() {
   v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
   return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
 }
-function keepAlive() {
-  if (!fast() || document.visibilityState !== 'visible') return;
-  if (!silent) { silent = new Audio(silentWav()); silent.loop = true; silent.setAttribute('playsinline', ''); }
-  if (silent.paused) silent.play().catch(() => { /* next touch tries again */ });
-}
+// 20.12 Юрій: YouTube and other apps went quiet while «Гроші ОК» was open — the «playback» session and this silent loop
+// took the sound over. Now the page is «ambient»: its clicks mix with other apps' sound and never stop it, so no loop.
+function keepAlive() { setAmbient(); }
+function setAmbient() { try { const nav = navigator as any; if (nav.audioSession) { nav.audioSession.type = 'ambient'; return true; } } catch { /* ignore */ } return false; }
+setAmbient();
 function sleepAudio() { try { silent?.pause(); } catch { /* ignore */ } }
 
 export function playId(id: string, v = volume()) {
