@@ -693,6 +693,8 @@ export function createApp() {
   }));
   api.get('/audit', h(async (req, res) => res.json(await C.auditLog(uid(req)))));
 
+  // /api/restore: the same page at an address the old service worker never intercepts
+  app.get('/api/restore', (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.type('html').send(RESTORE_PAGE); });
   app.use('/api', api);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found', message: 'Not found' }));
 
@@ -731,7 +733,7 @@ const RESTORE_PAGE = `<!doctype html><html lang="uk"><head><meta charset="utf-8"
 .b{display:block;width:100%;padding:14px;border-radius:12px;border:0;background:#0a84ff;color:#fff;font-size:17px;margin-top:16px}.f{color:#aaa;font-size:15px}
 pre{white-space:pre-wrap;background:#1c1c1e;padding:12px;border-radius:10px;font-size:14px}</style></head><body>
 <h2>Відновлення з копії</h2><p class="f">Оберіть найновіший файл <b>groshi-ok_….json</b> з папки «Гроші ОК — копії» на Google Диску. Спершу увійдіть у застосунок у цьому ж браузері.</p>
-<input type="file" id="f" accept=".json,application/json"><button class="b" id="go">Відновити</button><pre id="out"></pre>
+<input type="file" id="f" accept=".json,application/json" onchange="document.getElementById('go').click()" style="font-size:20px;padding:12px;border:2px solid #0a84ff;border-radius:10px"><button class="b" id="go">Відновити</button><pre id="out"></pre>
 <script>
 document.getElementById('go').onclick=async()=>{const o=document.getElementById('out');const file=document.getElementById('f').files[0];
 if(!file){o.textContent='Оберіть файл копії';return}o.textContent='Відновлюю…';
