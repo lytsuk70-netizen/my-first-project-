@@ -1005,11 +1005,11 @@ export async function handleReady(userId: string, chat: string, key: string, raw
 const SELF = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|luts?iuk\s+y|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой)(?![a-zа-яіїєґ'’])|iban|на свою карт|між власними|своїх рахунк|переказ|переведення|transfer|monobank|моно|кредобанк|kredo|приватбанк|privat|безготівков|зарахуван|поповнен/i;
 // Юрій himself as payee — stricter than SELF: only these are held back without the other side
 // (JS \\b does not see Cyrillic letters, so word edges are spelled out: «Мій Кредо IBAN» was missed, 20.12)
-const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой|мои|мої)(?![a-zа-яіїєґ'’])|на свою карт|між власними|своїх рахунк|свого рахунк|власними коштами/i;
+const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой|мои|мої)(?![a-zа-яіїєґ'’])|на свою карт|між власними|своїх рахунк|свого рахунк|власними коштами|svoho rakhunk|vlasnymy koshtamy/i;
 export async function pairTransfers(userId: string): Promise<Map<number, string>> {
   await repairTransfers(userId).catch((e) => console.error('[bank] repair', e?.message ?? e));
   const out = new Map<number, string>();
-  const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant, counter_iban FROM bank_inbox
+  const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant, counter_iban, raw FROM bank_inbox
     WHERE user_id = $1 AND status IN ('pending','ignored') AND account_id IS NOT NULL AND type IN ('income','expense')
       AND occurred_at > now() - interval '3 days' ORDER BY occurred_at`, [userId]);
   if (!rows.length) return out;
@@ -1027,7 +1027,7 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
       && byId.get(r.account_id)?.currency === byId.get(e.account_id)?.currency
       // a known IBAN on either side fixes which account the other side must be
       && (!ibanAcc(e) || ibanAcc(e) === r.account_id) && (!ibanAcc(r) || ibanAcc(r) === e.account_id)
-      && (SELF.test(e.merchant ?? '') || SELF.test(r.merchant ?? '') || !e.merchant || !r.merchant))
+      && (SELF.test(e.merchant ?? '') || SELF.test(r.merchant ?? '') || ME.test(String(e.raw ?? '')) || ME.test(String(r.raw ?? '')) || !e.merchant || !r.merchant))
       .sort((a: any, b: any) => Math.abs(new Date(a.occurred_at).getTime() - t0) - Math.abs(new Date(b.occurred_at).getTime() - t0))[0];
     if (!i) continue;
     const date = kyivDay(new Date(e.occurred_at));
@@ -1048,7 +1048,8 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
   const target = (x: any) => { const id = x.counter_iban ? ibans.get(sha256(x.counter_iban)) : undefined; return id ? byId.get(id) : undefined; };
   for (const x of rows) {
     // his own account's IBAN on the other side = his own money, whatever the payee text says (20.12: 3 ₴ «Поповнення свого рахунку»)
-    const me = ME.test(x.merchant ?? '') || !!target(x);
+    // the bank's comment counts too: Приват «Безготівкове зарахування» + «Lutsiuk Yurii … Popovnennia svoho rakhunku vlasnymy koshtamy» (20.12)
+    const me = ME.test(x.merchant ?? '') || ME.test(String(x.raw ?? '')) || !!target(x);
     // Кредобанк SMS have no payee: only checked against a transfer already in the app (the other bank's side)
     // a neutral payee («Безготівкове зарахування» on Приват, 20.12) is checked against transfers in the app too
     if (used.has(x.id) || (!me && x.merchant && !SELF.test(x.merchant))) continue;
