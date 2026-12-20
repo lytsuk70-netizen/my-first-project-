@@ -777,6 +777,13 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   }
   if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
   if (!text) return;
+  // a Кредобанк SMS forwarded or pasted here (when the iPhone automation did not send it): recorded the same way
+  if (/\d{2}\.\d{2}\.\d{2}\s+\d{1,2}:\d{2}\s+(Spysannia|Zarakhuvannia|Списання|Зарахування)/i.test(text)) {
+    const { kredoFromText } = await import('./smsHook.js');
+    const n = await kredoFromText(userId, text);
+    if (!n) await botCall(token, 'sendMessage', { chat_id: chat, text: 'Не знайшов рахунку «Кредо» для цього SMS.' });
+    return;
+  }
   if (/^\/(стан|stan|state|status)\b/i.test(text)) { await botCall(token, 'sendMessage', { chat_id: chat, text: await stateText(userId) }); return; }
   // the comment asked for with «✍️ Додати коментар»
   const wrow = (await pool.query(`SELECT await_comment, (await_comment_at > now() - interval '30 minutes') AS fresh,

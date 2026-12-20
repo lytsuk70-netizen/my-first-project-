@@ -49,20 +49,34 @@ export async function noteHit(key: string, kind: string) {
 export async function onSms(key: string, text: string, how = 'POST') {
   const h = (await pool.query('SELECT user_id FROM sms_hooks WHERE hook_key = $1', [key])).rows[0];
   if (!h) return false;
-  const p = text ? parseKredo(text) : null;
-  await noteHit(key, !text ? `${how}: порожньо` : p ? `${how}: платіж ${p.type === 'expense' ? '−' : '+'}${p.amount}` : `${how}: текст ${text.length} симв., не платіж`);
-  if (!text && Date.now() - warnedEmpty > 3600_000) {
+  const n = text ? await kredoFromText(h.user_id, text) : 0;
+  await noteHit(key, !text ? `${how}: порожньо` : n ? `${how}: платежів ${n}` : `${how}: текст ${text.length} симв., не платіж`);
+  if (!text && Date.now() - warnedEmpty > 120_000) {
     // the automation ran but sent nothing: the action misses «Метод: POST» / «Тіло запиту: Файл» (20.12)
     warnedEmpty = Date.now();
-    await notifyOwners(`⚠️ SMS Кредобанку дійшло до сервера порожнім (${how}). У «Командах» → автоматизація Zalyshok → дія «Отримати вміст URL» → «›»: Метод — POST, Тіло запиту — Файл → «Вхідні дані команди».`).catch(() => {});
+    await notifyOwners(`⚠️ SMS Кредобанку дійшло до сервера порожнім (${how}). У «Командах» → автоматизація Zalyshok → дія «Отримати вміст URL» → «›»: Метод — POST, Тіло запиту — Файл → «Вхідні дані команди». Поки що можна просто переслати SMS Кредобанку цьому боту.`).catch(() => {});
   }
-  if (!p) return true; // codes, news: dropped
-  const acc = await kredoAccount(h.user_id, p.currency);
-  if (!acc) return true;
-  await pool.query('UPDATE sms_hooks SET last_event = now() WHERE user_id = $1', [h.user_id]);
-  const raw = `Кредобанк ${p.type === 'expense' ? '−' : '+'}${p.amount} ${p.currency}`;
-  // one row per SMS: date+time+kind+amount+balance identify it
-  const k = `${p.at.toISOString()}|${p.type}|${p.amount}|${p.balance ?? ''}`;
-  await handleReady(h.user_id, 'kredo', k, raw, p.at, { amount: p.amount, currency: p.currency, type: p.type, merchant: '', accountId: String(acc.id) });
   return true;
+}
+
+/**
+ * Кредобанк SMS text — from the iPhone automation, or forwarded / pasted into the bot chat (several at once too).
+ * Each payment goes the Приват way; returns how many payments were found. Codes are ignored.
+ */
+export async function kredoFromText(userId: string, text: string) {
+  const parts = text.split(/(?=\d{2}\.\d{2}\.\d{2}\s+\d{1,2}:\d{2}\s+(?:Spysannia|Zarakhuvannia|Списання|Зарахування))/i);
+  let n = 0;
+  for (const part of parts) {
+    const p = parseKredo(part);
+    if (!p) continue;
+    const acc = await kredoAccount(userId, p.currency);
+    if (!acc) continue;
+    n++;
+    await pool.query('UPDATE sms_hooks SET last_event = now() WHERE user_id = $1', [userId]).catch(() => {});
+    const raw = `Кредобанк ${p.type === 'expense' ? '−' : '+'}${p.amount} ${p.currency}`;
+    // one row per SMS: date+time+kind+amount+balance identify it (the same SMS forwarded twice is ignored)
+    const k = `${p.at.toISOString()}|${p.type}|${p.amount}|${p.balance ?? ''}`;
+    await handleReady(userId, 'kredo', k, raw, p.at, { amount: p.amount, currency: p.currency, type: p.type, merchant: '', accountId: String(acc.id) });
+  }
+  return n;
 }
