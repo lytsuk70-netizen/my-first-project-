@@ -671,6 +671,7 @@ function startBot(userId: string) {
     }
     if (!b) return;
     const token = decrypt(b.token_enc);
+    let first = true; // the first good poll clears an error another (older) server copy may have left behind
     while (!ctrl.signal.aborted) {
       try {
         const ups: any[] = await botCall(token, 'getUpdates', { offset: Number(b.update_offset), timeout: 25, allowed_updates: ['message', 'callback_query'] }, ctrl.signal);
@@ -680,12 +681,15 @@ function startBot(userId: string) {
           b.update_offset = u.update_id + 1;
           if (u.message?.text?.startsWith('/start')) b.chat_id = (await pool.query('SELECT chat_id FROM bank_bots WHERE user_id = $1', [userId])).rows[0]?.chat_id;
         }
-        if (b.last_error) { await pool.query('UPDATE bank_bots SET last_error = NULL WHERE user_id = $1', [userId]); b.last_error = null; }
+        if (b.last_error || first) { await pool.query('UPDATE bank_bots SET last_error = NULL WHERE user_id = $1 AND last_error IS NOT NULL', [userId]); b.last_error = null; first = false; }
         backoff = 5000;
       } catch (e: any) {
         if (ctrl.signal.aborted) return;
         const msg = String(e?.message ?? e).slice(0, 300);
-        if (b.last_error !== msg) { await pool.query('UPDATE bank_bots SET last_error = $2 WHERE user_id = $1', [userId, msg]).catch(() => {}); b.last_error = msg; }
+        // «Conflict: terminated by other getUpdates request»: for a minute during a deploy the old and the new
+        // server copy both ask Telegram; the old one stops by itself, so this is no error to show (20.12)
+        const conflict = /terminated by other getUpdates|Conflict/i.test(msg);
+        if (!conflict && b.last_error !== msg) { await pool.query('UPDATE bank_bots SET last_error = $2 WHERE user_id = $1', [userId, msg]).catch(() => {}); b.last_error = msg; }
         if (e instanceof IntegrationError && (e.status === 401 || e.status === 404)) return;
         await new Promise((r) => setTimeout(r, backoff)); backoff = Math.min(backoff * 2, 300_000);
       }
