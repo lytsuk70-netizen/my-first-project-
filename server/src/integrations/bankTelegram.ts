@@ -305,7 +305,7 @@ async function notifyBot(userId: string, id: number, r: any) {
   const token = decrypt(rows[0].token_enc);
   if (r.status === 'pending') {
     // one side of a transfer between Юрій's own banks: when the other side is already here, it is a «Переказ»
-    const paired = await pairTransfers(userId).catch((e) => { console.error('[bank] pair', e?.message ?? e); return new Map<number, string>(); });
+    const paired = await pairTransfers(userId).catch(async (e) => { console.error('[bank] pair', e?.message ?? e); await botCall(token, 'sendMessage', { chat_id: rows[0].chat_id, text: '⚠️ Перевірка переказу не вдалася: ' + String(e?.message ?? e).slice(0, 200) }).catch(() => {}); return new Map<number, string>(); });
     if (paired.has(id)) { if (paired.get(id)) await botCall(token, 'sendMessage', { chat_id: rows[0].chat_id, text: paired.get(id)! }); return; }
   }
   const line = resultLine(r);
@@ -985,9 +985,10 @@ export async function handleReady(userId: string, chat: string, key: string, raw
  * same amount, different accounts in the same currency, within 2 days (Кредо SMS can come much later), closest first, and at least one side is Юрій himself
  * (his name as payee) or has no payee (Кредобанк SMS). Returns the inbox ids that became a transfer, with a line each.
  */
-const SELF = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|luts?iuk\s+y|\bмій\b|\bмоя\b|\bмой\b|iban|на свою карт|між власними|своїх рахунк|переказ|переведення|transfer|monobank|моно|кредобанк|kredo|приватбанк|privat/i;
+const SELF = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|luts?iuk\s+y|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой)(?![a-zа-яіїєґ'’])|iban|на свою карт|між власними|своїх рахунк|переказ|переведення|transfer|monobank|моно|кредобанк|kredo|приватбанк|privat/i;
 // Юрій himself as payee — stricter than SELF: only these are held back without the other side
-const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|\bмій\b|\bмоя\b|\bмой\b|на свою карт|між власними|своїх рахунк/i;
+// (JS \\b does not see Cyrillic letters, so word edges are spelled out: «Мій Кредо IBAN» was missed, 20.12)
+const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой|мои|мої)(?![a-zа-яіїєґ'’])|на свою карт|між власними|своїх рахунк/i;
 export async function pairTransfers(userId: string): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant, counter_iban FROM bank_inbox
