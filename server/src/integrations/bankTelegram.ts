@@ -955,23 +955,24 @@ export async function notifyOwners(text: string) {
  * A monobank payment (webhook or statement) goes the same way as a Приват notice: payee rules, duplicate check,
  * bot message with category buttons. One row per monobank operation id, so a repeat is ignored.
  */
-export async function handleMono(userId: string, accountId: string, item: { id: string; time: number; amount: number; description?: string; comment?: string; currencyCode?: number; operationAmount?: number }) {
+export async function handleMono(userId: string, accountId: string, item: { id: string; time: number; amount: number; description?: string; comment?: string; currencyCode?: number; operationAmount?: number; counterIban?: string }) {
   if (!item?.id || !item.amount) return;
   const at = new Date(Number(item.time) * 1000);
   const type: 'income' | 'expense' = item.amount < 0 ? 'expense' : 'income';
   const amount = (Math.abs(item.amount) / 100).toFixed(2);
   const merchant = String(item.description ?? '').replace(/\s+/g, ' ').trim();
   const raw = `monobank ${type === 'expense' ? '−' : '+'}${amount} ₴ ${merchant}${item.comment ? ' · ' + item.comment : ''}`;
-  await handleReady(userId, 'mono', String(item.id), raw, at, { amount, currency: 'UAH', type, merchant, accountId });
+  await handleReady(userId, 'mono', String(item.id), raw, at, { amount, currency: 'UAH', type, merchant, accountId }, item.counterIban);
 }
 
 /** A payment that arrives already parsed (monobank, Кредобанк SMS): one inbox row per key, then the Приват way. */
-export async function handleReady(userId: string, chat: string, key: string, raw: string, at: Date, pre: Pre) {
+export async function handleReady(userId: string, chat: string, key: string, raw: string, at: Date, pre: Pre, counterIban?: string) {
   let h = 0; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) % 9007199254740881;
   const ins = await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (user_id, chat_id, msg_id) DO NOTHING RETURNING id`, [userId, chat, h, raw, at]);
   if (!ins.rows.length) return;
   const id = ins.rows[0].id as number;
+  if (counterIban) await pool.query('UPDATE bank_inbox SET counter_iban = $2 WHERE id = $1', [id, String(counterIban).replace(/\s/g, '').toUpperCase().slice(0, 34)]);
   let r: any;
   try { r = await processItem(userId, id, raw, at, pre); }
   catch (e: any) { await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]); r = { status: 'error', error: e?.message ?? String(e) }; }
@@ -989,7 +990,7 @@ const SELF = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|luts?iuk\s+y
 const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|\bмій\b|\bмоя\b|\bмой\b|на свою карт|між власними|своїх рахунк/i;
 export async function pairTransfers(userId: string): Promise<Map<number, string>> {
   const out = new Map<number, string>();
-  const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant FROM bank_inbox
+  const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant, counter_iban FROM bank_inbox
     WHERE user_id = $1 AND status IN ('pending','ignored') AND account_id IS NOT NULL AND type IN ('income','expense')
       AND occurred_at > now() - interval '3 days' ORDER BY occurred_at`, [userId]);
   if (rows.length < 2) return out;
@@ -1011,12 +1012,17 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
     if (!already) await OWN.transfer(userId, { fromAccountId: e.account_id, toAccountId: i.account_id, amount: String(e.amount), date, description: '' }, 'ok');
     await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = ANY($1)", [[e.id, i.id]]);
     used.add(e.id); used.add(i.id);
+    // the IBAN each side names is the other side's account: remembered for one-sided transfers later
+    for (const [x, other] of [[e, i], [i, e]] as any[]) if (x.counter_iban) await pool.query('INSERT INTO own_ibans (user_id, iban, account_id) VALUES ($1,$2,$3) ON CONFLICT (user_id, iban) DO UPDATE SET account_id = $3', [userId, x.counter_iban, other.account_id]).catch(() => {});
     const line = `🔁 Переказ ${byId.get(e.account_id)?.name ?? '?'} → ${byId.get(i.account_id)?.name ?? '?'} ${money0(e.amount)}${already ? ' (вже був у застосунку)' : ' записано'}`;
     out.set(e.id, line); out.set(i.id, line);
   }
   // one side only, but clearly Юрій's own money (his name, «Мій Кредо IBAN»…): never asked as an expense or income
-  const own = (n: string) => acc.find((a: any) => a.currency === 'UAH' && String(a.name).trim().toLowerCase() === n);
-  const target = (t: string) => /кредо|kredo/i.test(t) ? own('кредо') : /моно|monobank|\bmono\b/i.test(t) ? own('моно') : /приват|privat/i.test(t) ? own('приват') : undefined;
+  // the other account is known only by its IBAN (learnt from earlier pairs) — a payee name like «Мій Кредо IBAN» can be
+  // wrong (20.12: that template sent money to Приват), so names are never used to pick the account
+  const { rows: ib } = await pool.query('SELECT iban, account_id FROM own_ibans WHERE user_id = $1', [userId]);
+  const ibans = new Map(ib.map((r: any) => [r.iban, String(r.account_id)]));
+  const target = (x: any) => { const id = x.counter_iban ? ibans.get(x.counter_iban) : undefined; return id ? byId.get(id) : undefined; };
   for (const x of rows) {
     const me = ME.test(x.merchant ?? '');
     // Кредобанк SMS have no payee: only checked against a transfer already in the app (the other bank's side)
@@ -1032,8 +1038,8 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
       continue;
     }
     if (!me) continue;
-    // b) the payee names the other account («Мій Кредо IBAN» → Кредо): the transfer is written now
-    const t = target(x.merchant ?? '');
+    // b) the other side's IBAN is one of Юрій's accounts: the transfer is written now
+    const t = target(x);
     if (t && String(t.id) !== x.account_id) {
       const from = x.type === 'expense' ? x.account_id : String(t.id); const to = x.type === 'expense' ? String(t.id) : x.account_id;
       await OWN.transfer(userId, { fromAccountId: from, toAccountId: to, amount: String(x.amount), date: kyivDay(day), description: '' }, 'ok');
