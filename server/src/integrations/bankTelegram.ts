@@ -10,7 +10,7 @@ import { shortPayee } from './payeeName.js';
 import { roundAllowed } from '../dbUsage.js';
 import { pool } from '../db.js';
 import * as OWN from './own.js';
-import { decrypt, encrypt } from '../secrets.js';
+import { decrypt, encrypt, sha256 } from '../secrets.js';
 import { parseSms } from '../engine/parser.js';
 import { IntegrationError } from './http.js';
 import * as TK from './talko.js';
@@ -997,6 +997,8 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
   const acc = (await TK.accounts(userId)).accounts as any[];
   const byId = new Map(acc.map((a: any) => [String(a.id), a]));
   const used = new Set<number>();
+  const { rows: ibr } = await pool.query('SELECT iban, account_id FROM own_ibans WHERE user_id = $1', [userId]);
+  const ibanAcc = (x: any) => x.counter_iban ? ibr.find((r: any) => r.iban === sha256(x.counter_iban))?.account_id as string | undefined : undefined;
   for (const e of rows.filter((r: any) => r.type === 'expense')) {
     if (used.has(e.id)) continue;
     const t0 = new Date(e.occurred_at).getTime();
@@ -1004,6 +1006,8 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
       && num(r.amount) === num(e.amount)
       && Math.abs(new Date(r.occurred_at).getTime() - new Date(e.occurred_at).getTime()) <= 48 * 3600_000
       && byId.get(r.account_id)?.currency === byId.get(e.account_id)?.currency
+      // a known IBAN on either side fixes which account the other side must be
+      && (!ibanAcc(e) || ibanAcc(e) === r.account_id) && (!ibanAcc(r) || ibanAcc(r) === e.account_id)
       && (SELF.test(e.merchant ?? '') || SELF.test(r.merchant ?? '') || !e.merchant || !r.merchant))
       .sort((a: any, b: any) => Math.abs(new Date(a.occurred_at).getTime() - t0) - Math.abs(new Date(b.occurred_at).getTime() - t0))[0];
     if (!i) continue;
@@ -1013,7 +1017,7 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
     await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = ANY($1)", [[e.id, i.id]]);
     used.add(e.id); used.add(i.id);
     // the IBAN each side names is the other side's account: remembered for one-sided transfers later
-    for (const [x, other] of [[e, i], [i, e]] as any[]) if (x.counter_iban) await pool.query('INSERT INTO own_ibans (user_id, iban, account_id) VALUES ($1,$2,$3) ON CONFLICT (user_id, iban) DO UPDATE SET account_id = $3', [userId, x.counter_iban, other.account_id]).catch(() => {});
+    for (const [x, other] of [[e, i], [i, e]] as any[]) if (x.counter_iban) await pool.query('INSERT INTO own_ibans (user_id, iban, account_id) VALUES ($1,$2,$3) ON CONFLICT (user_id, iban) DO UPDATE SET account_id = $3', [userId, sha256(x.counter_iban), other.account_id]).catch(() => {});
     const line = `🔁 Переказ ${byId.get(e.account_id)?.name ?? '?'} → ${byId.get(i.account_id)?.name ?? '?'} ${money0(e.amount)}${already ? ' (вже був у застосунку)' : ' записано'}`;
     out.set(e.id, line); out.set(i.id, line);
   }
@@ -1022,7 +1026,7 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
   // wrong (20.12: that template sent money to Приват), so names are never used to pick the account
   const { rows: ib } = await pool.query('SELECT iban, account_id FROM own_ibans WHERE user_id = $1', [userId]);
   const ibans = new Map(ib.map((r: any) => [r.iban, String(r.account_id)]));
-  const target = (x: any) => { const id = x.counter_iban ? ibans.get(x.counter_iban) : undefined; return id ? byId.get(id) : undefined; };
+  const target = (x: any) => { const id = x.counter_iban ? ibans.get(sha256(x.counter_iban)) : undefined; return id ? byId.get(id) : undefined; };
   for (const x of rows) {
     const me = ME.test(x.merchant ?? '');
     // Кредобанк SMS have no payee: only checked against a transfer already in the app (the other bank's side)

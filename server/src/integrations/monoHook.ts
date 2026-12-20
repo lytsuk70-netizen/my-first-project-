@@ -8,7 +8,7 @@ import { pool } from '../db.js';
 import { encrypt, decrypt } from '../secrets.js';
 import { http, IntegrationError } from './http.js';
 import * as OWN from './own.js';
-import { handleMono } from './bankTelegram.js';
+import { handleMono, pairTransfers, notifyOwners } from './bankTelegram.js';
 
 const API = 'https://api.monobank.ua';
 
@@ -79,4 +79,30 @@ export async function onEvent(key: string, body: any) {
   if (!(h.cards ?? []).includes(String(body.data.account))) return;
   await pool.query('UPDATE mono_hooks SET last_event = now() WHERE user_id = $1', [h.user_id]);
   await handleMono(h.user_id, h.account_id, body.data.statementItem);
+}
+
+/**
+ * Mono operations saved before the IBAN was kept (20.12): their counterIban is fetched once from the statement,
+ * then waiting transfers are paired again — so the bot itself sorts out which own account the money went to.
+ */
+export async function backfillIbans() {
+  const { rows } = await pool.query(`SELECT DISTINCT h.user_id, h.token_enc, h.cards FROM mono_hooks h JOIN bank_inbox b ON b.user_id = h.user_id
+    WHERE b.chat_id = 'mono' AND b.counter_iban IS NULL AND b.status IN ('pending','ignored') AND b.occurred_at > now() - interval '3 days'`);
+  for (const h of rows) {
+    const token = decrypt(h.token_enc);
+    const from = Math.floor((Date.now() - 3 * 86400_000) / 1000);
+    for (let i = 0; i < (h.cards ?? []).length; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 61_000));
+      const items: any[] = await mono(token, `/personal/statement/${h.cards[i]}/${from}`).catch(() => []);
+      for (const it of items) {
+        if (!it.counterIban) continue;
+        let k = 0; for (const ch of String(it.id)) k = (k * 31 + ch.charCodeAt(0)) % 9007199254740881;
+        await pool.query("UPDATE bank_inbox SET counter_iban = $3 WHERE user_id = $1 AND chat_id = 'mono' AND msg_id = $2 AND counter_iban IS NULL",
+          [h.user_id, k, String(it.counterIban).replace(/\s/g, '').toUpperCase()]);
+      }
+    }
+    const m = await pairTransfers(h.user_id);
+    const lines = [...new Set(m.values())].filter(Boolean);
+    if (lines.length) await notifyOwners(lines.join('\n'));
+  }
 }
