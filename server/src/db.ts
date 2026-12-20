@@ -16,6 +16,7 @@ function dbUrl(): string {
 export const pool = new pg.Pool({
   connectionString: dbUrl(),
   max: 10,
+  connectionTimeoutMillis: 20_000, // a sleeping or unreachable database answers with an error instead of hanging
 });
 
 export type Db = pg.PoolClient | pg.Pool;
