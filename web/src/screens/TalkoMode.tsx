@@ -2639,9 +2639,11 @@ function TBankBot() {
         <li>Назва: <b>Гроші ОК</b>; ім'я бота: будь-яке латиницею, що закінчується на <b>bot</b> (напр. <b>groshiok_yurii_bot</b>).</li>
         <li>BotFather надішле токен (довгий рядок з двокрапкою) — скопіюйте його сюди.</li>
       </ol>
-      <input className="input" placeholder="Токен бота від @BotFather" autoCapitalize="off" autoCorrect="off" value={token} onChange={(e) => setToken(e.target.value.trim())} />
+      <input className="input" placeholder="Токен бота від @BotFather" autoCapitalize="off" autoCorrect="off" value={token} enterKeyHint="go" onChange={(e) => setToken(e.target.value.trim())}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !busy && token.length >= 30) go(async () => { await post('/bank-bot', { token }); setToken(''); await load(); }); }} />
       <button className="btn primary block" style={{ marginTop: 10 }} disabled={busy || token.length < 30} onClick={() => go(async () => { await post('/bank-bot', { token }); setToken(''); await load(); })}>Підключити бота</button>
       {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}
+      <div style={{ height: 140 }} />
     </div>
   );
 }
