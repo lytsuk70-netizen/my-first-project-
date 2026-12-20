@@ -132,9 +132,15 @@ export function createApp() {
   });
 
   // Кредобанк SMS from an iPhone «Команди» automation: JSON {text} or plain text. Codes are dropped unread.
-  app.post('/api/hooks/sms/:key', express.text({ type: ['text/*'], limit: '8kb' }), (req, res) => {
+  // any body works: JSON {text}, form, or the bare SMS as «Файл» (Shortcuts sends it with any content type)
+  app.get('/api/hooks/sms/:key', (req, res) => {
+    const textIn = typeof req.query.text === 'string' ? req.query.text : '';
+    res.status(200).json({ ok: true });
+    if (textIn) SMSH.onSms(String(req.params.key), textIn.slice(0, 2000)).catch((e) => console.error('[sms hook]', e?.message ?? e));
+  });
+  app.post('/api/hooks/sms/:key', express.urlencoded({ extended: false, limit: '8kb' }), express.text({ type: () => true, limit: '8kb' }), (req, res) => {
     const b: any = req.body;
-    const textIn = typeof b === 'string' ? b : String(b?.text ?? b?.message ?? b?.body ?? '');
+    const textIn = typeof b === 'string' ? b : String(b?.text ?? b?.message ?? b?.body ?? b?.['Вміст'] ?? Object.values(b ?? {}).find((v) => typeof v === 'string' && /Zalyshok/i.test(v)) ?? '');
     res.status(200).json({ ok: true });
     if (textIn) SMSH.onSms(String(req.params.key), textIn.slice(0, 2000)).catch((e) => console.error('[sms hook]', e?.message ?? e));
   });
