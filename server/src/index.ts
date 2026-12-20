@@ -35,7 +35,7 @@ async function bootDb(): Promise<void> {
     (globalThis as any).__gokStartError = null;
     startIntegrations();
   } catch (e: any) {
-    startError = String(e?.code ? `${e.code} ${e.message}` : e?.message ?? e).replace(/\/\/[^@\s]*@/g, '//***@');
+    startError = String(e?.code ? `${e.code} ${e.message || (e?.errors ?? []).map((x: any) => x?.message).join('; ')}` : e?.message ?? e).replace(/\/\/[^@\s]*@/g, '//***@');
     (globalThis as any).__gokStartError = startError;
     console.error('database start failed, retry in 60 s:', startError);
     setTimeout(bootDb, 60_000);

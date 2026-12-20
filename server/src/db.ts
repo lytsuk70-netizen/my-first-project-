@@ -1,4 +1,11 @@
 import pg from 'pg';
+import dns from 'node:dns';
+import net from 'node:net';
+
+// Render has no outbound IPv6: try IPv4 first and give each address time, so a new database host
+// is not lost to a race between address families (that showed up as ETIMEDOUT with an empty message).
+dns.setDefaultResultOrder('ipv4first');
+net.setDefaultAutoSelectFamilyAttemptTimeout(5_000);
 
 // BIGINT (int8) -> JS bigint, NUMERIC -> string, DATE -> 'YYYY-MM-DD' string. Never floats for money.
 pg.types.setTypeParser(20, (v) => BigInt(v));
@@ -12,6 +19,9 @@ function dbUrl(): string {
   const m = raw.match(/postgres(?:ql)?:\/\/[^\s'"`]+/);
   return m ? m[0] : raw.trim();
 }
+
+/** Host of the database (no password), shown on /api/health when it cannot be reached. */
+export const dbHost = (() => { try { return new URL(dbUrl()).host; } catch { return '?'; } })();
 
 export const pool = new pg.Pool({
   connectionString: dbUrl(),
