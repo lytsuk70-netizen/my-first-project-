@@ -776,6 +776,14 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
     return;
   }
   if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
+  // any message first re-checks transfers between his own banks, so a payment that is really «Переказ» is never asked (20.12)
+  const tl = [...new Set((await pairTransfers(userId).catch(() => new Map<number, string>())).values())].filter(Boolean);
+  if (tl.length) await botCall(token, 'sendMessage', { chat_id: chat, text: tl.join('\n') });
+  // a screenshot or receipt: the bot cannot read pictures for free; the SMS text or the receipt to Claude is the fallback
+  if (m.photo || /^image\//.test(String(m.document?.mime_type ?? ''))) {
+    if (!tl.length) await botCall(token, 'sendMessage', { chat_id: chat, text: 'Картинки бот не читає. Перешліть сюди SMS банку текстом — запишу сам. Квитанцію можна надіслати Claude в «Гроші ОК».' });
+    return;
+  }
   if (!text) return;
   // a Кредобанк SMS forwarded or pasted here (when the iPhone automation did not send it): recorded the same way
   if (/\d{2}\.\d{2}\.\d{2}\s+\d{1,2}:\d{2}\s+(Spysannia|Zarakhuvannia|Списання|Зарахування)/i.test(text)) {
@@ -877,16 +885,18 @@ export function matchCategory(text: string, cats: Array<{ id: string; name: stri
 async function answerByText(userId: string, token: string, chat: string, text: string): Promise<boolean> {
   const it = await lastPending(userId);
   if (!it) return false;
+  // «?», «…», «ок» and the like are not a category: the question is shown again, without «Не знайшов статтю»
+  const noWord = !/[0-9a-zа-яіїєґ]{2,}/i.test(text);
   const all = await TK.categories(userId);
   const type = it.type === 'income' ? 'income' : 'expense';
   const own = all.filter((c: any) => c.type === type && !/^(exp|inc)_/.test(String(c.id)) && !/^відрядження$/i.test(String(c.name).trim()));
   const parents = new Set(own.map((c: any) => c.parentId).filter(Boolean));
   const pickable = own.filter((c: any) => !parents.has(c.id) || /пв-?\s*\d/i.test(c.name));
   const sc = splitComment(text);
-  const cat = matchCategory(sc.name || text, pickable.map((c: any) => ({ id: String(c.id), name: String(c.name) })));
+  const cat = noWord ? undefined : matchCategory(sc.name || text, pickable.map((c: any) => ({ id: String(c.id), name: String(c.name) })));
   const what = `${money0(it.amount)}${it.merchant ? ` — ${it.merchant}` : ''}`;
   if (!cat) {
-    await botCall(token, 'sendMessage', { chat_id: chat, text: `Не знайшов статтю «${text}». ${what}: на яку статтю? Натисніть кнопку або напишіть назву.`, reply_markup: await catKeyboard(userId, it.id, own) });
+    await botCall(token, 'sendMessage', { chat_id: chat, text: `${noWord ? '' : `Не знайшов статтю «${text}». `}${what}: на яку статтю? Натисніть кнопку або напишіть назву.`, reply_markup: await catKeyboard(userId, it.id, own) });
     return true;
   }
   try {
