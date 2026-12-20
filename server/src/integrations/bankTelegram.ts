@@ -408,8 +408,12 @@ async function processItem(userId: string, id: number, text: string, at: Date, p
   const fixed = learned ?? fixedNote(merchant0) ?? fixedNote(text) ?? null;
   const type = p.type;
   let categoryId: string | null = null; let projectName: string | undefined;
-  // payees where the category depends on what was bought: always ask (Юрій, 04.12.2026)
-  if (type && !ASK_ALWAYS.test(merchant)) {
+  // Юрій's own money (his name, «Мій Кредо IBAN», «поповнення свого рахунку», his own IBAN on the other side): no payee
+  // rule and no old «covered» check — pairTransfers alone decides, one notice = one transfer (20.12: two 1 ₴ were merged)
+  const ci = (await pool.query('SELECT counter_iban FROM bank_inbox WHERE id = $1', [id])).rows[0]?.counter_iban as string | null | undefined;
+  const ownIban = !!ci && (await pool.query('SELECT 1 FROM own_ibans WHERE user_id = $1 AND iban = $2', [userId, sha256(ci)])).rows.length > 0;
+  const ownMoney = ownIban || ME.test(merchant0) || ME.test(text);
+  if (type && !ownMoney && !ASK_ALWAYS.test(merchant)) {
     const rule = await pool.query('SELECT category_id FROM payee_rules WHERE user_id = $1 AND key = ANY($2) AND type = $3 ORDER BY key = $4 DESC LIMIT 1', [userId, [keyOf(merchant), keyOf(merchant0)], type, keyOf(merchant)]);
     categoryId = rule.rows[0]?.category_id ?? null;
     if (!categoryId) {
@@ -420,7 +424,7 @@ async function processItem(userId: string, id: number, text: string, at: Date, p
   await pool.query('UPDATE bank_inbox SET type = $2, amount = $3, currency = $4, merchant = $5, account_id = $6, category_id = $7, fixed_note = $8 WHERE id = $1',
     [id, type, p.amount, currency, merchant, accountId, categoryId, fixed]);
   // money moved between Юрій's own accounts and already entered in the app as a transfer: not asked about (Юрій, 10.12)
-  if (type && await transferCovers(userId, { type, accountId, amount: p.amount!, at })) {
+  if (type && !ownMoney && await transferCovers(userId, { type, accountId, amount: p.amount!, at })) {
     await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = $1", [id]);
     return { status: 'skip' as const };
   }
@@ -1090,7 +1094,7 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
  */
 async function repairTransfers(userId: string) {
   const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, counter_iban FROM bank_inbox
-    WHERE user_id = $1 AND status = 'transfer' AND counter_iban IS NOT NULL AND account_id IS NOT NULL
+    WHERE user_id = $1 AND status IN ('transfer','dup') AND counter_iban IS NOT NULL AND account_id IS NOT NULL
       AND occurred_at > now() - interval '3 days' ORDER BY occurred_at`, [userId]);
   if (!rows.length) return;
   const { rows: ib } = await pool.query('SELECT iban, account_id FROM own_ibans WHERE user_id = $1', [userId]);
