@@ -1017,7 +1017,9 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
   const own = (n: string) => acc.find((a: any) => a.currency === 'UAH' && String(a.name).trim().toLowerCase() === n);
   const target = (t: string) => /кредо|kredo/i.test(t) ? own('кредо') : /моно|monobank|\bmono\b/i.test(t) ? own('моно') : /приват|privat/i.test(t) ? own('приват') : undefined;
   for (const x of rows) {
-    if (used.has(x.id) || !ME.test(x.merchant ?? '')) continue;
+    const me = ME.test(x.merchant ?? '');
+    // Кредобанк SMS have no payee: only checked against a transfer already in the app (the other bank's side)
+    if (used.has(x.id) || (!me && x.merchant)) continue;
     const day = new Date(x.occurred_at);
     // a) the transfer is already in the app (made by hand, or from the other bank's side earlier)
     const { rows: tr } = await pool.query(`SELECT from_account_id, to_account_id FROM own_transfers WHERE user_id = $1 AND deleted_at IS NULL
@@ -1028,6 +1030,7 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
       out.set(x.id, `🔁 ${money0(x.amount)} — переказ ${byId.get(tr[0].from_account_id)?.name ?? '?'} → ${byId.get(tr[0].to_account_id)?.name ?? '?'} уже в застосунку`);
       continue;
     }
+    if (!me) continue;
     // b) the payee names the other account («Мій Кредо IBAN» → Кредо): the transfer is written now
     const t = target(x.merchant ?? '');
     if (t && String(t.id) !== x.account_id) {
