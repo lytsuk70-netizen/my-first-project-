@@ -738,7 +738,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
     const code = text.split(/\s+/)[1];
     if (!b.chat_id && code === b.link_code) {
       await pool.query('UPDATE bank_bots SET chat_id = $2 WHERE user_id = $1', [userId, chat]);
-      await botCall(token, 'sendMessage', { chat_id: chat, text: '✅ Бот підключено до «Гроші ОК». Пересилайте сюди сповіщення ПриватБанку — я запишу витрати в TALKO.' });
+      await botCall(token, 'sendMessage', { chat_id: chat, text: '✅ Бот підключено до «Гроші ОК». Пересилайте сюди сповіщення ПриватБанку — я запишу витрати в застосунок «Гроші ОК».' });
     } else if (String(b.chat_id) !== chat) await botCall(token, 'sendMessage', { chat_id: chat, text: 'Відкрийте бота кнопкою з застосунку «Гроші ОК» (Меню → Сповіщення Привату).' });
     return;
   }
