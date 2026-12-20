@@ -5,8 +5,16 @@ pg.types.setTypeParser(20, (v) => BigInt(v));
 pg.types.setTypeParser(1700, (v) => v);
 pg.types.setTypeParser(1082, (v) => v);
 
+/** The address may be pasted with extras (psql '…', quotes, DATABASE_URL=…): keep only the postgres://… part. */
+function dbUrl(): string {
+  const raw = process.env.DATABASE_URL;
+  if (!raw) return 'postgres://finance:finance@localhost:5432/finance';
+  const m = raw.match(/postgres(?:ql)?:\/\/[^\s'"`]+/);
+  return m ? m[0] : raw.trim();
+}
+
 export const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL ?? 'postgres://finance:finance@localhost:5432/finance',
+  connectionString: dbUrl(),
   max: 10,
 });
 
