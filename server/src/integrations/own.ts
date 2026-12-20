@@ -25,6 +25,8 @@ export async function isOwn(userId: string): Promise<boolean> {
   modeCache.set(userId, { at: Date.now(), on });
   return on;
 }
+/** Forget the cached mode (after a restore switched it on). */
+export function forgetMode(userId: string) { modeCache.delete(userId); }
 export async function setOwn(userId: string, on: boolean) {
   await pool.query('INSERT INTO own_mode (user_id, enabled) VALUES ($1,$2) ON CONFLICT (user_id) DO UPDATE SET enabled = EXCLUDED.enabled', [userId, on]);
   modeCache.delete(userId);

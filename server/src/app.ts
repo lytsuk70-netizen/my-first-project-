@@ -20,6 +20,7 @@ import * as HOOK from './integrations/webhook.js';
 import { deleteIntegration } from './integrations/store.js';
 import * as MCP from './integrations/mcp.js';
 import * as BK from './backup.js';
+import * as OR from './integrations/ownRestore.js';
 import * as TK from './integrations/talko.js';
 import * as TQ from './integrations/transferQueue.js';
 import * as OWNX from './integrations/own.js';
@@ -644,6 +645,8 @@ export function createApp() {
   api.get('/own/status', h(async (req, res) => res.json(await OI.ownStatus(uid(req)))));
   api.post('/own/import', h(async (req, res) => res.json(await OI.importFromTalko(uid(req)))));
   api.post('/own/switch', h(async (req, res) => res.json(await OI.switchToOwn(uid(req)))));
+  // 20.12: a new empty database is filled from the Google Drive copy (page /restore); refused when the books are not empty
+  api.post('/own/restore', h(async (req, res) => res.json(await OR.restoreFromCopy(uid(req), req.body))));
   // TALKO accounts ФОП / ПВ / Баня fed from the app (Юрій, 14.12): list first, «Так» in the app, then background sync
   api.get('/talko-mirror', h(async (req, res) => res.json({ ...(await MIR.state(uid(req))), plan: await MIR.plan(uid(req)) })));
   api.post('/talko-mirror/enable', h(async (req, res) => res.json(await MIR.enable(uid(req)))));
@@ -685,6 +688,9 @@ export function createApp() {
   app.use('/api', api);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found', message: 'Not found' }));
 
+  // restore page (20.12): pick the Google Drive copy file, it goes to /api/own/restore
+  app.get('/restore', (_req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.type('html').send(RESTORE_PAGE); });
+
   // ---------- static web app ----------
   const here = dirname(fileURLToPath(import.meta.url));
   const webDist = [join(here, '..', '..', 'web', 'dist'), join(here, '..', '..', '..', 'web', 'dist')].find((p) => existsSync(p));
@@ -711,3 +717,19 @@ export function createApp() {
   });
   return app;
 }
+
+const RESTORE_PAGE = `<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Відновлення «Гроші ОК»</title><style>body{font:17px -apple-system,system-ui,sans-serif;background:#000;color:#fff;max-width:520px;margin:40px auto;padding:0 18px}
+.b{display:block;width:100%;padding:14px;border-radius:12px;border:0;background:#0a84ff;color:#fff;font-size:17px;margin-top:16px}.f{color:#aaa;font-size:15px}
+pre{white-space:pre-wrap;background:#1c1c1e;padding:12px;border-radius:10px;font-size:14px}</style></head><body>
+<h2>Відновлення з копії</h2><p class="f">Оберіть найновіший файл <b>groshi-ok_….json</b> з папки «Гроші ОК — копії» на Google Диску. Спершу увійдіть у застосунок у цьому ж браузері.</p>
+<input type="file" id="f" accept=".json,application/json"><button class="b" id="go">Відновити</button><pre id="out"></pre>
+<script>
+document.getElementById('go').onclick=async()=>{const o=document.getElementById('out');const file=document.getElementById('f').files[0];
+if(!file){o.textContent='Оберіть файл копії';return}o.textContent='Відновлюю…';
+try{const txt=await file.text();const r=await fetch('/api/own/restore',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Requested-With':'groshi-ok'},body:txt});
+const j=await r.json().catch(()=>({}));if(r.status===401){o.innerHTML='Спершу увійдіть у застосунок: <a href="/" style="color:#0a84ff">відкрити</a>, потім поверніться сюди.';return}
+if(!r.ok){o.textContent='Помилка: '+(j.message||r.status);return}
+o.textContent=(j.ok?'✅ Готово, усі залишки збігаються з копією.':'⚠️ Відновлено, але є розбіжності:\\n'+j.mismatches.join('\\n'))+'\\nРахунків: '+j.accounts+', статей: '+j.categories+', операцій: '+j.operations+', переказів: '+j.transfers+', файлів: '+j.files+'\\nКопія від: '+new Date(j.from).toLocaleString('uk-UA');
+if(j.ok)o.innerHTML+='<br><a href="/" style="color:#0a84ff">Відкрити застосунок</a>';}catch(e){o.textContent='Помилка: '+e.message}};
+</script></body></html>`;
