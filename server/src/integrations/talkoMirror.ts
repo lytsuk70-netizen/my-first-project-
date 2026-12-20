@@ -220,5 +220,5 @@ export function startTalkoMirror() {
     for (const r of rows) await sync(r.user_id).catch((e) => console.error('talko mirror', e?.message ?? e));
   };
   setTimeout(tick, 60_000);
-  setInterval(tick, 5 * 60_000);
+  setInterval(tick, 60 * 60_000); // changes in the app kick it at once; this round is only a safety net
 }

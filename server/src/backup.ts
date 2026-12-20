@@ -114,12 +114,12 @@ export async function run(userId: string) {
   }
 }
 
-/** After changes (every 20 minutes) and at least once a day. */
+/** After changes (checked hourly) and at least once a day. */
 export function startScheduler() {
   const tick = async () => {
     const { rows } = await pool.query("SELECT user_id FROM drive_backup WHERE url IS NOT NULL AND (dirty OR last_at IS NULL OR last_at < now() - interval '24 hours')").catch(() => ({ rows: [] as any[] }));
     for (const x of rows) await run(x.user_id).catch((e) => console.error('[backup]', e?.message ?? e));
   };
   const safe = () => { tick().catch((e) => console.error('[backup] round', e?.message ?? e)); };
-  setTimeout(() => { safe(); setInterval(safe, 20 * 60_000).unref(); }, 60_000).unref();
+  setTimeout(() => { safe(); setInterval(safe, 60 * 60_000).unref(); }, 60_000).unref();
 }

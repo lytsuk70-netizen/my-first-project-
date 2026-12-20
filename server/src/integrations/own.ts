@@ -19,7 +19,7 @@ const modeCache = new Map<string, { at: number; on: boolean }>();
 /** Is this user on the app's own books? (cached briefly; switching clears it) */
 export async function isOwn(userId: string): Promise<boolean> {
   const c = modeCache.get(userId);
-  if (c && Date.now() - c.at < 30_000) return c.on;
+  if (c && Date.now() - c.at < 6 * 3600_000) return c.on; // rarely changes; setOwn clears it (fewer DB wake-ups)
   const { rows } = await pool.query('SELECT enabled FROM own_mode WHERE user_id = $1', [userId]).catch(() => ({ rows: [] as any[] }));
   const on = !!rows[0]?.enabled;
   modeCache.set(userId, { at: Date.now(), on });

@@ -80,5 +80,5 @@ export function startTransferArchiver() {
       for (const r of rows) await archiveTransfers(r.user_id);
     } catch (e: any) { console.error('[transfer-archive] round', e?.message ?? e); }
   };
-  setTimeout(() => { tick(); setInterval(tick, 10 * 60_000).unref(); }, 60_000).unref();
+  setTimeout(() => { tick(); setInterval(tick, 60 * 60_000).unref(); }, 60_000).unref();
 }

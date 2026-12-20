@@ -176,7 +176,7 @@ export async function startAll() {
   const { rows } = await pool.query("SELECT user_id FROM tg_user_sessions WHERE status = 'ok' AND session_enc IS NOT NULL");
   for (const r of rows) run(r.user_id).catch((e) => console.error('[bank-tg] start', e?.message ?? e));
   // safety net: every 10 minutes read the bank chat again (a dropped connection must not lose a payment)
-  setInterval(() => { for (const uid of live.keys()) catchUp(uid).catch(() => {}); }, 10 * 60_000).unref();
+  setInterval(() => { for (const uid of live.keys()) catchUp(uid).catch(() => {}); }, 60 * 60_000).unref();
 }
 
 async function run(userId: string) {
@@ -517,7 +517,7 @@ export async function archivePending() {
 export function startArchiver() {
   // a failure here must never take the server down (10.12: a missing column crashed it every 90 s)
   const tick = () => { archivePending().catch((e) => console.error('[bank] archive round', e?.message ?? e)); };
-  setTimeout(() => { tick(); setInterval(tick, 15 * 60_000).unref(); }, 90_000).unref();
+  setTimeout(() => { tick(); setInterval(tick, 60 * 60_000).unref(); }, 90_000).unref();
 }
 
 /** An edit made in the app (comment, category) is what the bank row shows from now on. */

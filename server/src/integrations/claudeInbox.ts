@@ -206,9 +206,14 @@ function cryptoUuid(seed: string) {
 }
 
 export function startClaudeInbox() {
+  // the user list is read from the database every 6 hours only, so the free database can sleep between notes
+  let users: string[] = []; let at = 0;
   const tick = async () => {
-    const { rows } = await pool.query('SELECT user_id FROM own_mode WHERE enabled').catch(() => ({ rows: [] as any[] }));
-    for (const r of rows) await poll(r.user_id);
+    if (!users.length || Date.now() - at > 6 * 3600_000) {
+      const { rows } = await pool.query('SELECT user_id FROM own_mode WHERE enabled').catch(() => ({ rows: [] as any[] }));
+      users = rows.map((r: any) => r.user_id); at = rows.length ? Date.now() : 0;
+    }
+    for (const u of users) await poll(u);
   };
   setTimeout(tick, 20_000);
   setInterval(tick, 60_000);

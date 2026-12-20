@@ -324,23 +324,31 @@ function startPoller(userId: string) {
   pollers.set(userId, { stop: () => { stopped = true; ctrl.abort(); } });
   (async () => {
     let backoff = 5000;
+    // The database is read only at start, after an error and every 6 hours — not on every 25-second long poll:
+    // a query every 25 s kept the free Neon database awake around the clock and used up its monthly hours (20.12: code 53000).
+    let row: any = null; let rowAt = 0; let offset = 0;
     while (!stopped) {
-      const row = await getIntegration(userId, 'telegram').catch(() => null);
-      if (!row || !row.enabled) return;
+      if (!row || Date.now() - rowAt > 6 * 3600_000) {
+        row = await getIntegration(userId, 'telegram').catch(() => null);
+        if (!row || !row.enabled) return;
+        rowAt = Date.now(); offset = Math.max(offset, Number(row.config.offset ?? 0));
+      }
       const bot = new Bot(secretOf(row)!);
       try {
-        const updates: any[] = await bot.call('getUpdates', { offset: row.config.offset ?? 0, timeout: 25, allowed_updates: ['message', 'callback_query', 'channel_post'] }, ctrl.signal);
+        const updates: any[] = await bot.call('getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'callback_query', 'channel_post'] }, ctrl.signal);
         for (const u of updates) {
           try { await handleUpdate(userId, bot, u); } catch (e) { console.error('telegram update failed', e); }
-          await mergeConfig(userId, 'telegram', { offset: u.update_id + 1 });
+          offset = u.update_id + 1;
+          await mergeConfig(userId, 'telegram', { offset });
         }
-        if (row.status !== 'ok') await setStatus(userId, 'telegram', 'ok', null, true);
+        if (row.status !== 'ok') { await setStatus(userId, 'telegram', 'ok', null, true); row.status = 'ok'; }
         backoff = 5000;
       } catch (e: any) {
         if (stopped) return;
         const fatal = e instanceof IntegrationError && (e.status === 401 || e.status === 404);
         await setStatus(userId, 'telegram', fatal ? 'invalid_token' : 'error', String(e.message ?? e)).catch(() => {});
         if (fatal) return;
+        row = null; // read the settings again after an error
         if (e instanceof IntegrationError && e.status === 409) {
           // A webhook is set on this bot: remove it so long polling can work.
           await bot.call('deleteWebhook').catch(() => {});

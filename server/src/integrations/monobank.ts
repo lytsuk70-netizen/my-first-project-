@@ -176,6 +176,6 @@ export function startMonobankScheduler() {
     const rows = (await pool.query("SELECT user_id FROM integrations WHERE kind='monobank' AND enabled AND status <> 'invalid_token'")).rows;
     for (const r of rows) await syncMonobank(r.user_id).catch((e) => console.error('monobank sync failed', e.message));
   };
-  timer = setInterval(() => { tick().catch(() => {}); }, 10 * 60000);
+  timer = setInterval(() => { tick().catch(() => {}); }, 60 * 60000);
   setTimeout(() => { tick().catch(() => {}); }, 15000);
 }
