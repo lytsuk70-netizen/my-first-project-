@@ -995,13 +995,13 @@ export async function handleReady(userId: string, chat: string, key: string, raw
 const SELF = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|luts?iuk\s+y|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой)(?![a-zа-яіїєґ'’])|iban|на свою карт|між власними|своїх рахунк|переказ|переведення|transfer|monobank|моно|кредобанк|kredo|приватбанк|privat/i;
 // Юрій himself as payee — stricter than SELF: only these are held back without the other side
 // (JS \\b does not see Cyrillic letters, so word edges are spelled out: «Мій Кредо IBAN» was missed, 20.12)
-const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой|мои|мої)(?![a-zа-яіїєґ'’])|на свою карт|між власними|своїх рахунк/i;
+const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой|мои|мої)(?![a-zа-яіїєґ'’])|на свою карт|між власними|своїх рахунк|свого рахунк|власними коштами/i;
 export async function pairTransfers(userId: string): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant, counter_iban FROM bank_inbox
     WHERE user_id = $1 AND status IN ('pending','ignored') AND account_id IS NOT NULL AND type IN ('income','expense')
       AND occurred_at > now() - interval '3 days' ORDER BY occurred_at`, [userId]);
-  if (rows.length < 2) return out;
+  if (!rows.length) return out;
   const acc = (await TK.accounts(userId)).accounts as any[];
   const byId = new Map(acc.map((a: any) => [String(a.id), a]));
   const used = new Set<number>();
@@ -1036,7 +1036,8 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
   const ibans = new Map(ib.map((r: any) => [r.iban, String(r.account_id)]));
   const target = (x: any) => { const id = x.counter_iban ? ibans.get(sha256(x.counter_iban)) : undefined; return id ? byId.get(id) : undefined; };
   for (const x of rows) {
-    const me = ME.test(x.merchant ?? '');
+    // his own account's IBAN on the other side = his own money, whatever the payee text says (20.12: 3 ₴ «Поповнення свого рахунку»)
+    const me = ME.test(x.merchant ?? '') || !!target(x);
     // Кредобанк SMS have no payee: only checked against a transfer already in the app (the other bank's side)
     if (used.has(x.id) || (!me && x.merchant)) continue;
     const day = new Date(x.occurred_at);
