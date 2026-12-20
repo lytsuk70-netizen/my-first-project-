@@ -136,7 +136,15 @@ export function createApp() {
   const api = express.Router();
   api.use(auth.requireJson);
 
-  api.get('/health', h(async (_req, res) => { await pool.query('SELECT 1'); res.json({ ok: true }); }));
+  api.get('/health', async (_req, res) => {
+    const startErr = (globalThis as any).__gokStartError as string | null | undefined;
+    try { await pool.query('SELECT 1'); } catch (e: any) {
+      res.status(500).json({ error: 'database', code: e?.code ?? null, message: String(e?.message ?? e).replace(/\/\/[^@\s]*@/g, '//***@'), startError: startErr ?? null });
+      return;
+    }
+    if (startErr) { res.status(500).json({ error: 'start', startError: startErr }); return; }
+    res.json({ ok: true });
+  });
 
   // ---------- auth ----------
   api.get('/auth/me', h(async (req, res) => {

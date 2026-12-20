@@ -13,8 +13,10 @@ import { startAll as startBankTelegram, startAllBots as startBankBots, startArch
 process.on('unhandledRejection', (e: any) => console.error('[unhandled]', e?.message ?? e));
 const port = Number(process.env.PORT ?? 3000);
 
-await migrate();
-if (process.env.DISABLE_INTEGRATIONS !== 'true') {
+/** Last start-up problem, shown on /api/health (password masked) so it can be read from a phone. */
+export let startError: string | null = null;
+function startIntegrations() {
+  if (process.env.DISABLE_INTEGRATIONS === 'true') return;
   startAllTelegram().catch((e) => console.error('telegram start failed', e));
   startMonobankScheduler();
   startBankTelegram().catch((e) => console.error('bank telegram start failed', e));
@@ -25,6 +27,21 @@ if (process.env.DISABLE_INTEGRATIONS !== 'true') {
   startClaudeInbox();
   startBackups();
 }
+// A database problem must not stop the web server: it keeps answering (health shows why) and retries.
+async function bootDb(): Promise<void> {
+  try {
+    await migrate();
+    startError = null;
+    (globalThis as any).__gokStartError = null;
+    startIntegrations();
+  } catch (e: any) {
+    startError = String(e?.code ? `${e.code} ${e.message}` : e?.message ?? e).replace(/\/\/[^@\s]*@/g, '//***@');
+    (globalThis as any).__gokStartError = startError;
+    console.error('database start failed, retry in 60 s:', startError);
+    setTimeout(bootDb, 60_000);
+  }
+}
+await bootDb();
 const server = createApp().listen(port, () => console.log(`Гроші ОК: http://localhost:${port}`));
 
 const shutdown = () => server.close(() => pool.end().then(() => process.exit(0)));
