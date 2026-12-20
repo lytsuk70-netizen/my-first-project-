@@ -222,8 +222,9 @@ async function catchUp(userId: string) {
   if (!l.entity) { if (!(await findBankChat(userId, l))) return; }
   const { rows } = await pool.query('SELECT last_msg_id FROM tg_user_sessions WHERE user_id = $1', [userId]);
   const last = Number(rows[0]?.last_msg_id ?? 0);
-  // first start: only the last day of messages, older payments were already entered by hand
-  const msgs: any[] = await l.client.getMessages(l.entity, { limit: 60, ...(last ? { minId: last } : {}) });
+  // first start: only the last day of messages, older payments were already entered by hand;
+  // after a long stop (20.12: database down for days) up to 500 missed notices are read, oldest first
+  const msgs: any[] = await l.client.getMessages(l.entity, { limit: 500, ...(last ? { minId: last } : {}) });
   const fresh = msgs.filter((m) => !m.out && (last || Date.now() / 1000 - m.date < 24 * 3600)).sort((a, b) => a.id - b.id);
   for (const m of fresh) l.queue = l.queue.then(() => handle(userId, l.chatId!, m)).catch((e) => console.error('[bank-tg] catch-up', e?.message ?? e));
   await l.queue;
