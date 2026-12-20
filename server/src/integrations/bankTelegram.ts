@@ -375,7 +375,7 @@ const ASK_ALWAYS = /кондитерськ/i;
 // only the internet card's own notices are ignored — Privat marks the card as «5*69» (money arriving on it, its purchases)
 const INTERNET_CARD = (t: string) => /(^|[^\d*.,])\d\*69(?![\d.,])/.test(t) && !/(^|[^\d*.,])\d\*55(?![\d.,])/.test(t);
 
-type Pre = { amount: string; currency: string; type: 'income' | 'expense'; merchant: string; accountId: string };
+export type Pre = { amount: string; currency: string; type: 'income' | 'expense'; merchant: string; accountId: string };
 async function processItem(userId: string, id: number, text: string, at: Date, pre?: Pre) {
   const [acc, cats] = await Promise.all([TK.accounts(userId), TK.categories(userId)]);
   const accounts = acc.accounts.map((a: any) => ({ id: String(a.id), name: String(a.name), currency: String(a.currency) }));
@@ -947,13 +947,18 @@ export async function handleMono(userId: string, accountId: string, item: { id: 
   const amount = (Math.abs(item.amount) / 100).toFixed(2);
   const merchant = String(item.description ?? '').replace(/\s+/g, ' ').trim();
   const raw = `monobank ${type === 'expense' ? '−' : '+'}${amount} ₴ ${merchant}${item.comment ? ' · ' + item.comment : ''}`;
-  let h = 0; for (const ch of String(item.id)) h = (h * 31 + ch.charCodeAt(0)) % 9007199254740881;
-  const ins = await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at) VALUES ($1,'mono',$2,$3,$4)
-    ON CONFLICT (user_id, chat_id, msg_id) DO NOTHING RETURNING id`, [userId, h, raw, at]);
+  await handleReady(userId, 'mono', String(item.id), raw, at, { amount, currency: 'UAH', type, merchant, accountId });
+}
+
+/** A payment that arrives already parsed (monobank, Кредобанк SMS): one inbox row per key, then the Приват way. */
+export async function handleReady(userId: string, chat: string, key: string, raw: string, at: Date, pre: Pre) {
+  let h = 0; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) % 9007199254740881;
+  const ins = await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at) VALUES ($1,$2,$3,$4,$5)
+    ON CONFLICT (user_id, chat_id, msg_id) DO NOTHING RETURNING id`, [userId, chat, h, raw, at]);
   if (!ins.rows.length) return;
   const id = ins.rows[0].id as number;
   let r: any;
-  try { r = await processItem(userId, id, raw, at, { amount, currency: 'UAH', type, merchant, accountId }); }
+  try { r = await processItem(userId, id, raw, at, pre); }
   catch (e: any) { await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]); r = { status: 'error', error: e?.message ?? String(e) }; }
-  await notifyBot(userId, id, r).catch((e) => console.error('[mono] notify', e?.message ?? e));
+  await notifyBot(userId, id, r).catch((e) => console.error('[bank] notify', e?.message ?? e));
 }

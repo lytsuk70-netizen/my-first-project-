@@ -30,6 +30,7 @@ import * as OI from './integrations/ownImport.js';
 import * as BTG from './integrations/bankTelegram.js';
 import * as MIR from './integrations/talkoMirror.js';
 import * as MH from './integrations/monoHook.js';
+import * as SMSH from './integrations/smsHook.js';
 import { IntegrationError } from './integrations/http.js';
 
 type H = (req: Request, res: Response) => Promise<unknown>;
@@ -130,6 +131,14 @@ export function createApp() {
     MH.onEvent(String(req.params.key), req.body).catch((e) => console.error('[mono hook]', e?.message ?? e));
   });
 
+  // Кредобанк SMS from an iPhone «Команди» automation: JSON {text} or plain text. Codes are dropped unread.
+  app.post('/api/hooks/sms/:key', express.text({ type: ['text/*'], limit: '8kb' }), (req, res) => {
+    const b: any = req.body;
+    const textIn = typeof b === 'string' ? b : String(b?.text ?? b?.message ?? b?.body ?? '');
+    res.status(200).json({ ok: true });
+    if (textIn) SMSH.onSms(String(req.params.key), textIn.slice(0, 2000)).catch((e) => console.error('[sms hook]', e?.message ?? e));
+  });
+
   // SMS forwarding (Android forwarder apps, iPhone Shortcuts): token in the URL, JSON {text} or plain text body.
   app.post('/api/hooks/ingest/:token', express.text({ type: ['text/*'], limit: '64kb' }), h(async (req, res) => {
     if (HOOK.rateLimited(req.params.token)) return res.status(429).json({ error: 'too_many' });
@@ -192,6 +201,11 @@ export function createApp() {
 
   // any change (not a read) means the next backup copy on Google Drive is due
   api.use((req, _res, next) => { if (req.method !== 'GET' && !req.path.startsWith('/backup')) BK.markDirty(uid(req)); next(); });
+  api.get('/sms-hook', h(async (req, res) => {
+    const k = await SMSH.hookKey(uid(req));
+    const base = (process.env.RENDER_EXTERNAL_URL || `https://${req.get('host')}`).replace(/\/$/, '');
+    res.json({ url: `${base}/api/hooks/sms/${k.key}`, lastEvent: k.lastEvent });
+  }));
   api.get('/mono', h(async (req, res) => res.json(await MH.status(uid(req)))));
   api.post('/mono', h(async (req, res) => {
     const b = z.object({ token: z.string().trim().min(20).max(200) }).parse(req.body);

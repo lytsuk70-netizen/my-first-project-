@@ -2381,7 +2381,7 @@ function TMenu() {
     <>
       <div className="topbar">
         {screen && <button className="icon-btn" onClick={() => setScreen(null)} aria-label="back">{Icons.back}</button>}
-        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Приват і Моно' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'own' ? 'Власна база' : screen === 'mirror' ? 'Рахунки бізнесу в TALKO' : t.menu}</h1>
+        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Банки' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'own' ? 'Власна база' : screen === 'mirror' ? 'Рахунки бізнесу в TALKO' : t.menu}</h1>
       </div>
       {!screen && (
         <>
@@ -2396,7 +2396,7 @@ function TMenu() {
             <button className="item" onClick={() => setScreen('own')}><span className="ic">🏠</span><div className="main"><div className="t1">Власна база (без TALKO)</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('mirror')}><span className="ic">🏢</span><div className="main"><div className="t1">ФОП, ПВ, Баня → TALKO</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('backup')}><span className="ic">💾</span><div className="main"><div className="t1">Резервні копії на Google Диск</div></div>{Icons.chevR}</button>
-            <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Сповіщення Привату й Моно</div></div>{Icons.chevR}</button>
+            <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Банки: Приват, Моно, Кредо</div></div>{Icons.chevR}</button>
           </div>
           <button className="btn danger block" style={{ marginTop: 16 }} onClick={async () => { await post('/auth/logout'); try { localStorage.removeItem('gok.me'); } catch { /* ignore */ } location.reload(); }}>{t.logout}</button>
         </>
@@ -2415,6 +2415,8 @@ function TMenu() {
         <TBankBot />
         <div className="faint" style={{ margin: '16px 4px 8px' }}><b>3. monobank:</b> покупки з картки Моно приходять самі, одразу після оплати.</div>
         <TMono />
+        <div className="faint" style={{ margin: '16px 4px 8px' }}><b>4. Кредобанк:</b> безкоштовні SMS банку пересилає на сервер автоматизація «Команди» на iPhone.</div>
+        <TKredo />
       </>}
     </>
   );
@@ -2610,6 +2612,25 @@ function TMirror() {
   );
 }
 
+/** Кредобанк SMS → server via an iPhone «Команди» automation (20.12): the address to paste there. */
+function TKredo() {
+  const [st, setSt] = useState<any>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { get('/sms-hook').then(setSt).catch(() => {}); }, []);
+  if (!st) return <div className="card"><div className="faint">Завантаження…</div></div>;
+  const copy = async () => { try { await navigator.clipboard.writeText(st.url); setCopied(true); window.setTimeout(() => setCopied(false), 3000); } catch { /* selectable below */ } };
+  return (
+    <div className="card" style={{ marginBottom: 12 }}>
+      {st.lastEvent
+        ? <b style={{ color: '#30d158' }}>✅ SMS Кредобанку приходять (остання: {new Date(st.lastEvent).toLocaleString('uk-UA', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })})</b>
+        : <div className="faint">Адреса для автоматизації «Команди»:</div>}
+      <div style={{ marginTop: 8, fontSize: 13, overflowWrap: 'anywhere', userSelect: 'all', WebkitUserSelect: 'all' as any }}>{st.url}</div>
+      <button className="btn primary block" style={{ marginTop: 10 }} onClick={copy}>{copied ? '✅ Скопійовано' : '📋 Скопіювати адресу'}</button>
+      <div style={{ height: 140 }} />
+    </div>
+  );
+}
+
 /** monobank personal API token → webhook: card payments come in by themselves (20.12). */
 function TMono() {
   const [st, setSt] = useState<any>(null);
@@ -2643,7 +2664,6 @@ function TMono() {
             <button className="btn primary block" style={{ marginTop: 10 }} disabled={busy || token.length < 20} onClick={connect}>{busy ? 'Підключаю…' : 'Підключити monobank'}</button>
           </>}
       {error && <div className="error" style={{ marginTop: 8 }}>{error}</div>}
-      <div style={{ height: 140 }} />
     </div>
   );
 }
