@@ -1,5 +1,5 @@
 /**
- * Pull to refresh (Юрій, 10.12): drag any screen down from its top and let go — the app reloads.
+ * Pull to refresh (Юрій, 10.12): drag any screen down from its top and let go — the app reloads its data in place.
  * Works wherever the list under the finger is already at its top; drags on the calculator
  * and moved category tiles are left alone.
  */
@@ -48,6 +48,12 @@ document.addEventListener('touchmove', (e) => {
 document.addEventListener('touchend', () => {
   const go = start && pulled >= NEED;
   start = null; pulled = 0;
-  if (go) { if (tip) tip.textContent = '↻ Оновлюю…'; setTimeout(() => location.reload(), 150); } else hide();
+  if (!go) { hide(); return; }
+  if (tip) tip.textContent = '↻ Оновлюю…';
+  // 21.12 Юрій: no full reload (black screen) — the app refreshes its data on the same page; reload only outside the app screens
+  const r = (window as any).__gokRefresh as undefined | (() => Promise<void>);
+  if (!r) { setTimeout(() => location.reload(), 150); return; }
+  navigator.serviceWorker?.getRegistration?.().then((g) => g?.update()).catch(() => {});
+  Promise.race([r(), new Promise((ok) => setTimeout(ok, 8000))]).finally(() => setTimeout(hide, 300));
 }, { passive: true });
 document.addEventListener('touchcancel', () => { start = null; pulled = 0; hide(); }, { passive: true });

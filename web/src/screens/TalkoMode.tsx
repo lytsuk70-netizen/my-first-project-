@@ -177,6 +177,11 @@ export function TalkoShell() {
       comment: (x.fixedNote ? x.fixedNote : /^(SurfCafe|МИЙ САМ|PLAY ресторан|Аналіз — OXFMED|Nebesnii Migdal Ozerna|Небесний мигдаль)$/.test(x.merchant ?? '') ? x.merchant : x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? '')), counterparty: '', occurredAt: x.occurredAt,
       localDate: at.toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' }), time: at.toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' }) };
   });
+  // 21.12 Юрій: pull to refresh reloads the data in place — no page reload, no black screen
+  useEffect(() => {
+    (window as any).__gokRefresh = async () => { SY.kick(); await load().catch(() => {}); setVersion((v) => v + 1); };
+    return () => { delete (window as any).__gokRefresh; };
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   const pendingDeltas = [...outbox.flatMap(opDeltas), ...bankLocal.map((x): [string, number] => [x.accountId, (x.type === 'expense' ? -1 : 1) * Number(x.amount)])];
   const ctx: Ctx = {
     ...data, accounts: byOrder(applyDeltas(data.accounts, pendingDeltas), order.a), categories: byOrder(applyCatOps(data.categories, outbox), order.c), version, error, outbox, syncErr,
