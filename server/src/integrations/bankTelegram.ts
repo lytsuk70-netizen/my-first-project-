@@ -413,7 +413,8 @@ async function processItem(userId: string, id: number, text: string, at: Date, p
   const ci = (await pool.query('SELECT counter_iban FROM bank_inbox WHERE id = $1', [id])).rows[0]?.counter_iban as string | null | undefined;
   const ownIban = !!ci && (await pool.query('SELECT 1 FROM own_ibans WHERE user_id = $1 AND iban = $2', [userId, sha256(ci)])).rows.length > 0;
   const ownMoney = ownIban || ME.test(merchant0) || ME.test(text);
-  if (type && !ownMoney && !ASK_ALWAYS.test(merchant)) {
+  // no payee (Кредобанк SMS): no category rule — an empty key matched an old rule and 101 ₴ Кредо → Приват became «Комунальні» (21.12)
+  if (type && !ownMoney && merchant0 && keyOf(merchant0) && !ASK_ALWAYS.test(merchant)) {
     const rule = await pool.query('SELECT category_id FROM payee_rules WHERE user_id = $1 AND key = ANY($2) AND type = $3 ORDER BY key = $4 DESC LIMIT 1', [userId, [keyOf(merchant), keyOf(merchant0)], type, keyOf(merchant)]);
     categoryId = rule.rows[0]?.category_id ?? null;
     if (!categoryId) {
@@ -447,7 +448,7 @@ export async function save(userId: string, id: number, choice: { categoryId: str
   const amount = (Math.round(num(it.amount) * 100) / 100).toFixed(2);
   const whole = Math.floor(num(it.amount));
   const at = new Date(it.occurred_at); const day = kyivDay(at);
-  if (choice.remember !== false && it.merchant && !ASK_ALWAYS.test(it.merchant)) {
+  if (choice.remember !== false && it.merchant && keyOf(it.merchant) && !ASK_ALWAYS.test(it.merchant)) {
     await pool.query(`INSERT INTO payee_rules (user_id, key, type, category_id) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, key, type) DO UPDATE SET category_id = $4`,
       [userId, keyOf(it.merchant), type, choice.categoryId]);
   }
@@ -1093,6 +1094,21 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
  * marked 'transfer' with nothing in the app) goes back to the queue, and the one-sided step below writes it again.
  */
 async function repairTransfers(userId: string) {
+  // a Кредобанк SMS (no payee) the bot saved as an expense/income although the other bank shows Юрій's own money of the
+  // same amount within 2 days: the bot's own wrong entry is taken back and the two become one «Переказ» (21.12, 101 ₴)
+  const { rows: ks } = await pool.query(`SELECT k.id, k.talko_id FROM bank_inbox k WHERE k.user_id = $1 AND k.chat_id = 'kredo' AND k.status = 'saved'
+      AND coalesce(k.merchant, '') = '' AND k.talko_id IS NOT NULL AND k.occurred_at > now() - interval '3 days'
+      AND EXISTS (SELECT 1 FROM bank_inbox o WHERE o.user_id = k.user_id AND o.id <> k.id AND o.status IN ('pending','ignored') AND o.type IS NOT NULL AND o.type <> k.type
+        AND o.account_id IS NOT NULL AND o.account_id <> k.account_id AND NULLIF(regexp_replace(o.amount, '[^0-9.]', '', 'g'), '')::numeric = NULLIF(regexp_replace(k.amount, '[^0-9.]', '', 'g'), '')::numeric
+        AND abs(extract(epoch FROM o.occurred_at - k.occurred_at)) <= 172800)`, [userId]);
+  for (const k of ks) {
+    const { rows: o } = await pool.query(`SELECT o.merchant, o.raw, o.counter_iban FROM bank_inbox o, bank_inbox k WHERE k.id = $1 AND o.user_id = k.user_id AND o.id <> k.id
+      AND o.status IN ('pending','ignored') AND o.type <> k.type AND o.account_id <> k.account_id AND NULLIF(regexp_replace(o.amount, '[^0-9.]', '', 'g'), '')::numeric = NULLIF(regexp_replace(k.amount, '[^0-9.]', '', 'g'), '')::numeric
+      AND abs(extract(epoch FROM o.occurred_at - k.occurred_at)) <= 172800`, [k.id]);
+    if (!o.some((x: any) => SELF.test(x.merchant ?? '') || ME.test(String(x.raw ?? '')) || !!x.counter_iban)) continue;
+    await OWN.deleteTransaction(userId, String(k.talko_id)).catch(() => {});
+    await pool.query("UPDATE bank_inbox SET status = 'pending', talko_id = NULL, category_id = NULL WHERE id = $1", [k.id]);
+  }
   const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, counter_iban FROM bank_inbox
     WHERE user_id = $1 AND status IN ('transfer','dup') AND counter_iban IS NOT NULL AND account_id IS NOT NULL
       AND occurred_at > now() - interval '3 days' ORDER BY occurred_at`, [userId]);
