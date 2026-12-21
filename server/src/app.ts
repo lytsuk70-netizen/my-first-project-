@@ -656,9 +656,11 @@ export function createApp() {
     return out.sort((a, b) => b.date.localeCompare(a.date));
   }
   api.put('/talko/transfers/:id', h(async (req, res) => {
-    const b = z.object({ amount: amount.optional(), amountTo: amount.optional(), description: text(500).optional(), date: isoDate.optional() }).parse(req.body);
+    const b = z.object({ amount: amount.optional(), amountTo: amount.optional(), description: text(500).optional(), date: isoDate.optional(),
+      fromAccountId: z.string().min(1).max(100).optional(), toAccountId: z.string().min(1).max(100).optional() }).parse(req.body);
     const id = String(req.params.id);
     if (id.startsWith('log:')) {
+      if (b.fromAccountId || b.toAccountId) await pool.query('UPDATE talko_transfer_log SET from_account_id = COALESCE($3, from_account_id), to_account_id = COALESCE($4, to_account_id) WHERE id = $1 AND user_id = $2', [Number(id.slice(4)), uid(req), b.fromAccountId ?? null, b.toAccountId ?? null]);
       const u = await pool.query('UPDATE talko_transfer_log SET amount = COALESCE($3, amount), amount_to = COALESCE($4, amount_to), description = COALESCE($5, description), op_date = COALESCE($6::date, op_date) WHERE id = $1 AND user_id = $2 AND pending_archive',
         [Number(id.slice(4)), uid(req), b.amount ?? null, b.amountTo ?? null, b.description ?? null, b.date ?? null]);
       if (u.rowCount) return res.json({ ok: true });
@@ -669,6 +671,7 @@ export function createApp() {
     TK.forgetTransfers(uid(req));
     await pool.query('UPDATE talko_transfer_log SET amount = COALESCE($3, amount), amount_to = COALESCE($4, amount_to), description = COALESCE($5, description), op_date = COALESCE($6::date, op_date) WHERE talko_id = $1 AND user_id = $2',
       [talkoId, uid(req), b.amount ?? null, b.amountTo ?? null, b.description ?? null, b.date ?? null]);
+    if (b.fromAccountId || b.toAccountId) await pool.query('UPDATE talko_transfer_log SET from_account_id = COALESCE($3, from_account_id), to_account_id = COALESCE($4, to_account_id) WHERE talko_id = $1 AND user_id = $2', [talkoId, uid(req), b.fromAccountId ?? null, b.toAccountId ?? null]);
     res.json({ ok: true });
   }));
   api.delete('/talko/transfers/:id', h(async (req, res) => {

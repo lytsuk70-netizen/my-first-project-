@@ -546,8 +546,9 @@ export async function findTransfer(userId: string, input: { fromAccountId: strin
 }
 
 /** Change a transfer in TALKO (date, amounts, comment); both accounts move together. */
-export async function editTransfer(userId: string, id: string, input: { date?: string; amount?: string; amountTo?: string; description?: string }) {
+export async function editTransfer(userId: string, id: string, input: { date?: string; amount?: string; amountTo?: string; description?: string; fromAccountId?: string; toAccountId?: string }) {
   if (await OWN.isOwn(userId)) return (await OWN.editTransfer(userId, id, input)) as never;
+  if (input.fromAccountId || input.toAccountId) throw new IntegrationError('Рахунки переказу можна змінити лише у власному обліку', 400);
   const base: Json = { transferId: id, ...(input.date ? { date: input.date.slice(0, 10) } : {}), ...(input.amount ? { amount: Number(input.amount) } : {}),
     ...(input.amountTo ? { amountTo: Number(input.amountTo) } : {}), ...(input.description !== undefined ? { description: input.description } : {}) };
   let r = await talko(userId, 'talko_edit_transfer', { ...base, dryRun: true });

@@ -1073,7 +1073,10 @@ function FxDialog({ fromCur, toCur, amount, amountTo, onDone, onClose }: { fromC
 /** One transfer opened from the list: date, comment, sums; «Видалити…» at the bottom. */
 function TTransferEdit({ tr, onClose, onSaved, onDelete }: { tr: TTr; onClose: () => void; onSaved: () => void; onDelete: () => void }) {
   const { accounts, toast } = useTalko();
-  const from = accounts.find((a) => a.id === tr.fromAccountId); const to = accounts.find((a) => a.id === tr.toAccountId);
+  // 21.12 Юрій: the accounts can be changed too — tap «Списати з» / «Зарахувати на»
+  const [fromId, setFromId] = useState(tr.fromAccountId); const [toId, setToId] = useState(tr.toAccountId);
+  const [pick, setPick] = useState<'from' | 'to' | null>(null);
+  const from = accounts.find((a) => a.id === fromId); const to = accounts.find((a) => a.id === toId);
   const fx = !!(from && to && from.currency !== to.currency);
   const [date, setDate] = useState(tr.date);
   const [comment, setComment] = useState(tr.description ?? '');
@@ -1088,19 +1091,24 @@ function TTransferEdit({ tr, onClose, onSaved, onDelete }: { tr: TTr; onClose: (
     if ((comment || '') !== (tr.description || '')) body.description = comment.trim();
     if (n(amount) !== Number(tr.amount)) body.amount = normalizeAmountInput(amount);
     if (fx && n(amountTo) !== Number(tr.amountTo ?? 0)) body.amountTo = normalizeAmountInput(amountTo);
+    if (fromId !== tr.fromAccountId) body.fromAccountId = fromId;
+    if (toId !== tr.toAccountId) body.toAccountId = toId;
+    if (fromId === toId) { toast('Рахунки мають бути різні', true); return; }
+    if (fx && !(n(amountTo) > 0)) { setFxOpen(true); return; }
     if (!Object.keys(body).length) { onClose(); return; }
     setBusy(true);
     try { await put(`/talko/transfers/${encodeURIComponent(tr.id)}`, body); toast('Переказ змінено'); onSaved(); }
     catch (e: any) { toast('Не змінено: ' + (e?.message ?? e), true); setBusy(false); }
   }
+  if (pick) return <AccountPicker title={pick === 'from' ? 'Списати з рахунку' : 'Зарахувати на рахунок'} value={pick === 'from' ? fromId : toId} onPick={(id) => { if (pick === 'from') setFromId(id); else setToId(id); }} onClose={() => setPick(null)} />;
   return (
     <div className="m-hist">
       <div className="m-picker-top m-edtop"><button onClick={onClose}>Скасувати</button><b>Редагування</b><button disabled={busy || !(n(amount) > 0)} onClick={save}>{busy ? '…' : 'OK'}</button></div>
       <div className="m-trform">
         <div className="m-lbl">Списати з рахунку</div>
-        <div className="m-accrow"><span>{from?.name ?? '—'}</span><span className="num c-balance">{from ? money(from.balance, from.currency) : ''}</span></div>
+        <button className="m-accrow" onClick={() => setPick('from')}><span>{from?.name ?? '—'}</span><span className="num c-balance">{from ? money(from.balance, from.currency) : ''} ›</span></button>
         <div className="m-lbl">Зарахувати на рахунок</div>
-        <div className="m-accrow"><span>{to?.name ?? '—'}</span><span className="num c-balance">{to ? money(to.balance, to.currency) : ''}</span></div>
+        <button className="m-accrow" onClick={() => setPick('to')}><span>{to?.name ?? '—'}</span><span className="num c-balance">{to ? money(to.balance, to.currency) : ''} ›</span></button>
         <div className="m-trbtns">
           <label className="m-gbtn">{date === todayISO() ? 'Сьогодні' : fmtDay(date, 'uk', { today: 'Сьогодні', yesterday: 'Вчора' })}<input type="date" value={date} max={todayISO()} onChange={(e) => e.target.value && setDate(e.target.value)} /></label>
           <div className="m-micwrap"><input className="m-gbtn" placeholder="Коментар" value={comment} maxLength={500} onChange={(e) => setComment(e.target.value)} /><MicButton value={comment} onChange={(v) => setComment(v.slice(0, 500))} /></div>

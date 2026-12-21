@@ -219,7 +219,18 @@ export async function findTransfer(userId: string, input: { fromAccountId: strin
   return rows[0] ? { id: rows[0].id } : null;
 }
 
-export async function editTransfer(userId: string, id: string, input: { date?: string; amount?: string; amountTo?: string; description?: string }) {
+export async function editTransfer(userId: string, id: string, input: { date?: string; amount?: string; amountTo?: string; description?: string; fromAccountId?: string; toAccountId?: string }) {
+  // 21.12 Юрій: the accounts of a transfer can be changed too (a bank transfer recorded on the wrong account)
+  if (input.fromAccountId || input.toAccountId) {
+    const cur = (await pool.query('SELECT from_account_id, to_account_id, amount_to FROM own_transfers WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL', [userId, id])).rows[0];
+    if (!cur) throw new IntegrationError('Переказ не знайдено', 404);
+    const [from, to] = await Promise.all([accountOf(userId, input.fromAccountId ?? cur.from_account_id), accountOf(userId, input.toAccountId ?? cur.to_account_id)]);
+    if (from.id === to.id) throw new IntegrationError('Рахунки мають бути різні', 400);
+    const fx = from.currency !== to.currency;
+    if (fx && !(input.amountTo ?? cur.amount_to)) throw new IntegrationError('Для обміну потрібна сума зарахування (курс)', 400);
+    await pool.query('UPDATE own_transfers SET from_account_id = $3, to_account_id = $4, amount_to = $5 WHERE user_id = $1 AND id = $2',
+      [userId, id, from.id, to.id, fx ? (input.amountTo ?? cur.amount_to) : null]);
+  }
   const r = await pool.query(`UPDATE own_transfers SET op_date = COALESCE($3::date, op_date), amount = COALESCE($4::numeric, amount), amount_to = CASE WHEN amount_to IS NULL THEN NULL ELSE COALESCE($5::numeric, amount_to) END,
     description = COALESCE($6, description) WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`,
   [userId, id, input.date?.slice(0, 10) ?? null, input.amount ?? null, input.amountTo ?? null, input.description ?? null]);
