@@ -98,7 +98,7 @@ const bufs = new Map<string, AudioBuffer>();
 function context() {
   if (ctx) return ctx;
   const AC = (window as any).AudioContext || (window as any).webkitAudioContext; if (!AC) return null;
-  try { const nav = navigator as any; if (nav.audioSession) nav.audioSession.type = 'ambient'; ctx = new AC({ latencyHint: 'interactive' }) as AudioContext; } catch { ctx = null; }
+  try { setAmbient(); ctx = new AC({ latencyHint: 'interactive' }) as AudioContext; } catch { ctx = null; }
   return ctx;
 }
 function decode(id: string, ab: ArrayBuffer) {
@@ -124,7 +124,8 @@ function silentWav() {
 // 20.12 Юрій: YouTube and other apps went quiet while «Гроші ОК» was open — the «playback» session and this silent loop
 // took the sound over. Now the page is «ambient»: its clicks mix with other apps' sound and never stop it, so no loop.
 function keepAlive() { setAmbient(); }
-function setAmbient() { try { const nav = navigator as any; if (nav.audioSession) { nav.audioSession.type = 'ambient'; return true; } } catch { /* ignore */ } return false; }
+let ambientSet = false;
+function setAmbient() { if (ambientSet) return true; try { const nav = navigator as any; if (nav.audioSession) { if (nav.audioSession.type !== 'ambient') nav.audioSession.type = 'ambient'; ambientSet = true; return true; } } catch { /* ignore */ } return false; }
 setAmbient();
 function sleepAudio() { try { silent?.pause(); } catch { /* ignore */ } }
 

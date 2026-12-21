@@ -574,6 +574,9 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   }, [bankTick, version]);
   const padTouch = useRef<{ y0: number; x0: number; lock: 0 | 1 | 2; dy: number } | null>(null);
   const padNoClick = useRef(0);
+  // 21.12 Юрій: «звук є, цифр немає» — iPhone sometimes drops the click after the key's sound starts; the key now types on
+  // lifting the finger (pointerup), unless the finger was dragging the keypad down
+  const keyUp = (k: string) => { if (padTouch.current?.lock === 1 || Date.now() < padNoClick.current) return; press(k); };
   const padStart = (e: React.TouchEvent) => { padTouch.current = { y0: e.touches[0].clientY, x0: e.touches[0].clientX, lock: 0, dy: 0 }; };
   const padMove = (e: React.TouchEvent) => {
     const st = padTouch.current; if (!st) return;
@@ -690,14 +693,14 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
           <button className="m-padtab" onClick={() => { if (Date.now() < padNoClick.current) return; setPadHidden(false); }} aria-label="Показати калькулятор"><span /></button>
         </div>
       ) : (
-      <div className="m-pad" onTouchStart={padStart} onTouchMove={padMove} onTouchEnd={padEnd}
+      <div className="m-pad" onTouchStart={padStart} onTouchMove={padMove} onTouchEnd={padEnd} onTouchCancel={padEnd}
         onClickCapture={(e) => { if (Date.now() < padNoClick.current) { e.preventDefault(); e.stopPropagation(); } }}
         style={{ transform: padDy ? `translateY(${padDy}px)` : undefined, transition: padDy ? 'none' : undefined }}>
         <button className="m-padgrip" onClick={() => setPadHidden(true)} aria-label="Сховати калькулятор"><span /></button>
-        <div className="m-ops">{['÷', '×', '-', '+', '='].map((k) => <button key={k} onPointerDown={() => SND.play('keys')} onClick={() => press(k)}>{k === '-' ? '−' : k}</button>)}</div>
+        <div className="m-ops">{['÷', '×', '-', '+', '='].map((k) => <button key={k} onPointerDown={() => SND.play('keys')} onPointerUp={() => keyUp(k)}>{k === '-' ? '−' : k}</button>)}</div>
         <div className="m-keys">
           {[['1', ''], ['2', 'АБВГ'], ['3', 'ҐДЕЄ'], ['4', 'ЖЗИІ'], ['5', 'ЇЙКЛ'], ['6', 'МНОП'], ['7', 'РСТУ'], ['8', 'ФХЦЧ'], ['9', 'ШЩЬЮЯ'], [',', ''], ['0', ''], ['⌫', '']].map(([k, sub]) => (
-            <button key={k} className={k === ',' || k === '⌫' ? 'fn' : ''} onPointerDown={() => SND.play(k === '⌫' ? 'backspace' : k === ',' ? 'comma' : 'keys')} onClick={() => press(k)} aria-label={k === '⌫' ? 'Backspace' : k}>
+            <button key={k} className={k === ',' || k === '⌫' ? 'fn' : ''} onPointerDown={() => SND.play(k === '⌫' ? 'backspace' : k === ',' ? 'comma' : 'keys')} onPointerUp={() => keyUp(k)} aria-label={k === '⌫' ? 'Backspace' : k}>
               {k === '⌫' ? <span style={{ display: 'grid', placeItems: 'center' }}>{Icons.backspace}</span> : <><span className="d">{k}</span>{sub && <span className="s">{sub}</span>}</>}
             </button>
           ))}
