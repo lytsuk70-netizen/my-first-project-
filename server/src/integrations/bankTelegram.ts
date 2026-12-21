@@ -671,8 +671,33 @@ export async function tidyInbox(userId: string) {
   tidied.set(userId, Date.now());
   const m = await pairTransfers(userId).catch((e) => { console.error('[bank] tidy', e?.message ?? e); return new Map<number, string>(); });
   const lines = [...new Set(m.values())].filter(Boolean);
-  lines.push(...await autoByName(userId).catch(() => [] as string[]));
+  lines.push(...await autoByName(userId).catch((e) => { console.error('[bank] autoByName', e?.message ?? e); return [] as string[]; }));
+  lines.push(...await settle2112(userId).catch((e) => { console.error('[bank] settle2112', e?.message ?? e); return [] as string[]; }));
   if (lines.length) await notifyOwners(lines.join('\n'));
+}
+/** 21.12 Юрій (said twice, «Це повідомлення вже тобі казав», «забери його видали»): the two payments still asked about —
+ *  Никита Сыночек 5 000 ₴ (Моно) → «Нікіта»; Приват +1 ₴ «Безготівкове зарахування» 09:15 → off the list (not an income;
+ *  kept 'ignored', so the other bank's side can still pair it as a «Переказ»). Only pending rows, so it runs once. */
+async function settle2112(userId: string): Promise<string[]> {
+  const { rows } = await pool.query(`SELECT id, type, merchant, amount, raw FROM bank_inbox WHERE user_id = $1 AND status = 'pending'
+    AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = '2026-12-21'`, [userId]);
+  const out: string[] = [];
+  for (const r of rows) {
+    const n = Math.floor(num(r.amount)); const who = nameKey(`${r.merchant ?? ''} ${r.raw ?? ''}`);
+    if (n === 5000 && r.type === 'expense' && /нiкiт|nikit/.test(who)) {
+      const cats = (await TK.categories(userId)) as any[];
+      const parents = new Set(cats.map((c: any) => c.parentId).filter(Boolean));
+      const hits = cats.filter((c: any) => c.type === 'expense' && nameKey(String(c.name)).includes('нiкiт'))
+        .sort((a: any, b: any) => Number(parents.has(a.id)) - Number(parents.has(b.id)) || String(a.name).length - String(b.name).length);
+      if (!hits.length) { console.log('[bank] settle2112: no category Нікіта among', cats.length); continue; }
+      const x = await save(userId, r.id, { categoryId: String(hits[0].id) });
+      out.push(x.status === 'dup' ? `ℹ️ 5 000 ₴ Нікіта вже був записаний — повтор прибрано` : `✅ 5 000 ₴ — ${hits[0].name} (${r.merchant})`);
+    } else if (n === 1 && r.type === 'income' && /безготiвков/.test(who)) {
+      await pool.query("UPDATE bank_inbox SET status = 'ignored' WHERE id = $1 AND status = 'pending'", [r.id]);
+      out.push('🗑 Приват +1 ₴ «Безготівкове зарахування» прибрано з питань');
+    }
+  }
+  return out;
 }
 export async function startAllBots() {
   const { rows } = await pool.query('SELECT user_id FROM bank_bots');
@@ -1159,11 +1184,20 @@ async function repairTransfers(userId: string) {
 /** A payee named like one of Юрій's categories is that category (21.12: «Никита Сыночек» → «Нікіта»), Russian or Ukrainian spelling. */
 const nameKey = (t: string) => t.toLowerCase().replace(/[’'`ʼ]/g, '').replace(/[іїиыйy]/g, 'i').replace(/[єеэё]/g, 'e').replace(/ґ/g, 'г').replace(/[ьъ]/g, '');
 function categoryByPayee(merchant: string, cats: any[], type: string) {
-  const words = new Set(nameKey(merchant).split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 4));
-  if (!words.size) return undefined;
+  const words = nameKey(merchant).split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 3);
+  if (!words.length) return undefined;
   const parents = new Set(cats.map((c: any) => c.parentId).filter(Boolean));
-  const hits = cats.filter((c: any) => c.type === type && !parents.has(c.id) && !/^(exp|inc)_/.test(String(c.id)) && words.has(nameKey(String(c.name).trim())));
-  return hits.length === 1 ? hits[0] : undefined;
+  // every word of the category's name (emoji and signs dropped) starts a word of the payee: «Нікіта» ~ «Никита Сыночек»
+  const fits = (c: any) => {
+    const cw = nameKey(String(c.name)).split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 3);
+    return cw.length > 0 && cw.join('').length >= 4 && cw.every((w) => words.some((pw) => pw === w || (w.length >= 4 && pw.startsWith(w))));
+  };
+  const own = cats.filter((c: any) => c.type === type && !/^(exp|inc)_/.test(String(c.id)) && fits(c));
+  const leaves = own.filter((c: any) => !parents.has(c.id));
+  if (leaves.length === 1) return leaves[0];
+  if (!leaves.length && own.length === 1) return own[0];
+  if (own.length) console.log('[bank] payee', merchant, '→ several categories:', own.map((c: any) => c.name).join(', '));
+  return undefined;
 }
 /** Waiting payments whose payee names a category: recorded there at once (for ones asked before the rule existed). */
 async function autoByName(userId: string): Promise<string[]> {
@@ -1174,7 +1208,7 @@ async function autoByName(userId: string): Promise<string[]> {
   for (const r of rows) {
     if (ME.test(r.merchant) || ASK_ALWAYS.test(r.merchant)) continue;
     const c = categoryByPayee(r.merchant, cats, r.type); if (!c) continue;
-    const x = await save(userId, r.id, { categoryId: String(c.id) }).catch(() => null);
+    const x = await save(userId, r.id, { categoryId: String(c.id) }).catch((e) => { console.error('[bank] auto save', r.merchant, e?.message ?? e); return null; });
     if (x && x.status !== 'dup') out.push(`✅ ${money0(r.amount)} — ${c.name} (${r.merchant})`);
   }
   return out;
