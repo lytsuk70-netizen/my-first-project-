@@ -1718,10 +1718,11 @@ function ListPicker({ title, items, value, onPick, onClose }: { title: string; i
 function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () => void }) {
   // like «Деньги ОК»: the filters slide away while scrolling down the history and come back when scrolling up
   const { accounts, categories, version, enqueue, outbox } = useTalko();
-  const [period, setPeriod] = useState<Period>({ kind: 'month', ym: todayISO().slice(0, 7) });
-  const [accountId, setAccountId] = useState('');
-  const [categoryId, setCategoryId] = useState('');
-  const [q, setQ] = useState('');
+  // 21.12 Юрій: pull to refresh must keep the chosen period, account and category
+  const [period, setPeriod] = useSticky<Period>(`hist.${type}.period`, { kind: 'month', ym: todayISO().slice(0, 7) });
+  const [accountId, setAccountId] = useSticky(`hist.${type}.account`, '');
+  const [categoryId, setCategoryId] = useSticky(`hist.${type}.category`, '');
+  const [q, setQ] = useSticky(`hist.${type}.q`, '');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState(false);
   const [pick, setPick] = useState<null | 'period' | 'account' | 'category'>(null);
@@ -1910,9 +1911,9 @@ function CatGridPicker({ type, value, onPick, onClose }: { type: 'income' | 'exp
 function TReports() {
   const { t, lang } = useT();
   const { version, categories } = useTalko();
-  const [inside, setInside] = useState<string | null>(null);
-  const [month, setMonth] = useState(todayISO().slice(0, 7));
-  const [kind, setKind] = useState<'expense' | 'income'>('expense');
+  const [inside, setInside] = useSticky<string | null>('rep.inside', null);
+  const [month, setMonth] = useSticky('rep.month', todayISO().slice(0, 7));
+  const [kind, setKind] = useSticky<'expense' | 'income'>('rep.kind', 'expense');
   const [y, m] = month.split('-').map(Number);
   const from = `${month}-01`; const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
   const r = useAsyncT(() => get('/talko/report' + qs({ from, to })), [from, to, version], `gok.report.${from}.${to}`);
