@@ -689,9 +689,10 @@ async function settle2112(userId: string): Promise<string[]> {
     if (n === 5000 && r.type !== 'income' && /нiкiт|nikit/.test(who)) {
       const cats = (await TK.categories(userId)) as any[];
       const parents = new Set(cats.map((c: any) => c.parentId).filter(Boolean));
-      const hits = cats.filter((c: any) => c.type !== 'income' && nameKey(String(c.name)).includes('нiкiт'))
+      // 21.12 Юрій: «На статтю Нік» — the category is «Нік» (also accept «Нікіта» if it is ever named so)
+      const hits = cats.filter((c: any) => c.type !== 'income' && /^нiк(iта)?$/.test(nameKey(String(c.name)).replace(/[^a-zа-я0-9]+/g, '')))
         .sort((a: any, b: any) => Number(parents.has(a.id)) - Number(parents.has(b.id)) || String(a.name).length - String(b.name).length);
-      if (!hits.length) { out.push(`⚠️ 5 000 ₴ ${r.merchant}: не знайшов статтю «Нікіта» серед ${cats.length} статей`); continue; }
+      if (!hits.length) { out.push(`⚠️ 5 000 ₴ ${r.merchant}: не знайшов статтю «Нік» серед ${cats.length} статей`); continue; }
       let x: any;
       try { x = await save(userId, r.id, { categoryId: String(hits[0].id), type: 'expense' }); }
       catch (e: any) { out.push(`⚠️ 5 000 ₴ ${r.merchant} → ${hits[0].name}: ${e?.message ?? e}`); continue; }
