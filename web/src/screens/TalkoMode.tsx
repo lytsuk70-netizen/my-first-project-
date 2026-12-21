@@ -1768,12 +1768,8 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
     onPick={(id) => setPeriod(id.startsWith('y') ? { kind: 'year', y: id.slice(1) } : { kind: 'month', ym: id.slice(1) })} />;
   if (pick === 'account') return <ListPicker title="Рахунок" value={accountId} onClose={() => setPick(null)}
     items={[{ id: '', label: 'Усі рахунки' }, ...accounts.map((a) => ({ id: a.id, label: a.name, sub: money(a.balance, a.currency) }))]} onPick={setAccountId} />;
-  if (pick === 'category') return <ListPicker title="Стаття" value={categoryId} onClose={() => setPick(null)}
-    items={[{ id: '', label: 'Усі статті' }, ...ordered.filter((c) => !(c.parentId && cats.some((x) => x.id === c.parentId))).flatMap((c) => {
-      const k = cats.filter((x) => x.parentId === c.id && shownCat(x));
-      // a folder opens on a tap; inside, «Уся папка» shows everything in it
-      return k.length ? [{ id: c.id, label: c.name, folder: true }, { id: c.id, label: 'Уся папка «' + c.name + '»', parent: c.id }, ...k.map((x) => ({ id: x.id, label: x.name, parent: c.id }))] : [{ id: c.id, label: c.name }];
-    })]} onPick={setCategoryId} />;
+  // 21.12 Юрій: the history's «Стаття» filter looks like the «Витрати» grid (icons, most used), not a list
+  if (pick === 'category') return <CatGridPicker type={type} value={categoryId} filter onClose={() => setPick(null)} onPick={(id) => { setCategoryId(id); setPick(null); }} />;
   return (
     <div className="m-hist">
       <div className="m-picker-top">
@@ -1860,7 +1856,7 @@ function groupReport(rows: { id: string; name: string; total: string; count: num
 }
 
 /** Category picker as an icon grid, like the «Витрати» screen: «Всі статті» first, then the most used categories; «Всі статті» shows every category, folders open over the grid. */
-function CatGridPicker({ type, value, onPick, onClose }: { type: 'income' | 'expense'; value: string; onPick: (id: string) => void; onClose: () => void }) {
+function CatGridPicker({ type, value, onPick, onClose, filter }: { type: 'income' | 'expense'; value: string; onPick: (id: string) => void; onClose: () => void; filter?: boolean }) {
   const { categories } = useTalko();
   const [all, setAll] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
@@ -1893,13 +1889,25 @@ function CatGridPicker({ type, value, onPick, onClose }: { type: 'income' | 'exp
       <div className="m-histbody">
         <div className="m-cats" style={{ position: 'relative' }}>
           {!all && <button className="m-cat" onClick={() => setAll(true)}><span className="ic"><svg viewBox="0 0 448 512" width={40} height={40} fill="#a3437f"><path d="M64 32C28.7 32 0 60.7 0 96V416c0 35.3 28.7 64 64 64H384c35.3 0 64-28.7 64-64V96c0-35.3-28.7-64-64-64H64zm48 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16zm0 96h224c8.8 0 16 7.2 16 16s-7.2 16-16 16H112c-8.8 0-16-7.2-16-16s7.2-16 16-16z" /></svg></span><span className="lbl">Всі статті</span></button>}
+          {filter && all && (
+            <button className="m-cat" onClick={() => onPick('')} style={!value ? { background: 'var(--surface-2, #2c2c2e)', borderRadius: 14 } : undefined}>
+              <span className="ic" style={{ fontSize: 34 }}>✓</span><span className="lbl">Без фільтра</span>
+            </button>
+          )}
           {(all ? top : used).map(tile)}
         </div>
         {folder && (
           <div className="m-fold-ov" onClick={() => setFolder(null)}>
             <div className="m-fold" onClick={(e) => e.stopPropagation()}>
               <div className="m-fold-h">{categories.find((c) => c.id === folder)?.name}</div>
-              <div className="m-cats">{kids.map(tile)}</div>
+              <div className="m-cats">
+                {filter && (
+                  <button className="m-cat" onClick={() => onPick(folder)} style={value === folder ? { background: 'var(--surface-2, #2c2c2e)', borderRadius: 14 } : undefined}>
+                    <span className="ic"><CatEmoji name={categories.find((c) => c.id === folder)?.name ?? ''} type={type} folder size={44} /></span><span className="lbl">Уся папка</span>
+                  </button>
+                )}
+                {kids.map(tile)}
+              </div>
             </div>
           </div>
         )}
