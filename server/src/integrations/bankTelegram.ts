@@ -582,6 +582,7 @@ async function addComment(userId: string, id: number, comment: string): Promise<
 }
 
 export async function inbox(userId: string) {
+  await Promise.race([tidyInbox(userId).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
   const { rows } = await pool.query(`SELECT id, raw, type, amount, currency, merchant, occurred_at AS "occurredAt", account_id AS "accountId", category_id AS "categoryId", status, error,
     talko_id AS "talkoId", note, fixed_note AS "fixedNote", archive_error AS "archiveError", archive_dirty AS "archiveDirty"
     FROM bank_inbox WHERE user_id = $1 AND (status = 'pending' OR (status IN ('saved','dup') AND created_at > now() - interval '3 days')) ORDER BY occurred_at DESC LIMIT 100`, [userId]);
@@ -603,7 +604,7 @@ async function transferCovers(userId: string, x: { type: string; accountId: stri
  * stop waiting for a category. Returns how many were taken off the list.
  */
 export async function coverByTransfers(userId: string, list: Array<{ fromAccountId: string; toAccountId: string; amount: string; amountTo?: string; date?: string }>) {
-  const { rows } = await pool.query("SELECT id, type, amount, account_id, occurred_at FROM bank_inbox WHERE user_id = $1 AND status = 'pending' AND occurred_at > now() - interval '10 days'", [userId]);
+  const { rows } = await pool.query("SELECT id, type, amount, account_id, occurred_at FROM bank_inbox WHERE user_id = $1 AND status IN ('pending','wait') AND occurred_at > now() - interval '10 days'", [userId]);
   const done: Array<{ id: number; amount: string }> = [];
   for (const it of rows) {
     const day = new Date(it.occurred_at).getTime();
@@ -614,7 +615,7 @@ export async function coverByTransfers(userId: string, list: Array<{ fromAccount
         ? (!it.account_id || it.account_id === t.toAccountId) && num(t.amountTo ?? t.amount) === num(it.amount)
         : (!it.account_id || it.account_id === t.fromAccountId) && num(t.amount) === num(it.amount);
     });
-    if (hit) { await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = $1 AND status = 'pending'", [it.id]); done.push({ id: it.id, amount: it.amount }); }
+    if (hit) { await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = $1 AND status IN ('pending','wait')", [it.id]); done.push({ id: it.id, amount: it.amount }); }
   }
   if (done.length) {
     const { rows: b } = await pool.query('SELECT token_enc, chat_id FROM bank_bots WHERE user_id = $1', [userId]);
@@ -662,11 +663,22 @@ export async function removeBot(userId: string) {
   await pool.query('DELETE FROM bank_bots WHERE user_id = $1', [userId]);
 }
 
+/** The bot sorts the waiting notices out by itself: own transfers paired, payees named like a category recorded.
+ *  Runs when the app opens the list, at start, and on every message to the bot (21.12: it waited for a message). */
+const tidied = new Map<string, number>();
+export async function tidyInbox(userId: string) {
+  if (Date.now() - (tidied.get(userId) ?? 0) < 20_000) return;
+  tidied.set(userId, Date.now());
+  const m = await pairTransfers(userId).catch((e) => { console.error('[bank] tidy', e?.message ?? e); return new Map<number, string>(); });
+  const lines = [...new Set(m.values())].filter(Boolean);
+  lines.push(...await autoByName(userId).catch(() => [] as string[]));
+  if (lines.length) await notifyOwners(lines.join('\n'));
+}
 export async function startAllBots() {
   const { rows } = await pool.query('SELECT user_id FROM bank_bots');
   for (const r of rows) {
     startBot(r.user_id);
-    pairTransfers(r.user_id).then((m) => { const l = [...new Set(m.values())].filter(Boolean); if (l.length) notifyOwners(l.join('\n')); }).catch(() => {});
+    tidyInbox(r.user_id).catch(() => {});
   }
 }
 
@@ -1017,7 +1029,7 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
   await repairTransfers(userId).catch((e) => console.error('[bank] repair', e?.message ?? e));
   const out = new Map<number, string>();
   const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant, counter_iban, raw FROM bank_inbox
-    WHERE user_id = $1 AND status IN ('pending','ignored') AND account_id IS NOT NULL AND type IN ('income','expense')
+    WHERE user_id = $1 AND status IN ('pending','ignored','wait') AND account_id IS NOT NULL AND type IN ('income','expense')
       AND occurred_at > now() - interval '3 days' ORDER BY occurred_at`, [userId]);
   if (!rows.length) return out;
   const acc = (await TK.accounts(userId)).accounts as any[];
@@ -1052,7 +1064,16 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
   // wrong (20.12: that template sent money to Приват), so names are never used to pick the account
   const { rows: ib } = await pool.query('SELECT iban, account_id FROM own_ibans WHERE user_id = $1', [userId]);
   const ibans = new Map(ib.map((r: any) => [r.iban, String(r.account_id)]));
-  const target = (x: any) => { const id = x.counter_iban ? ibans.get(sha256(x.counter_iban)) : undefined; return id ? byId.get(id) : undefined; };
+  // no IBAN on the notice (a statement row can come without one): the account this same payee went to before, by IBAN,
+  // when it was always the same one («Мій Кредо IBAN» → Кредо)
+  const { rows: seen } = await pool.query(`SELECT account_id, type, merchant, counter_iban FROM bank_inbox WHERE user_id = $1 AND counter_iban IS NOT NULL
+    AND coalesce(merchant, '') <> '' AND occurred_at > now() - interval '60 days'`, [userId]);
+  const byName = (x: any) => {
+    const to = new Set(seen.filter((r: any) => r.account_id === x.account_id && r.type === x.type && keyOf(r.merchant) === keyOf(x.merchant ?? ''))
+      .map((r: any) => ibans.get(sha256(r.counter_iban))).filter(Boolean));
+    return to.size === 1 ? [...to][0] as string : undefined;
+  };
+  const target = (x: any) => { const id = (x.counter_iban ? ibans.get(sha256(x.counter_iban)) : undefined) ?? (x.merchant && keyOf(x.merchant) ? byName(x) : undefined); return id ? byId.get(id) : undefined; };
   for (const x of rows) {
     // his own account's IBAN on the other side = his own money, whatever the payee text says (20.12: 3 ₴ «Поповнення свого рахунку»)
     // the bank's comment counts too: Приват «Безготівкове зарахування» + «Lutsiuk Yurii … Popovnennia svoho rakhunku vlasnymy koshtamy» (20.12)
@@ -1085,6 +1106,8 @@ export async function pairTransfers(userId: string): Promise<Map<number, string>
       continue;
     }
     // c) the other bank's side has not come yet: wait quietly (empty line = no question to Юрій)
+    // the other bank's side has not come yet: it waits off the question list (21.12: own 1 ₴/3 ₴ sat there as questions)
+    await pool.query("UPDATE bank_inbox SET status = 'wait' WHERE id = $1 AND status = 'pending'", [x.id]);
     out.set(x.id, '');
   }
   return out;
@@ -1100,12 +1123,12 @@ async function repairTransfers(userId: string) {
   // same amount within 2 days: the bot's own wrong entry is taken back and the two become one «Переказ» (21.12, 101 ₴)
   const { rows: ks } = await pool.query(`SELECT k.id, k.talko_id FROM bank_inbox k WHERE k.user_id = $1 AND k.chat_id = 'kredo' AND k.status = 'saved'
       AND coalesce(k.merchant, '') = '' AND k.talko_id IS NOT NULL AND k.occurred_at > now() - interval '3 days'
-      AND EXISTS (SELECT 1 FROM bank_inbox o WHERE o.user_id = k.user_id AND o.id <> k.id AND o.status IN ('pending','ignored') AND o.type IS NOT NULL AND o.type <> k.type
+      AND EXISTS (SELECT 1 FROM bank_inbox o WHERE o.user_id = k.user_id AND o.id <> k.id AND o.status IN ('pending','ignored','wait') AND o.type IS NOT NULL AND o.type <> k.type
         AND o.account_id IS NOT NULL AND o.account_id <> k.account_id AND NULLIF(regexp_replace(o.amount, '[^0-9.]', '', 'g'), '')::numeric = NULLIF(regexp_replace(k.amount, '[^0-9.]', '', 'g'), '')::numeric
         AND abs(extract(epoch FROM o.occurred_at - k.occurred_at)) <= 172800)`, [userId]);
   for (const k of ks) {
     const { rows: o } = await pool.query(`SELECT o.merchant, o.raw, o.counter_iban FROM bank_inbox o, bank_inbox k WHERE k.id = $1 AND o.user_id = k.user_id AND o.id <> k.id
-      AND o.status IN ('pending','ignored') AND o.type <> k.type AND o.account_id <> k.account_id AND NULLIF(regexp_replace(o.amount, '[^0-9.]', '', 'g'), '')::numeric = NULLIF(regexp_replace(k.amount, '[^0-9.]', '', 'g'), '')::numeric
+      AND o.status IN ('pending','ignored','wait') AND o.type <> k.type AND o.account_id <> k.account_id AND NULLIF(regexp_replace(o.amount, '[^0-9.]', '', 'g'), '')::numeric = NULLIF(regexp_replace(k.amount, '[^0-9.]', '', 'g'), '')::numeric
       AND abs(extract(epoch FROM o.occurred_at - k.occurred_at)) <= 172800`, [k.id]);
     if (!o.some((x: any) => SELF.test(x.merchant ?? '') || ME.test(String(x.raw ?? '')) || !!x.counter_iban)) continue;
     await OWN.deleteTransaction(userId, String(k.talko_id)).catch(() => {});
@@ -1166,7 +1189,7 @@ async function stateText(userId: string) {
     WHERE user_id = $1 AND deleted_at IS NULL AND op_date >= current_date - 1 ORDER BY created_at`, [userId]);
   const { rows: ib } = await pool.query(`SELECT type, amount, merchant, status, account_id, occurred_at FROM bank_inbox
     WHERE user_id = $1 AND occurred_at > now() - interval '2 days' AND status NOT IN ('skip','card') ORDER BY occurred_at`, [userId]);
-  const st: Record<string, string> = { saved: '✅', transfer: '🔁', pending: '❓', ignored: '⏸', dup: '↩︎', error: '⚠️' };
+  const st: Record<string, string> = { saved: '✅', transfer: '🔁', pending: '❓', ignored: '⏸', dup: '↩︎', error: '⚠️', wait: '⏳' };
   const hm = (d: Date) => d.toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   return [
     '💳 Залишки в застосунку:', ...banks.map((a: any) => `${a.name}: ${Number(a.balance).toFixed(2)} ₴`),
