@@ -31,6 +31,8 @@ const BANK_RE = /privat|приват/i;
 // ---------- sign-in ----------
 
 export async function status(userId: string) {
+  // the app's banner count comes from here: tidy first (own transfers, payees named like a category), at most 4 s
+  await Promise.race([tidyInbox(userId).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
   const { rows } = await pool.query('SELECT phone, status, bank_chat_name, last_error, updated_at FROM tg_user_sessions WHERE user_id = $1', [userId]);
   const { rows: c } = await pool.query("SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND status = 'pending'", [userId]);
   const r = rows[0];
@@ -684,15 +686,17 @@ async function settle2112(userId: string): Promise<string[]> {
   const out: string[] = [];
   for (const r of rows) {
     const n = Math.floor(num(r.amount)); const who = nameKey(`${r.merchant ?? ''} ${r.raw ?? ''}`);
-    if (n === 5000 && r.type === 'expense' && /нiкiт|nikit/.test(who)) {
+    if (n === 5000 && r.type !== 'income' && /нiкiт|nikit/.test(who)) {
       const cats = (await TK.categories(userId)) as any[];
       const parents = new Set(cats.map((c: any) => c.parentId).filter(Boolean));
-      const hits = cats.filter((c: any) => c.type === 'expense' && nameKey(String(c.name)).includes('нiкiт'))
+      const hits = cats.filter((c: any) => c.type !== 'income' && nameKey(String(c.name)).includes('нiкiт'))
         .sort((a: any, b: any) => Number(parents.has(a.id)) - Number(parents.has(b.id)) || String(a.name).length - String(b.name).length);
-      if (!hits.length) { console.log('[bank] settle2112: no category Нікіта among', cats.length); continue; }
-      const x = await save(userId, r.id, { categoryId: String(hits[0].id) });
+      if (!hits.length) { out.push(`⚠️ 5 000 ₴ ${r.merchant}: не знайшов статтю «Нікіта» серед ${cats.length} статей`); continue; }
+      let x: any;
+      try { x = await save(userId, r.id, { categoryId: String(hits[0].id), type: 'expense' }); }
+      catch (e: any) { out.push(`⚠️ 5 000 ₴ ${r.merchant} → ${hits[0].name}: ${e?.message ?? e}`); continue; }
       out.push(x.status === 'dup' ? `ℹ️ 5 000 ₴ Нікіта вже був записаний — повтор прибрано` : `✅ 5 000 ₴ — ${hits[0].name} (${r.merchant})`);
-    } else if (n === 1 && r.type === 'income' && /безготiвков/.test(who)) {
+    } else if (n === 1 && r.type !== 'expense' && /безготiвков|bezghotivk|bezgotivk/.test(who)) {
       await pool.query("UPDATE bank_inbox SET status = 'ignored' WHERE id = $1 AND status = 'pending'", [r.id]);
       out.push('🗑 Приват +1 ₴ «Безготівкове зарахування» прибрано з питань');
     }
