@@ -417,6 +417,7 @@ async function processItem(userId: string, id: number, text: string, at: Date, p
   if (type && !ownMoney && merchant0 && keyOf(merchant0) && !ASK_ALWAYS.test(merchant)) {
     const rule = await pool.query('SELECT category_id FROM payee_rules WHERE user_id = $1 AND key = ANY($2) AND type = $3 ORDER BY key = $4 DESC LIMIT 1', [userId, [keyOf(merchant), keyOf(merchant0)], type, keyOf(merchant)]);
     categoryId = rule.rows[0]?.category_id ?? null;
+    if (!categoryId) { const c = categoryByPayee(merchant0, cats, type); if (c) categoryId = String(c.id); }
     if (!categoryId) {
       const hit = type === 'expense' ? RULES.find(([re]) => re.test(merchant) || re.test(text)) : /кешбек|cashback|кешбэк/i.test(text) ? [/./, 'Дивіденди'] as [RegExp, string] : undefined;
       if (hit) { categoryId = cats.find((c: any) => c.type === type && same(c.name, hit[1]))?.id ?? cats.find((c: any) => c.type === type && same(c.name, 'Витрати ' + hit[1]))?.id ?? null; projectName = hit[2]; }
@@ -783,6 +784,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   if (!b.chat_id || chat !== String(b.chat_id)) return; // only the owner
   // any message first re-checks transfers between his own banks, so a payment that is really «Переказ» is never asked (20.12)
   const tl = [...new Set((await pairTransfers(userId).catch(() => new Map<number, string>())).values())].filter(Boolean);
+  tl.push(...await autoByName(userId).catch(() => [] as string[]));
   if (tl.length) await botCall(token, 'sendMessage', { chat_id: chat, text: tl.join('\n') });
   // a screenshot or receipt: the bot cannot read pictures for free; the SMS text or the receipt to Claude is the fallback
   if (m.photo || /^image\//.test(String(m.document?.mime_type ?? ''))) {
@@ -1129,6 +1131,30 @@ async function repairTransfers(userId: string) {
     if (t) { used.add(t.id); continue; }
     await pool.query("UPDATE bank_inbox SET status = 'pending', error = NULL WHERE id = $1", [x.id]);
   }
+}
+
+/** A payee named like one of Юрій's categories is that category (21.12: «Никита Сыночек» → «Нікіта»), Russian or Ukrainian spelling. */
+const nameKey = (t: string) => t.toLowerCase().replace(/[’'`ʼ]/g, '').replace(/[іїиыйy]/g, 'i').replace(/[єеэё]/g, 'e').replace(/ґ/g, 'г').replace(/[ьъ]/g, '');
+function categoryByPayee(merchant: string, cats: any[], type: string) {
+  const words = new Set(nameKey(merchant).split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 4));
+  if (!words.size) return undefined;
+  const parents = new Set(cats.map((c: any) => c.parentId).filter(Boolean));
+  const hits = cats.filter((c: any) => c.type === type && !parents.has(c.id) && !/^(exp|inc)_/.test(String(c.id)) && words.has(nameKey(String(c.name).trim())));
+  return hits.length === 1 ? hits[0] : undefined;
+}
+/** Waiting payments whose payee names a category: recorded there at once (for ones asked before the rule existed). */
+async function autoByName(userId: string): Promise<string[]> {
+  const { rows } = await pool.query(`SELECT id, type, merchant, amount FROM bank_inbox WHERE user_id = $1 AND status = 'pending' AND type IS NOT NULL
+    AND coalesce(merchant, '') <> '' AND created_at > now() - interval '3 days'`, [userId]);
+  if (!rows.length) return [];
+  const cats = await TK.categories(userId); const out: string[] = [];
+  for (const r of rows) {
+    if (ME.test(r.merchant) || ASK_ALWAYS.test(r.merchant)) continue;
+    const c = categoryByPayee(r.merchant, cats, r.type); if (!c) continue;
+    const x = await save(userId, r.id, { categoryId: String(c.id) }).catch(() => null);
+    if (x && x.status !== 'dup') out.push(`✅ ${money0(r.amount)} — ${c.name} (${r.merchant})`);
+  }
+  return out;
 }
 
 /** «/стан»: bank account balances in the app (exact), transfers and bank notices of the last 2 days — to compare with the banks. */
