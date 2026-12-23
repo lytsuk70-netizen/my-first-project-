@@ -310,11 +310,39 @@ async function notifyBot(userId: string, id: number, r: any) {
     const paired = await pairTransfers(userId).catch(async (e) => { console.error('[bank] pair', e?.message ?? e); await botCall(token, 'sendMessage', { chat_id: rows[0].chat_id, text: '⚠️ Перевірка переказу не вдалася: ' + String(e?.message ?? e).slice(0, 200) }).catch(() => {}); return new Map<number, string>(); });
     if (paired.has(id)) { if (paired.get(id)) await botCall(token, 'sendMessage', { chat_id: rows[0].chat_id, text: paired.get(id)! }); return; }
   }
+  if (r.status !== 'saved' && r.status !== 'dup' && r.status !== 'error') { await askWithButtons(userId, token, rows[0].chat_id, id); return; }
   const line = resultLine(r);
   // a recorded payment gets its own «✍️ Додати коментар» button, so a comment always goes to this one
-  const markup = r.status === 'pending' ? await catKeyboard(userId, id, r.cats ?? [])
-    : r.status === 'saved' ? { inline_keyboard: [[{ text: '✍️ Додати коментар', callback_data: `m:${id}` }]] } : undefined;
+  const markup = r.status === 'saved' ? { inline_keyboard: [[{ text: '✍️ Додати коментар', callback_data: `m:${id}` }]] } : undefined;
   await botCall(token, 'sendMessage', { chat_id: rows[0].chat_id, text: line, ...(markup ? { reply_markup: markup } : {}) });
+}
+/**
+ * «на яку статтю?» ALWAYS with the category buttons (23.12 Юрій: 1 700 ₴ Володимир Д. came without any buttons).
+ * If Telegram refuses the full keyboard, a short one (most used + «Переказ»/«Це дохід»); the message id is kept in asked_msg.
+ */
+async function askWithButtons(userId: string, token: string, chat: string, id: number) {
+  const row = (await pool.query("SELECT id, type, amount, merchant, raw, status FROM bank_inbox WHERE id = $1 AND user_id = $2", [id, userId])).rows[0];
+  if (!row || row.status !== 'pending') return;
+  const type = row.type === 'income' ? 'income' : 'expense';
+  const cats = (await TK.categories(userId).catch(() => [] as any[])).filter((c: any) => c.type === type);
+  const text = resultLine({ status: 'pending', type, amount: row.amount, merchant: row.merchant, raw: row.raw }) + '\nНатисніть статтю нижче або напишіть її назву.';
+  let sent: any = null;
+  try { sent = await botCall(token, 'sendMessage', { chat_id: chat, text, reply_markup: await catKeyboard(userId, id, cats) }); }
+  catch (e: any) {
+    console.error('[bank] ask keyboard', id, e?.message ?? e);
+    try { const k: any = await catKeyboard(userId, id, cats); sent = await botCall(token, 'sendMessage', { chat_id: chat, text, reply_markup: { inline_keyboard: [...k.inline_keyboard.slice(0, 8), k.inline_keyboard[k.inline_keyboard.length - 1]] } }); }
+    catch (e2: any) { console.error('[bank] ask short keyboard', id, e2?.message ?? e2); sent = await botCall(token, 'sendMessage', { chat_id: chat, text: text + '\n(кнопки не відкрились — напишіть назву статті у відповідь)' }).catch(() => null); }
+  }
+  await pool.query('UPDATE bank_inbox SET asked_msg = $2 WHERE id = $1', [id, sent?.message_id ?? -1]);
+}
+/** Payments still waiting whose question went out without buttons (or never): asked again once, with the buttons. */
+async function reaskPending(userId: string) {
+  const { rows } = await pool.query('SELECT token_enc, chat_id FROM bank_bots WHERE user_id = $1', [userId]);
+  if (!rows[0]?.chat_id) return;
+  const token = decrypt(rows[0].token_enc);
+  const { rows: w } = await pool.query(`SELECT id FROM bank_inbox WHERE user_id = $1 AND status = 'pending' AND asked_msg IS NULL
+    AND created_at > now() - interval '3 days' ORDER BY occurred_at LIMIT 10`, [userId]);
+  for (const x of w) await askWithButtons(userId, token, rows[0].chat_id, x.id).catch((e) => console.error('[bank] reask', e?.message ?? e));
 }
 function resultLine(r: any) {
   if (r.status === 'saved') return `✅ ${money0(r.amount)} — ${r.categoryName ?? ''}${r.merchant ? ` (${r.merchant})` : ''}`;
@@ -676,6 +704,7 @@ export async function tidyInbox(userId: string) {
   lines.push(...await autoByName(userId).catch((e) => { console.error('[bank] autoByName', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2112(userId).catch((e) => { console.error('[bank] settle2112', e?.message ?? e); return [] as string[]; }));
   if (lines.length) await notifyOwners(lines.join('\n'));
+  await reaskPending(userId).catch((e) => console.error('[bank] reask', e?.message ?? e));
 }
 /** 21.12 Юрій (said twice, «Це повідомлення вже тобі казав», «забери його видали»): the two payments still asked about —
  *  Никита Сыночек 5 000 ₴ (Моно) → «Нікіта»; Приват +1 ₴ «Безготівкове зарахування» 09:15 → off the list (not an income;
