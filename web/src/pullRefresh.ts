@@ -25,7 +25,14 @@ function show(d: number) {
   tip.style.opacity = String(Math.min(1, d / 40));
   tip.textContent = d >= NEED ? '↻ Відпустіть, щоб оновити' : '↓ Потягніть, щоб оновити';
 }
-function hide() { if (tip) { tip.remove(); tip = null; } }
+function hide() { if (tip) { tip.remove(); tip = null; } shift(0, true); }
+// 23.12 Юрій: the screen itself follows the finger a little, so it is clear that the app is refreshing
+function shift(px: number, animate = false) {
+  const el = document.getElementById('root'); if (!el) return;
+  el.style.transition = animate ? 'transform .25s ease-out' : 'none';
+  el.style.transform = px > 0 ? `translateY(${px}px)` : '';
+}
+const damp = (dy: number) => Math.min(120, dy * 0.45);
 
 document.addEventListener('touchstart', (e) => {
   pulled = 0; start = null;
@@ -42,7 +49,7 @@ document.addEventListener('touchmove', (e) => {
   const dy = e.touches[0].clientY - start.y, dx = Math.abs(e.touches[0].clientX - start.x);
   if (dy <= 0 || dx > dy) { pulled = 0; hide(); if (dx > 20) start = null; return; }
   pulled = dy;
-  if (dy > 15) show(dy);
+  if (dy > 15) { show(dy); shift(damp(dy)); }
 }, { passive: true });
 
 document.addEventListener('touchend', () => {
@@ -50,6 +57,7 @@ document.addEventListener('touchend', () => {
   start = null; pulled = 0;
   if (!go) { hide(); return; }
   if (tip) tip.textContent = '↻ Оновлюю…';
+  shift(56, true); // stays down while refreshing
   // 21.12 Юрій: no full reload (black screen) — the app refreshes its data on the same page; reload only outside the app screens
   const r = (window as any).__gokRefresh as undefined | (() => Promise<void>);
   if (!r) { setTimeout(() => location.reload(), 150); return; }
