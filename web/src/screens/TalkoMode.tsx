@@ -28,6 +28,8 @@ interface TTx { id: string; type: 'income' | 'expense'; amount: string; currency
 type Tab = 'expense' | 'income' | 'accounts' | 'feed' | 'menu';
 
 interface Ctx {
+  /** the earliest operation in the books: how far back the history's years go */
+  firstDay?: string | null;
   accounts: TAccount[]; totals: Record<string, string>; totalBase: string | null; baseCurrency: string;
   categories: TCategory[]; projects: Array<{ id: string; name: string }>;
   version: number; changed: () => Promise<void>; changedAll: () => Promise<void>; error: string | null;
@@ -113,7 +115,7 @@ export function TalkoShell() {
       // Only while a change is on its way is the moment unclear — then the old balances stay (10.12: a waiting
       // transfer used to freeze balances and lists for hours, so entries made by the bot did not show up)
       if (SY.sending()) setData((d) => ({ ...d, categories: c, projects: p }));
-      else setData(() => ({ accounts: a.accounts, totals: a.totalsByCurrency, totalBase: a.totalBase, baseCurrency: a.baseCurrency, categories: c, projects: p }));
+      else setData(() => ({ accounts: a.accounts, totals: a.totalsByCurrency, totalBase: a.totalBase, baseCurrency: a.baseCurrency, firstDay: a.firstDay ?? null, categories: c, projects: p }));
       setError(null);
     } catch (e: any) { if (!readCache<BaseData>('gok.base', EMPTY).accounts.length) setError(e.message); }
   }, [setData]);
@@ -876,10 +878,23 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
       close();
     },
   }) : () => ({});
+  // long lists (a whole year, a search through all years) are drawn in portions while scrolling, so they open at once;
+  // day totals are always those of the whole day
+  const PORTION = 150;
+  const [limit, setLimit] = useState(PORTION);
+  const more = useRef<HTMLDivElement>(null);
+  const firstId = items[0]?.id;
+  useEffect(() => { setLimit(PORTION); }, [firstId]);
+  useEffect(() => {
+    const el = more.current; if (!el) return;
+    const o = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) setLimit((n) => n + PORTION); }, { rootMargin: '1200px' });
+    o.observe(el); return () => o.disconnect();
+  }, [limit, items.length]);
   if (!items.length) return <div className="empty">{t.nothing}</div>;
   const days: Array<[string, TTx[]]> = [];
   // one group per day, whatever order the rows came in (23.12: «Вчора: 65 ₴» over 7 rows of 940 ₴)
-  days.push(...groupDays(items));
+  let drawn = 0;
+  for (const g of groupDays(items)) { if (drawn >= limit) break; days.push(g); drawn += g[1].length; }
   return (
     <>
       {days.map(([d, list]) => (
@@ -918,6 +933,7 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
           </div>
         </div>
       ))}
+      {drawn < items.length && <div ref={more} className="empty">…</div>}
     </>
   );
 }
@@ -980,12 +996,22 @@ function AccountPicker({ title, value, onPick, onClose }: { title: string; value
 const justSent = new Map<string, { tr: TTr; at: number }>();
 function TTransferList({ days }: { days?: number }) {
   const { t, lang } = useT();
-  const { accounts, version, outbox, toast, changed } = useTalko();
+  const { accounts, version, outbox, toast, changed, firstDay } = useTalko();
+  // the archive shows the last 60 days; older transfers are opened year by year (the history of «Деньги ОК» goes back to 2015)
+  const [year, setYear] = useState<string | null>(null);
   const [cached, setCached] = useState<TTr[]>(() => readCache('gok.transfers2', [] as TTr[]));
   const [tick, setTick] = useState(0);
+  const [nonce, setNonce] = useState(0);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<TTr | null>(null);
   const list = useAsyncT<TTr[]>(() => get('/talko/transfers').then((r: TTr[]) => { writeCache('gok.transfers2', r); setCached(r); return r; }), [version, tick]);
+  const [yearList, setYearList] = useState<TTr[] | null>(null);
+  useEffect(() => {
+    if (!year) return;
+    let alive = true; setYearList(null);
+    get('/talko/transfers' + qs({ year })).then((r: TTr[]) => alive && setYearList(r)).catch((e) => alive && (setYearList([]), toast(e.message, true)));
+    return () => { alive = false; };
+  }, [year, version, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
   const cur = (id: string) => accounts.find((a) => a.id === id)?.currency ?? 'UAH';
   // queued transfers (not in TALKO yet) on top, marked ⟳
@@ -1001,14 +1027,14 @@ function TTransferList({ days }: { days?: number }) {
     const twin = server.some((t) => t.fromAccountId === s.tr.fromAccountId && t.toAccountId === s.tr.toAccountId && Number(t.amount) === Number(s.tr.amount) && t.date === s.tr.date);
     if (twin || now - s.at > 120_000) justSent.delete(opId); else sent.push(s.tr);
   }
-  const items = [...queued, ...sent, ...server].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
+  const items = year ? (yearList ?? []).filter((x) => !hidden.has(x.id)) : [...queued, ...sent, ...server].filter((x) => !hidden.has(x.id)).slice(0, days ? 200 : 30);
+  const thisYear = new Date().getFullYear(); const firstYear = Number(firstDay?.slice(0, 4)) || thisYear;
   const groups: Array<[string, TTr[]]> = [];
   // like «Деньги ОК»: «Сьогодні» is always there, even without transfers
   if (!days) groups.push([todayISO(), []]);
   for (const x of items) { const g = groups.find((q) => q[0] === x.date); if (g) g[1].push(x); else groups.push([x.date, [x]]); }
   if (list.loading && !list.data && !cached.length && !queued.length && days) return <div className="faint" style={{ padding: 12 }}>Завантаження…</div>;
-  if (days && !items.length) return <div className="faint" style={{ padding: 12 }}>Переказів, зроблених у застосунку, ще немає.</div>;
-  const [nonce, setNonce] = useState(0);
+  if (days && !items.length && firstYear >= thisYear) return <div className="faint" style={{ padding: 12 }}>Переказів, зроблених у застосунку, ще немає.</div>;
   async function remove(x: TTr, asked = false) {
     if (!asked && !confirm(`Видалити переказ ${name(x.fromAccountId)} → ${name(x.toAccountId)} на ${money(x.amount, cur(x.fromAccountId))}?`)) { setNonce((v) => v + 1); return; }
     setHidden((h) => new Set(h).add(x.id));
@@ -1017,6 +1043,14 @@ function TTransferList({ days }: { days?: number }) {
   }
   return (
     <div className="m-trlist">
+      {days && firstYear < thisYear && (
+        <select className="input" value={year ?? ''} onChange={(e) => setYear(e.target.value || null)} aria-label="Період" style={{ marginBottom: 8 }}>
+          <option value="">Останні 60 днів</option>
+          {Array.from({ length: thisYear - firstYear + 1 }, (_, i) => String(thisYear - i)).map((y) => <option key={y} value={y}>{y} рік</option>)}
+        </select>
+      )}
+      {year && !yearList && <div className="faint" style={{ padding: 12 }}>Завантаження…</div>}
+      {days && !groups.length && !(year && !yearList) && <div className="faint" style={{ padding: 12 }}>Переказів за цей час немає.</div>}
       {groups.map(([d, xs]) => (
         <div key={d}>
           <div className="m-day">{fmtDay(d, lang, t)}</div>
@@ -1723,7 +1757,7 @@ function ListPicker({ title, items, value, onPick, onClose }: { title: string; i
 
 function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () => void }) {
   // like «Деньги ОК»: the filters slide away while scrolling down the history and come back when scrolling up
-  const { accounts, categories, version, enqueue, outbox } = useTalko();
+  const { accounts, categories, version, enqueue, outbox, firstDay } = useTalko();
   // 21.12 Юрій: pull to refresh must keep the chosen period, account and category
   const [period, setPeriod] = useSticky<Period>(`hist.${type}.period`, { kind: 'month', ym: todayISO().slice(0, 7) });
   const [accountId, setAccountId] = useSticky(`hist.${type}.account`, '');
@@ -1738,13 +1772,15 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   const [pFrom, pTo] = periodRange(period);
   const from = query ? '0000-01-01' : pFrom, to = query ? '9999-12-31' : pTo;
   const key = `gok.hist.${type}.${from}.${to}.${accountId}.${categoryId}.${query}`;
+  // the phone's memory is small (5 MB) and the queue of unsent entries lives there too: only recent, short lists are kept in it
+  const keepList = (l: TTx[]) => { if (to >= isoDay(-62) && !query && l.length <= 400) writeCache(key, l); else try { localStorage.removeItem(key); } catch { /* ignore */ } };
   const [items, setItems] = useState<TTx[] | null>(() => readCache<TTx[] | null>(key, null));
   const [loading, setLoading] = useState(false);
   useEffect(() => {
     let alive = true;
     setItems(readCache<TTx[] | null>(key, null)); setLoading(true);
-    get('/talko/transactions' + qs({ from: query ? undefined : from, to: query ? undefined : to, type, accountId: accountId || undefined, categoryId: categoryId || undefined, q: query || undefined }))
-      .then((r) => { if (!alive) return; setItems(r.items ?? []); writeCache(key, r.items ?? []); })
+    get('/talko/transactions' + qs({ from: query ? undefined : from, to: query ? undefined : to, type, accountId: accountId || undefined, categoryId: categoryId || undefined, q: query || undefined, max: 20000 }))
+      .then((r) => { if (!alive) return; setItems(r.items ?? []); keepList(r.items ?? []); })
       .catch(() => { /* offline: keep the cached list */ })
       .finally(() => alive && setLoading(false));
     return () => { alive = false; };
@@ -1758,14 +1794,17 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   const local = [...outbox.flatMap((o) => o.kind === 'add' ? [{ ...o.item, id: o.tmpId }] : []), ...SY.unconfirmed()]
     .filter((x) => x.type === type && x.localDate >= from && x.localDate <= to && (!accountId || x.accountId === accountId) && (!catNames || catNames.has(x.categoryName ?? ''))
       && (!query || `${x.comment ?? ''} ${x.categoryName ?? ''}`.toLowerCase().includes(query.toLowerCase())));
-  const shown = [...local, ...(items ?? [])].filter((x, i, a) => !deleting.has(x.id) && a.findIndex((y) => y.id === x.id) === i)
+  const seenIds = new Set<string>(); // a year can hold thousands of rows: one pass, not a search per row
+  const shown = [...local, ...(items ?? [])].filter((x) => { if (deleting.has(x.id) || seenIds.has(x.id)) return false; seenIds.add(x.id); return true; })
     .map((x) => edits.filter((o) => o.txId === x.id).reduce((a, o) => applyEdit(a, o), x))
     .sort((a, b) => String(b.localDate).localeCompare(String(a.localDate)) || String(b.time ?? '').localeCompare(String(a.time ?? '')));
   const total = sumByCurrency(shown) || money('0', acc?.currency ?? 'UAH');
   // months back to the start of last year, then whole years
   const now = new Date();
-  const months: Period[] = Array.from({ length: 24 }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); return { kind: 'month' as const, ym: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }; });
-  const years: Period[] = [0, 1, 2].map((i) => ({ kind: 'year' as const, y: String(now.getFullYear() - i) }));
+  const [fy, fm] = (firstDay ?? '').split('-').map(Number);
+  const monthsBack = fy ? (now.getFullYear() - fy) * 12 + now.getMonth() + 1 - fm + 1 : 0;
+  const months: Period[] = Array.from({ length: Math.max(24, monthsBack) }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); return { kind: 'month' as const, ym: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }; });
+  const years: Period[] = Array.from({ length: Math.max(3, fy ? now.getFullYear() - fy + 1 : 0) }, (_, i) => i).map((i) => ({ kind: 'year' as const, y: String(now.getFullYear() - i) }));
   const pid = (p: Period) => p.kind === 'year' ? 'y' + p.y : 'm' + p.ym;
   const cats = categories.filter((c) => c.type === type && shownCat(c));
   const ordered = cats.filter((c) => !c.parentId || !cats.some((x) => x.id === c.parentId)).flatMap((p) => [p, ...cats.filter((c) => c.parentId === p.id)]);
@@ -2406,14 +2445,14 @@ function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose
 
 function TMenu() {
   const { t } = useT();
-  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup' | 'own' | 'sounds' | 'mirror'>('menu', null);
+  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup' | 'own' | 'sounds' | 'mirror' | 'old'>('menu', null);
   const [companyName, setCompanyName] = useState('');
   useEffect(() => { get('/talko/status').then((s) => setCompanyName(s.companyName ?? '')).catch(() => {}); }, []);
   return (
     <>
       <div className="topbar">
         {screen && <button className="icon-btn" onClick={() => setScreen(null)} aria-label="back">{Icons.back}</button>}
-        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Банки' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'own' ? 'Власна база' : screen === 'mirror' ? 'Рахунки бізнесу в TALKO' : t.menu}</h1>
+        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Банки' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'old' ? 'Історія з «Деньги ОК»' : screen === 'own' ? 'Власна база' : screen === 'mirror' ? 'Рахунки бізнесу в TALKO' : t.menu}</h1>
       </div>
       {!screen && (
         <>
@@ -2427,6 +2466,7 @@ function TMenu() {
             <button className="item" onClick={() => setScreen('sounds')}><span className="ic">🔈</span><div className="main"><div className="t1">Звуки</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('own')}><span className="ic">🏠</span><div className="main"><div className="t1">Власна база (без TALKO)</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('mirror')}><span className="ic">🏢</span><div className="main"><div className="t1">ФОП, ПВ, Баня → TALKO</div></div>{Icons.chevR}</button>
+            <button className="item" onClick={() => setScreen('old')}><span className="ic">📚</span><div className="main"><div className="t1">Історія з «Деньги ОК»</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('backup')}><span className="ic">💾</span><div className="main"><div className="t1">Резервні копії на Google Диск</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Банки: Приват, Моно, Кредо</div></div>{Icons.chevR}</button>
           </div>
@@ -2438,6 +2478,7 @@ function TMenu() {
       {screen === 'talko' && <TalkoConnect />}
       {screen === 'backup' && <TBackup />}
       {screen === 'own' && <TOwn />}
+      {screen === 'old' && <TOldHistory />}
       {screen === 'mirror' && <TMirror />}
       {screen === 'sounds' && <TSounds />}
       {screen === 'bank' && <>
@@ -2451,6 +2492,51 @@ function TMenu() {
         <TKredo />
       </>}
     </>
+  );
+}
+
+/** The history of «Деньги ОК» up to 16.11.2026 (Юрій, 23.12): choose the file → see what will be added → «Так, перенести». */
+function TOldHistory() {
+  const { toast, changedAll } = useTalko();
+  const [st, setSt] = useState<{ operations: number; transfers: number } | null>(null);
+  const [file, setFile] = useState<unknown>(null);
+  const [plan, setPlan] = useState<any>(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const load = () => get('/own/old-history').then(setSt).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, []);
+  const run = async (what: string, fn: () => Promise<void>) => { setBusy(what); setError(''); try { await fn(); } catch (e: any) { setError(e?.message ?? String(e)); } finally { setBusy(''); } };
+  const n = (v: number) => v.toLocaleString('uk-UA');
+  const choose = (f: File | undefined) => f && run('Перевіряю файл…', async () => {
+    setPlan(null); setFile(null);
+    let j: unknown; try { j = JSON.parse(await f.text()); } catch { throw new Error('Це не файл історії «Деньги ОК»'); }
+    setPlan(await post('/own/old-history/check', j)); setFile(j);
+  });
+  const apply = () => run('Переношу…', async () => { const r = await post('/own/old-history', file); setPlan(null); setFile(null); toast(`Перенесено: ${n(r.operations)} операцій, ${n(r.transfers)} переказів`); await load(); await changedAll(); });
+  const undo = () => { if (confirm('Прибрати всю історію, перенесену з «Деньги ОК»? Записи, зроблені в застосунку, і залишки не зміняться.')) run('Прибираю…', async () => { await del('/own/old-history'); toast('Історію прибрано'); await load(); await changedAll(); }); };
+  const has = !!st && st.operations + st.transfers > 0;
+  return (
+    <div>
+      <div className="card" style={{ marginBottom: 12 }}>
+        {has
+          ? <><b style={{ color: '#30d158' }}>✅ Історію перенесено</b><div className="faint" style={{ marginTop: 6 }}>Операцій: {n(st!.operations)}, переказів: {n(st!.transfers)}. Старі роки — в «Історії» (Період), старі перекази — в «Рахунки» → «Архів».</div></>
+          : <div className="faint">Додає все, що було в «Деньги ОК» до 17 листопада 2026 року. Записи, зроблені в «Гроші ОК», їхні коментарі, фото й файли, а також теперішні залишки не змінюються.</div>}
+      </div>
+      {!has && !plan && <label className="btn primary block" style={{ textAlign: 'center' }}>{busy || 'Обрати файл історії'}
+        <input type="file" accept=".json,application/json" disabled={!!busy} style={{ display: 'none' }} onChange={(e) => { choose(e.target.files?.[0]); e.target.value = ''; }} /></label>}
+      {error && <div className="error" style={{ marginTop: 10 }}>{error}</div>}
+      {plan && <div className="card">
+        <b>Буде додано</b>
+        <div style={{ marginTop: 6 }}>Операцій: {n(plan.operations)}<br />Переказів: {n(plan.transfers)}</div>
+        <div className="faint" style={{ marginTop: 6 }}>{Object.entries(plan.years as Record<string, number>).map(([y, c]) => `${y}: ${n(c)}`).join(' · ')}</div>
+        {plan.created.length > 0 && <div className="faint" style={{ marginTop: 6 }}>Нові рахунки із залишком 0: {plan.created.join(', ')}</div>}
+        {plan.twins > 0 && <div className="faint" style={{ marginTop: 6 }}>Уже є в застосунку, не додаються: {n(plan.twins)}</div>}
+        <div style={{ marginTop: 6, color: '#30d158' }}>✅ Залишки на всіх рахунках не зміняться</div>
+        <button className="btn primary block" style={{ marginTop: 12 }} disabled={!!busy} onClick={apply}>{busy || 'Так, перенести'}</button>
+        <button className="btn block" style={{ marginTop: 8 }} disabled={!!busy} onClick={() => { setPlan(null); setFile(null); }}>Скасувати</button>
+      </div>}
+      {has && <button className="btn danger block" style={{ marginTop: 16 }} disabled={!!busy} onClick={undo}>{busy || 'Прибрати перенесену історію'}</button>}
+    </div>
   );
 }
 

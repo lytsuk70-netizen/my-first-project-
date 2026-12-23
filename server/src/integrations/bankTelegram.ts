@@ -394,7 +394,7 @@ async function usage(userId: string): Promise<Map<string, number>> {
   const hit = useCache.get(userId);
   if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.m;
   const day = (d: Date) => d.toISOString().slice(0, 10);
-  const r: any = await TK.transactions(userId, { from: day(new Date(Date.now() - 90 * 86400_000)), to: day(new Date()), max: 5000 });
+  const r: any = await TK.transactions(userId, { from: day(new Date(Date.now() - 90 * 86400_000)), to: day(new Date()), max: 5000, noOld: true });
   const m = new Map<string, number>();
   for (const t of r.items ?? []) if (t.categoryId) m.set(String(t.categoryId), (m.get(String(t.categoryId)) ?? 0) + 1);
   useCache.set(userId, { at: Date.now(), m });

@@ -53,7 +53,7 @@ export async function desired(userId: string): Promise<{ docs: Doc[]; skipped: J
   const docs: Doc[] = [];
   const skipped: Json[] = [];
   const { rows } = await pool.query(`SELECT id, type, amount::text, currency, amount_base::text AS amount_base, account_id, category_id, description, to_char(op_date, 'YYYY-MM-DD') AS d
-    FROM own_tx WHERE user_id = $1 AND deleted_at IS NULL AND NOT no_cash AND (account_id = $2 OR category_id = ANY($3::text[])) ORDER BY op_date, created_at`,
+    FROM own_tx WHERE user_id = $1 AND deleted_at IS NULL AND NOT no_cash AND source <> 'dengi-ok' AND (account_id = $2 OR category_id = ANY($3::text[])) ORDER BY op_date, created_at`,
   [userId, FOP_ACC, [...targetOfCat.keys()]]);
   for (const t of rows) {
     const target = t.account_id === FOP_ACC ? fop : targetOfCat.get(t.category_id);
@@ -72,7 +72,7 @@ export async function desired(userId: string): Promise<{ docs: Doc[]; skipped: J
   }
   // transfers into/out of the ФОП account made in the app after the switch (older ones are TALKO transfers already)
   const tr = await pool.query(`SELECT id, from_account_id, to_account_id, amount::text, amount_to::text, description, to_char(op_date, 'YYYY-MM-DD') AS d
-    FROM own_transfers WHERE user_id = $1 AND deleted_at IS NULL AND (from_account_id = $2 OR to_account_id = $2) ORDER BY op_date`, [userId, FOP_ACC]);
+    FROM own_transfers WHERE user_id = $1 AND deleted_at IS NULL AND id NOT LIKE 'dt\\_%' AND (from_account_id = $2 OR to_account_id = $2) ORDER BY op_date`, [userId, FOP_ACC]);
   for (const r of tr.rows) {
     if (talkoLike(r.id)) continue;
     const into = r.to_account_id === FOP_ACC;

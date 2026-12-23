@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { roundAllowed } from './dbUsage.js';
 import { pool } from './db.js';
 import * as TK from './integrations/talko.js';
+import { packOld } from './integrations/oldHistory.js';
 import { IntegrationError } from './integrations/http.js';
 
 const FOLDER = 'Гроші ОК — копії';
@@ -67,17 +68,18 @@ const kyivStamp = (d: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Eur
 export async function build(userId: string) {
   const today = new Date().toISOString().slice(0, 10);
   const [accounts, categories, tx, transfers, q] = await Promise.all([
-    TK.accounts(userId), TK.categories(userId), TK.transactions(userId, { from: '2000-01-01', to: today, max: 20000, withHistory: true }), TK.listTransfers(userId).catch((e: any) => ({ error: String(e?.message ?? e) })),
+    TK.accounts(userId), TK.categories(userId), TK.transactions(userId, { from: '2000-01-01', to: today, max: 20000, withHistory: true, noOld: true }), TK.listTransfers(userId, { noOld: true }).catch((e: any) => ({ error: String(e?.message ?? e) })),
     Promise.all([
       pool.query('SELECT ops, at FROM phone_snapshot WHERE user_id = $1', [userId]),
       pool.query('SELECT talko_id, from_account_id, to_account_id, amount::text, amount_to::text, description, op_date FROM talko_transfer_log WHERE user_id = $1 ORDER BY op_date, id', [userId]),
       pool.query('SELECT talko_id, name, url, content_type, created_at FROM talko_tx_files WHERE user_id = $1 ORDER BY id', [userId]),
-      pool.query('SELECT talko_id, at FROM talko_tx_time WHERE user_id = $1', [userId]),
+      pool.query('SELECT talko_id, at FROM talko_tx_time WHERE user_id = $1 AND talko_id NOT LIKE \'do\\_%\'', [userId]),
       pool.query('SELECT key, type, category_id FROM payee_rules WHERE user_id = $1', [userId]).catch(() => ({ rows: [] })),
       pool.query("SELECT id, raw, type, amount, currency, merchant, occurred_at, account_id, category_id, status, talko_id FROM bank_inbox WHERE user_id = $1 AND occurred_at > now() - interval '60 days' ORDER BY id", [userId]),
       pool.query('SELECT data FROM voice_learn WHERE user_id = $1', [userId]).catch(() => ({ rows: [] as any[] })),
     ]),
   ]);
+  const old = await packOld(userId);
   const [phone, tlog, files, times, rules, inbox, voice] = q;
   // photos/scans kept in the app's own database go into the copy too (while the copy stays a sensible size)
   const own = await pool.query('SELECT id, name, content_type, length(data)::int AS size FROM own_files WHERE user_id = $1 ORDER BY id', [userId]).catch(() => ({ rows: [] as any[] }));
@@ -92,6 +94,7 @@ export async function build(userId: string) {
     transfers: Array.isArray(transfers) ? transfers : [], transfersError: Array.isArray(transfers) ? null : (transfers as any).error,
     phoneQueue: phone.rows[0]?.ops ?? [], phoneQueueAt: phone.rows[0]?.at ?? null,
     transferLog: tlog.rows, files: files.rows, ownFiles, times: times.rows, payeeRules: rules.rows, bankInbox: inbox.rows, voiceLearn: voice.rows[0]?.data ?? {},
+    oldHistory: old.operations || old.transfers ? { from: 'Деньги ОК', operations: old.operations, transfers: old.transfers, gzip: old.z } : null,
   };
 }
 
@@ -108,7 +111,7 @@ export async function run(userId: string) {
     let ans: any = null; try { ans = JSON.parse(text); } catch { /* html error page */ }
     if (!res.ok || !ans?.ok) throw new Error(ans?.error === 'forbidden' ? 'скрипт має інший ключ — вставте скрипт з застосунку ще раз' : `Google відповів ${res.status}${ans ? '' : ' (перевірте, що доступ до скрипта — «Усі»)'}`);
     await pool.query('UPDATE drive_backup SET last_at = now(), last_size = $2, last_error = NULL WHERE user_id = $1', [userId, content.length]);
-    return { ok: true, name, size: content.length, operations: data.transactions.length, files: ans.files };
+    return { ok: true, name, size: content.length, operations: data.transactions.length + (data.oldHistory?.operations ?? 0), files: ans.files };
   } catch (e: any) {
     await pool.query('UPDATE drive_backup SET dirty = true, last_error = $2 WHERE user_id = $1', [userId, String(e?.message ?? e).slice(0, 300)]);
     throw new IntegrationError('Копію не збережено: ' + (e?.message ?? e), 502);

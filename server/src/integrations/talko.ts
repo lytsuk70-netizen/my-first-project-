@@ -268,7 +268,7 @@ export async function projects(userId: string) {
   return (r.projects ?? r.items ?? []).map((p: Json) => ({ id: p.id, name: p.name ?? p.title }));
 }
 
-export interface TxQuery { from?: string; to?: string; type?: 'income' | 'expense'; accountId?: string; categoryId?: string; projectId?: string; q?: string; max?: number; /** also the old BAS history rows that move no money (Drive copies) */ withHistory?: boolean }
+export interface TxQuery { from?: string; to?: string; type?: 'income' | 'expense'; accountId?: string; categoryId?: string; projectId?: string; q?: string; max?: number; /** also the old BAS history rows that move no money (Drive copies) */ withHistory?: boolean; /** leave out the history taken from «Деньги ОК» */ noOld?: boolean }
 
 /** Time of the payment written in the comment, e.g. «Кондитерська (12:11)» (from a bank screenshot). */
 export function timeFromText(text: string): string | null {
@@ -563,8 +563,8 @@ export async function editTransfer(userId: string, id: string, input: { date?: s
 /** Transfers in TALKO touching the app's accounts (TALKO lists them per account; merged, newest first). */
 const trCache = new Map<string, { at: number; list: Json[] }>();
 export function forgetTransfers(userId: string) { trCache.delete(userId); }
-export async function listTransfers(userId: string): Promise<Json[]> {
-  if (await OWN.isOwn(userId)) return (await OWN.listTransfers(userId)) as never;
+export async function listTransfers(userId: string, q: { from?: string; to?: string; noOld?: boolean } = {}): Promise<Json[]> {
+  if (await OWN.isOwn(userId)) return (await OWN.listTransfers(userId, q)) as never;
   const c = trCache.get(userId);
   if (c && Date.now() - c.at < 60_000) return c.list;
   const { list: accs } = await rawAccounts(userId);
