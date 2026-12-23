@@ -1985,26 +1985,32 @@ function startDictation(lang: string, h: { onText: (t: string) => void; onEnd: (
   const started = Date.now();
   const emit = () => h.onText((committed + ' ' + session).replace(/\s+/g, ' ').trim());
   const finish = () => { if (stopped) return; stopped = true; window.clearTimeout(silence); try { rec?.stop(); } catch { /* */ } };
+  // iOS: continuous recognition repeats words (each result holds the whole phrase again) — there one phrase per session,
+  // the restart below keeps listening (23.12 «погано працює мікрофон … коментарі»)
+  const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  SND.micSession(true);
   const armSilence = () => { window.clearTimeout(silence); silence = window.setTimeout(finish, h.silenceMs ?? 3500); };
   const begin = () => {
     rec = new SR();
-    rec.lang = lang === 'en' ? 'en-US' : 'uk-UA'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 5;
+    rec.lang = lang === 'en' ? 'en-US' : 'uk-UA'; rec.interimResults = true; rec.continuous = !ios; rec.maxAlternatives = 5;
     session = '';
     rec.onresult = (e: any) => {
-      session = Array.from(e.results).map((r: any) => { const alts = Array.from(r).map((a: any) => String(a.transcript ?? '').trim()).filter(Boolean); return h.pick && alts.length > 1 ? h.pick(alts) : alts[0] ?? ''; }).join(' ');
+      const parts = Array.from(e.results).map((r: any) => { const alts = Array.from(r).map((a: any) => String(a.transcript ?? '').trim()).filter(Boolean); return h.pick && alts.length > 1 ? h.pick(alts) : alts[0] ?? ''; });
+      // a result that already contains the text before it (WebKit) replaces it instead of repeating it
+      session = parts.reduce((acc: string, p: string) => { const a = acc.toLowerCase(), q = p.toLowerCase(); return !acc ? p : q.startsWith(a) ? p : a.endsWith(q) ? acc : acc + ' ' + p; }, '');
       emit(); armSilence();
     };
     rec.onerror = (e: any) => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { stopped = true; h.onError?.(e.error); } else if (e.error !== 'no-speech' && e.error !== 'aborted') h.onError?.(e.error); };
     rec.onend = () => {
       committed = (committed + ' ' + session).trim(); session = '';
       if (!stopped && restarts < 20 && Date.now() - started < 90_000) { restarts++; try { begin(); return; } catch { /* fall through */ } }
-      stopped = true; window.clearTimeout(silence); h.onEnd();
+      stopped = true; window.clearTimeout(silence); SND.micSession(false); h.onEnd();
     };
     rec.start();
   };
   begin(); armSilence();
   window.clearTimeout(silence); silence = window.setTimeout(finish, 8000); // nothing said at all → stop after 8 s
-  return { stop: finish, abort: () => { stopped = true; window.clearTimeout(silence); try { rec?.abort(); } catch { /* */ } } };
+  return { stop: finish, abort: () => { stopped = true; window.clearTimeout(silence); SND.micSession(false); try { rec?.abort(); } catch { /* */ } } };
 }
 /** Of several heard variants, the one with most words that match the user's categories / accounts (and numbers). */
 function bestAlt(names: string[]) {

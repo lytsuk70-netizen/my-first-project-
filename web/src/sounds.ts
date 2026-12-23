@@ -125,6 +125,11 @@ function silentWav() {
 // took the sound over. Now the page is «ambient»: its clicks mix with other apps' sound and never stop it, so no loop.
 function keepAlive() { setAmbient(); }
 let ambientSet = false;
+/** Dictation needs the microphone: an 'ambient' audio session cannot record (23.12 «погано працює мікрофон»). While the
+ *  mic is on the session is 'play-and-record'; afterwards back to 'ambient' so YouTube & co. keep their sound. */
+export function micSession(on: boolean) {
+  try { const nav = navigator as any; if (!nav.audioSession) return; nav.audioSession.type = on ? 'play-and-record' : 'ambient'; ambientSet = !on; } catch { /* ignore */ }
+}
 function setAmbient() { if (ambientSet) return true; try { const nav = navigator as any; if (nav.audioSession) { if (nav.audioSession.type !== 'ambient') nav.audioSession.type = 'ambient'; ambientSet = true; return true; } } catch { /* ignore */ } return false; }
 setAmbient();
 function sleepAudio() { try { silent?.pause(); } catch { /* ignore */ } }
