@@ -381,7 +381,7 @@ function applyEdit(x: TTx, o: Extract<Op, { kind: 'edit' }>): TTx {
 /** YYYY-MM-DD of today + offset days, in the phone's time zone. */
 function isoDay(offset = 0) { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 /** Day/period totals = the sum of the whole hryvnias shown on each row, like «Деньги ОК» (16.12: 2 410 vs 2 409). */
-const whole = (a: string | number) => wholeUnits(Number(String(a).replace(',', '.')));
+const whole = (a: string | number) => { const n = Number(String(a ?? '').replace(/[\s\u00a0]/g, '').replace(',', '.').replace(/[^\d.\-]/g, '')); return Number.isFinite(n) ? wholeUnits(Math.abs(n)) : 0; };
 function sumByCurrency(list: TTx[]) {
   const m: Record<string, number> = {};
   for (const x of list) m[x.currency] = (m[x.currency] ?? 0) + whole(x.amount);
@@ -878,7 +878,11 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
   }) : () => ({});
   if (!items.length) return <div className="empty">{t.nothing}</div>;
   const days: Array<[string, TTx[]]> = [];
-  for (const i of items) { const l = days[days.length - 1]; if (l && l[0] === i.localDate) l[1].push(i); else days.push([i.localDate, [i]]); }
+  // one group per day, whatever order the rows came in (23.12: a day split in two — header «Вчора: 65 ₴» over 7 rows of 940 ₴)
+  const byDay = new Map<string, TTx[]>();
+  for (const i of items) { const k = String(i.localDate ?? '').slice(0, 10); const l = byDay.get(k); if (l) l.push(i); else byDay.set(k, [i]); }
+  const tkey = (i: TTx) => i.occurredAt || `${i.localDate}T${i.time ?? ''}`;
+  for (const [d, l] of [...byDay.entries()].sort((a, b) => (a[0] < b[0] ? 1 : a[0] > b[0] ? -1 : 0))) days.push([d, l.sort((a, b) => (tkey(a) < tkey(b) ? 1 : tkey(a) > tkey(b) ? -1 : 0))]);
   return (
     <>
       {days.map(([d, list]) => (
