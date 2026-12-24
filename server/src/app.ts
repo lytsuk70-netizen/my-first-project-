@@ -22,7 +22,6 @@ import { deleteIntegration } from './integrations/store.js';
 import * as MCP from './integrations/mcp.js';
 import * as BK from './backup.js';
 import * as OR from './integrations/ownRestore.js';
-import { isTheFile, once as oldOnce } from './integrations/oldOnce.js';
 import * as OLDH from './integrations/oldHistory.js';
 import * as TK from './integrations/talko.js';
 import * as TQ from './integrations/transferQueue.js';
@@ -127,10 +126,6 @@ export function createApp() {
   app.all(['/mcp', '/mcp/:token'], h(async (req, res) => { await MCP.handleMcp(req, res); }));
 
   // monobank webhook: GET is monobank's check of the address, POST is a payment. Answer at once, work after.
-  app.post('/api/once/old-history/:mode', h(async (req, res) => {
-    if (!isTheFile(req.body)) return res.status(404).json({ error: 'not_found' });
-    res.json(await oldOnce(req.body, String(req.params.mode)));
-  }));
   app.get('/api/hooks/mono/:key', (_req, res) => { res.status(200).send('ok'); });
   app.post('/api/hooks/mono/:key', (req, res) => {
     res.status(200).send('ok');
