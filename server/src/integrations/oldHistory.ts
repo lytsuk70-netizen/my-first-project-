@@ -23,7 +23,7 @@ type TrRow = [string, string, string, string | null, number, number, string];
 export interface OldFile {
   app: 'Гроші ОК'; kind: 'old-history'; version: 1;
   accounts: Array<{ id: string; name: string; currency: string; type?: string; create?: boolean }>;
-  categories: Array<{ id: string; name: string; type: 'income' | 'expense' }>;
+  categories: Array<{ id: string; name: string; type: 'income' | 'expense'; archive?: boolean }>;
   tx: TxRow[]; transfers: TrRow[];
 }
 
@@ -97,7 +97,7 @@ export async function importOld(userId: string, input: unknown, apply: boolean) 
       if (!accs.length) throw new IntegrationError('У застосунку ще немає рахунків', 409);
       const before = await balances(c, userId);
 
-      const problems: string[] = []; const created: string[] = [];
+      const problems: string[] = []; const created: string[] = []; const archived: string[] = [];
       const accId: string[] = [];
       for (const a of f.accounts) {
         const hit = accs.find((x: any) => x.id === a.id) ?? accs.find((x: any) => norm(x.name) === norm(a.name) && x.currency === a.currency);
@@ -110,11 +110,15 @@ export async function importOld(userId: string, input: unknown, apply: boolean) 
         accId.push(hit ? String(hit.id) : a.id);
       }
       const cats = (await c.query('SELECT id, name, type FROM own_categories WHERE user_id = $1 AND NOT deleted', [userId])).rows;
-      const catId = f.categories.map((k) => {
+      const catId: Array<string | null> = [];
+      for (const k of f.categories) {
         const hit = cats.find((x: any) => x.id === k.id && x.type === k.type) ?? cats.find((x: any) => norm(x.name) === norm(k.name) && x.type === k.type);
-        if (!hit) problems.push(`немає статті «${k.name}»`);
-        return hit ? String(hit.id) : null;
-      });
+        if (!hit && k.archive) { // a category no longer used: it comes straight into the archive
+          await c.query('INSERT INTO own_categories (user_id, id, name, type, archived) VALUES ($1,$2,$3,$4,true)', [userId, k.id, k.name, k.type]);
+          archived.push(k.name);
+        } else if (!hit) problems.push(`немає статті «${k.name}»`);
+        catId.push(hit ? String(hit.id) : k.archive ? k.id : null);
+      }
       if (problems.length) throw new IntegrationError('Не перенесено: ' + problems.join('; '), 409);
 
       // anything of these days already entered in the app stays, and its twin from the old app is not written
@@ -142,7 +146,7 @@ export async function importOld(userId: string, input: unknown, apply: boolean) 
       }
       const years: Record<string, number> = {};
       for (const r of tx) years[r.d.slice(0, 4)] = (years[r.d.slice(0, 4)] ?? 0) + 1;
-      const result = { ok: true, applied: apply, operations: n, transfers: m, already: tx.length + trs.length - n - m, twins, later, created, years, balances: after };
+      const result = { ok: true, applied: apply, operations: n, transfers: m, already: tx.length + trs.length - n - m, twins, later, created, archived, years, balances: after };
       if (!apply) throw new DryRun(result);
       return result;
     });
@@ -172,9 +176,10 @@ export async function removeOld(userId: string) {
       const d = Number(before.get(x.id)) - Number(x.balance);
       if (d) await c.query('UPDATE own_accounts SET opening_balance = opening_balance + $3::numeric WHERE user_id = $1 AND id = $2', [userId, x.id, d.toFixed(2)]);
     }
-    // accounts that existed only for the old history
+    // accounts and archived categories that existed only for the old history
     await c.query(`DELETE FROM own_accounts a WHERE a.user_id = $1 AND a.id LIKE 'old\\_%' AND NOT EXISTS (SELECT 1 FROM own_tx t WHERE t.user_id = a.user_id AND t.account_id = a.id)
       AND NOT EXISTS (SELECT 1 FROM own_transfers r WHERE r.user_id = a.user_id AND a.id IN (r.from_account_id, r.to_account_id))`, [userId]);
+    await c.query("DELETE FROM own_categories k WHERE k.user_id = $1 AND k.archived AND k.id LIKE 'old\\_%' AND NOT EXISTS (SELECT 1 FROM own_tx t WHERE t.user_id = k.user_id AND t.category_id = k.id)", [userId]);
     return { ok: true, operations: a.rowCount ?? 0, transfers: b.rowCount ?? 0 };
   });
 }

@@ -68,7 +68,7 @@ const kyivStamp = (d: Date) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Eur
 export async function build(userId: string) {
   const today = new Date().toISOString().slice(0, 10);
   const [accounts, categories, tx, transfers, q] = await Promise.all([
-    TK.accounts(userId), TK.categories(userId), TK.transactions(userId, { from: '2000-01-01', to: today, max: 20000, withHistory: true, noOld: true }), TK.listTransfers(userId, { noOld: true }).catch((e: any) => ({ error: String(e?.message ?? e) })),
+    TK.accounts(userId, true), TK.categories(userId, true), TK.transactions(userId, { from: '2000-01-01', to: today, max: 20000, withHistory: true, noOld: true }), TK.listTransfers(userId, { noOld: true }).catch((e: any) => ({ error: String(e?.message ?? e) })),
     Promise.all([
       pool.query('SELECT ops, at FROM phone_snapshot WHERE user_id = $1', [userId]),
       pool.query('SELECT talko_id, from_account_id, to_account_id, amount::text, amount_to::text, description, op_date FROM talko_transfer_log WHERE user_id = $1 ORDER BY op_date, id', [userId]),

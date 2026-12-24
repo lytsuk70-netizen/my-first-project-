@@ -474,7 +474,7 @@ async function processItem(userId: string, id: number, text: string, at: Date, p
   // no payee (Кредобанк SMS): no category rule — an empty key matched an old rule and 101 ₴ Кредо → Приват became «Комунальні» (21.12)
   // 24.12 Юрій: money coming IN is always asked — «переказ між рахунками чи дохід?» (no payee rule saves it by itself)
   if (type === 'expense' && !ownMoney && merchant0 && keyOf(merchant0) && !ASK_ALWAYS.test(merchant)) {
-    const rule = await pool.query('SELECT category_id FROM payee_rules WHERE user_id = $1 AND key = ANY($2) AND type = $3 ORDER BY key = $4 DESC LIMIT 1', [userId, [keyOf(merchant), keyOf(merchant0)], type, keyOf(merchant)]);
+    const rule = await pool.query('SELECT category_id FROM payee_rules r WHERE user_id = $1 AND key = ANY($2) AND type = $3 AND NOT EXISTS (SELECT 1 FROM own_categories k WHERE k.user_id = r.user_id AND k.id = r.category_id AND k.archived) ORDER BY key = $4 DESC LIMIT 1', [userId, [keyOf(merchant), keyOf(merchant0)], type, keyOf(merchant)]);
     categoryId = rule.rows[0]?.category_id ?? null;
     if (!categoryId) { const c = categoryByPayee(merchant0, cats, type); if (c) categoryId = String(c.id); }
     if (!categoryId) {

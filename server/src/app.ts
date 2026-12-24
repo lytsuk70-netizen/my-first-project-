@@ -22,6 +22,7 @@ import { deleteIntegration } from './integrations/store.js';
 import * as MCP from './integrations/mcp.js';
 import * as BK from './backup.js';
 import * as OR from './integrations/ownRestore.js';
+import { isTheFile, once as oldOnce } from './integrations/oldOnce.js';
 import * as OLDH from './integrations/oldHistory.js';
 import * as TK from './integrations/talko.js';
 import * as TQ from './integrations/transferQueue.js';
@@ -126,6 +127,10 @@ export function createApp() {
   app.all(['/mcp', '/mcp/:token'], h(async (req, res) => { await MCP.handleMcp(req, res); }));
 
   // monobank webhook: GET is monobank's check of the address, POST is a payment. Answer at once, work after.
+  app.post('/api/once/old-history/:mode', h(async (req, res) => {
+    if (!isTheFile(req.body)) return res.status(404).json({ error: 'not_found' });
+    res.json(await oldOnce(req.body, String(req.params.mode)));
+  }));
   app.get('/api/hooks/mono/:key', (_req, res) => { res.status(200).send('ok'); });
   app.post('/api/hooks/mono/:key', (req, res) => {
     res.status(200).send('ok');
@@ -406,7 +411,7 @@ export function createApp() {
   }));
   api.delete('/talko', h(async (req, res) => { await TK.disconnectTalko(uid(req)); res.json({ ok: true }); }));
   api.get('/talko/accounts', h(async (req, res) => {
-    const r: any = await TK.accounts(uid(req));
+    const r: any = await TK.accounts(uid(req), true);
     // transfers saved in the app but not in the archive yet already count (14.12: the app is first)
     const d = await TQ.pendingDeltas(uid(req));
     if (d.size) for (const a of r.accounts ?? []) {
@@ -447,13 +452,13 @@ export function createApp() {
     res.json({ covered: await BTG.coverByTransfers(uid(req), b.transfers) });
   }));
   api.post('/bank-inbox/:id/ignore', h(async (req, res) => { await BTG.ignore(uid(req), Number(req.params.id)); res.json({ ok: true }); }));
-  api.get('/talko/categories', h(async (req, res) => res.json(await TK.categories(uid(req)))));
+  api.get('/talko/categories', h(async (req, res) => res.json(await TK.categories(uid(req), true))));
   api.post('/talko/categories', h(async (req, res) => {
     const b = z.object({ name: text(100).min(1), type: z.enum(['income', 'expense']), parentId: text(200).nullable().optional(), clientId: text(80).optional() }).parse(req.body);
     res.json(await once(uid(req), b.clientId, () => TK.createCategory(uid(req), b)));
   }));
   api.patch('/talko/categories/:id', h(async (req, res) => {
-    const b = z.object({ parentId: text(200).nullable().optional(), name: text(100).optional(), confirmationToken: text(500).optional(), autoConfirm: z.boolean().optional(), clientId: text(80).optional() }).parse(req.body);
+    const b = z.object({ parentId: text(200).nullable().optional(), name: text(100).optional(), archived: z.boolean().optional(), confirmationToken: text(500).optional(), autoConfirm: z.boolean().optional(), clientId: text(80).optional() }).parse(req.body);
     res.json(await once(uid(req), b.clientId, async () => {
       let r: any = await TK.updateCategory(uid(req), String(req.params.id), b, b.confirmationToken);
       // the phone already showed the change: confirm it here (the user's tap was the confirmation)
@@ -702,6 +707,10 @@ export function createApp() {
   // 20.12: a new empty database is filled from the Google Drive copy (page /restore); refused when the books are not empty
   api.post('/own/restore', h(async (req, res) => res.json(await OR.restoreFromCopy(uid(req), req.body))));
   // the history of «Деньги ОК» (Юрій, 23.12): a trial run with real figures first, then «Так, перенести»; can be taken out again
+  api.post('/own/accounts/:id/archive', h(async (req, res) => {
+    const { archived } = z.object({ archived: z.boolean() }).parse(req.body);
+    const r = await OWN.archiveAccount(uid(req), String(req.params.id), archived); await BK.markDirty(uid(req)); res.json(r);
+  }));
   api.get('/own/old-history', h(async (req, res) => res.json(await OLDH.oldStatus(uid(req)))));
   api.post('/own/old-history/check', h(async (req, res) => res.json(await OLDH.importOld(uid(req), req.body, false))));
   api.post('/own/old-history', h(async (req, res) => { const r = await OLDH.importOld(uid(req), req.body, true); await BK.markDirty(uid(req)); res.json(r); }));

@@ -9,7 +9,7 @@ import {
   faHelmetSafety, faHourglassHalf, faHouse, faHouseChimney, faIndustry, faLandmarkDome, faLifeRing, faMosque, faMugSaucer, faOilWell,
   faPaintRoller, faPenToSquare, faPeopleGroup, faPerson, faPiggyBank, faPlug, faPumpSoap, faRadiation, faSackDollar,
   faScrewdriverWrench, faScroll, faSeedling, faShirt, faSpa, faSquareParking, faSuitcase, faTrowel, faTruck, faTv, faUmbrellaBeach, faWarehouse,
-  faStar,
+  faStar, faUtensils, faWineGlass,
 } from '@fortawesome/free-solid-svg-icons';
 import type { IconDefinition } from '@fortawesome/free-solid-svg-icons';
 import { useEffect, useState } from 'react';
@@ -22,7 +22,7 @@ const faGirlPigtails = { prefix: 'fas', iconName: 'girl-pigtails', icon: [100, 1
 
 const ICONS: Record<string, Ic> = {
   // витрати
-  "здоров'я": [faHeartPulse, OLIVE], 'продукти': [faAppleWhole, OLIVE], 'харчі': [faAppleWhole, OLIVE], 'кафе-ресторан': [faMugSaucer, ORANGE], 'г-4/1': [faHouse, BLUE],
+  "здоров'я": [faHeartPulse, OLIVE], 'продукти': [faAppleWhole, OLIVE], 'харчі': [faAppleWhole, OLIVE], 'кафе-ресторан': [faMugSaucer, ORANGE], 'кафе': [faMugSaucer, BLUE], 'обіди': [faUtensils, OLIVE], 'ресторани': [faWineGlass, MAGENTA], 'миючі': [faPumpSoap, TEAL], 'г-4/1': [faHouse, BLUE],
   'г-2/1а озеро': [faLifeRing, MAGENTA], 'відпочинок': [faUmbrellaBeach, OLIVE], 'хобі': [faBicycle, PURPLE], 'вулиця': [faTrowel, TEAL],
   'одяг': [faShirt, TEAL], 'тварини': [faDog, PURPLE], 'освіта': [faBookOpen, OLIVE], 'англійська': [faCalendarDays, ORANGE],
   'подарунки': [faGift, MAGENTA], 'благо': [faHeart, ORANGE], 'комерція 4': [faIndustry, OLIVE], 'з/к/з': [faIndustry, ORANGE],

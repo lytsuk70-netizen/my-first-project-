@@ -37,12 +37,12 @@ export async function restoreFromCopy(userId: string, b: Json) {
   const report = await withTx(async (c) => {
     let i = 0;
     for (const a of accounts) {
-      await c.query('INSERT INTO own_accounts (user_id, id, name, type, currency, opening_balance, sort) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        [userId, String(a.id), String(a.name), String(a.type ?? 'other'), String(a.currency ?? 'UAH'), num(a.initialBalance) ?? '0', i++]);
+      await c.query('INSERT INTO own_accounts (user_id, id, name, type, currency, opening_balance, sort, archived) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [userId, String(a.id), String(a.name), String(a.type ?? 'other'), String(a.currency ?? 'UAH'), num(a.initialBalance) ?? '0', i++, a.archived === true]);
     }
     for (const k of cats) {
-      await c.query('INSERT INTO own_categories (user_id, id, name, type, parent_id) VALUES ($1,$2,$3,$4,$5)',
-        [userId, String(k.id), String(k.name), String(k.type), k.parentId ? String(k.parentId) : null]);
+      await c.query('INSERT INTO own_categories (user_id, id, name, type, parent_id, archived) VALUES ($1,$2,$3,$4,$5,$6)',
+        [userId, String(k.id), String(k.name), String(k.type), k.parentId ? String(k.parentId) : null, k.archived === true]);
     }
     const projects = new Set(txs.map((t) => t.projectId).filter(Boolean).map(String));
     for (const p of projects) await c.query('INSERT INTO own_projects (user_id, id, name) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [userId, p, PROJECTS[p] ?? p]);
@@ -107,7 +107,7 @@ export async function restoreFromCopy(userId: string, b: Json) {
 
   // every balance must come out exactly as in the copy
   OWN.forgetMode(userId);
-  const { accounts: own } = await OWN.accounts(userId) as any;
+  const { accounts: own } = await OWN.accounts(userId, true) as any;
   const bad: string[] = [];
   for (const a of accounts) {
     const got = (own as Json[]).find((x) => x.id === a.id);

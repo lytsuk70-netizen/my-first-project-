@@ -17,7 +17,7 @@ export type Op = OpBase & (
   | { id: string; kind: 'transfer'; at: string; tries: number; body: { fromAccountId: string; toAccountId: string; amount: string; amountTo?: string; description?: string; date?: string }; fromCurrency: string; toCurrency: string }
   | { id: string; kind: 'category'; tmpCatId: string; at: string; tries: number; body: { name: string; type: 'income' | 'expense'; parentId: string | null } }
   | { id: string; kind: 'catdel'; catId: string; name: string; moveTo?: string; at: string; tries: number }
-  | { id: string; kind: 'catmove'; catId: string; at: string; tries: number; parentId?: string | null; name?: string }
+  | { id: string; kind: 'catmove'; catId: string; at: string; tries: number; parentId?: string | null; name?: string; archived?: boolean }
   | { id: string; kind: 'filedel'; txId: string; fileId: number; at: string; tries: number });
 /** A change TALKO did not take stays on the phone (Юрій, 09.12: the phone first, TALKO only the archive): it keeps counting
  *  in the app, is marked, and is offered to TALKO again later; it never blocks the changes after it. */
@@ -188,7 +188,7 @@ async function send(op: Op): Promise<string | undefined> {
       return String(r.id);
     }
     case 'catmove': {
-      const r = await api('PATCH', '/talko/categories/' + encodeURIComponent(realIdOf(op.catId)), { ...(op.parentId !== undefined ? { parentId: op.parentId ? realIdOf(op.parentId) : null } : {}), ...(op.name ? { name: op.name } : {}), autoConfirm: true, clientId: op.id });
+      const r = await api('PATCH', '/talko/categories/' + encodeURIComponent(realIdOf(op.catId)), { ...(op.parentId !== undefined ? { parentId: op.parentId ? realIdOf(op.parentId) : null } : {}), ...(op.name ? { name: op.name } : {}), ...(op.archived !== undefined ? { archived: op.archived } : {}), autoConfirm: true, clientId: op.id });
       if (r.status !== 'saved') throw new ApiError(422, 'Сервер не підтвердив перенесення');
       return;
     }
