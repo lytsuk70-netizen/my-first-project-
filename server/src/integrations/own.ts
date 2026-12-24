@@ -54,8 +54,10 @@ export async function accounts(userId: string) {
   const sums = new Map<string, number>();
   for (const a of rows) sums.set(a.currency, (sums.get(a.currency) ?? 0) + Math.round(Number(bal.get(a.id) ?? 0) * 10 ** dec(a.currency)));
   const totalsByCurrency = Object.fromEntries([...sums.entries()].map(([c, v]) => [c, money(v / 10 ** dec(c), c)]));
+  // the first day there is anything to show: the history's list of years and months goes back to it
+  const first = (await pool.query("SELECT to_char(min(op_date), 'YYYY-MM-DD') AS d FROM own_tx WHERE user_id = $1 AND deleted_at IS NULL AND NOT no_cash", [userId])).rows[0]?.d ?? null;
   return {
-    baseCurrency: base, totalsByCurrency,
+    firstDay: first, baseCurrency: base, totalsByCurrency,
     totalBase: [...sums.keys()].every((c) => c === base) ? (totalsByCurrency[base] ?? money(0, base)) : null,
     accounts: rows.map((a: any) => ({ id: a.id, name: a.name, type: a.type, currency: a.currency, balance: money(bal.get(a.id) ?? a.opening, a.currency), initialBalance: money(a.opening, a.currency) })),
   };
@@ -112,20 +114,20 @@ export async function projects(userId: string) {
   return rows;
 }
 
-export interface TxQuery { from?: string; to?: string; type?: 'income' | 'expense'; accountId?: string; categoryId?: string; projectId?: string; q?: string; max?: number; /** also the old BAS history rows that move no money (Drive copies) */ withHistory?: boolean }
+export interface TxQuery { from?: string; to?: string; type?: 'income' | 'expense'; accountId?: string; categoryId?: string; projectId?: string; q?: string; max?: number; /** also the old BAS history rows that move no money (Drive copies) */ withHistory?: boolean; /** leave out the history taken from «Деньги ОК» (source dengi-ok) */ noOld?: boolean }
 
 export async function transactions(userId: string, q: TxQuery) {
-  const max = Math.min(q.max ?? 1500, 5000);
+  const max = Math.min(q.max ?? 1500, 20000);
   const { rows } = await pool.query(`
     SELECT t.id, t.type, t.amount::text, t.currency, t.amount_base::text AS amount_base, t.account_id, t.category_id, c.name AS category_name, t.project_id,
       t.description, t.counterparty, to_char(t.op_date, 'YYYY-MM-DD') AS d, t.source
     FROM own_tx t JOIN own_accounts a ON a.user_id = t.user_id AND a.id = t.account_id AND NOT a.hidden
     LEFT JOIN own_categories c ON c.user_id = t.user_id AND c.id = t.category_id
-    WHERE t.user_id = $1 AND t.deleted_at IS NULL AND ($10::boolean OR NOT t.no_cash) AND ($2::date IS NULL OR t.op_date >= $2) AND ($3::date IS NULL OR t.op_date <= $3)
+    WHERE t.user_id = $1 AND t.deleted_at IS NULL AND ($10::boolean OR NOT t.no_cash) AND NOT ($11::boolean AND t.source = 'dengi-ok') AND ($2::date IS NULL OR t.op_date >= $2) AND ($3::date IS NULL OR t.op_date <= $3)
       AND ($4::text IS NULL OR t.type = $4) AND ($5::text IS NULL OR t.account_id = $5) AND ($6::text IS NULL OR t.category_id IN (WITH RECURSIVE k(id) AS (SELECT $6::text UNION SELECT c2.id FROM own_categories c2 JOIN k ON c2.parent_id = k.id WHERE c2.user_id = $1) SELECT id FROM k)) AND ($7::text IS NULL OR t.project_id = $7)
       AND ($8::text IS NULL OR t.description ILIKE '%' || $8 || '%' OR t.counterparty ILIKE '%' || $8 || '%' OR c.name ILIKE '%' || $8 || '%')
     ORDER BY t.op_date DESC, t.created_at DESC, t.id DESC LIMIT $9`,
-  [userId, q.from ?? null, q.to ?? null, q.type ?? null, q.accountId ?? null, q.categoryId ?? null, q.projectId ?? null, q.q || null, max + 1, !!q.withHistory]);
+  [userId, q.from ?? null, q.to ?? null, q.type ?? null, q.accountId ?? null, q.categoryId ?? null, q.projectId ?? null, q.q || null, max + 1, !!q.withHistory, !!q.noOld]);
   const complete = rows.length <= max;
   return {
     complete,
@@ -238,11 +240,12 @@ export async function editTransfer(userId: string, id: string, input: { date?: s
   return { ok: true, id };
 }
 
-export async function listTransfers(userId: string): Promise<Json[]> {
+export async function listTransfers(userId: string, q: { from?: string; to?: string; noOld?: boolean } = {}): Promise<Json[]> {
   const { rows } = await pool.query(`SELECT r.id, r.from_account_id, r.to_account_id, r.amount::text, r.amount_to::text, r.description, to_char(r.op_date, 'YYYY-MM-DD') AS d,
       fa.currency AS cur, ta.currency AS cur_to
     FROM own_transfers r JOIN own_accounts fa ON fa.user_id = r.user_id AND fa.id = r.from_account_id JOIN own_accounts ta ON ta.user_id = r.user_id AND ta.id = r.to_account_id
-    WHERE r.user_id = $1 AND r.deleted_at IS NULL ORDER BY r.op_date DESC, r.created_at DESC`, [userId]);
+    WHERE r.user_id = $1 AND r.deleted_at IS NULL AND ($2::date IS NULL OR r.op_date >= $2) AND ($3::date IS NULL OR r.op_date <= $3)
+      AND NOT ($4::boolean AND r.id LIKE 'dt\\_%') ORDER BY r.op_date DESC, r.created_at DESC`, [userId, q.from ?? null, q.to ?? null, !!q.noOld]);
   // noon Kyiv time: the day stays the same whatever time zone reads it
   return rows.map((r: any) => ({ id: r.id, fromAccountId: r.from_account_id, toAccountId: r.to_account_id, amount: Number(r.amount), amountTo: r.amount_to === null ? Number(r.amount) : Number(r.amount_to),
     currency: r.cur, currencyTo: r.cur_to, description: r.description, date: r.d + 'T10:00:00Z' }));

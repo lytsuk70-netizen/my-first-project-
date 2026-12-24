@@ -22,6 +22,7 @@ import { deleteIntegration } from './integrations/store.js';
 import * as MCP from './integrations/mcp.js';
 import * as BK from './backup.js';
 import * as OR from './integrations/ownRestore.js';
+import * as OLDH from './integrations/oldHistory.js';
 import * as TK from './integrations/talko.js';
 import * as TQ from './integrations/transferQueue.js';
 import * as OWNX from './integrations/own.js';
@@ -469,8 +470,8 @@ export function createApp() {
   api.get('/talko/projects', h(async (req, res) => res.json(await TK.projects(uid(req)).catch(() => []))));
   api.get('/talko/transactions', h(async (req, res) => {
     const q = z.object({ from: isoDate.optional(), to: isoDate.optional(), type: z.enum(['income', 'expense']).optional(), accountId: text(200).optional(),
-      categoryId: text(200).optional(), projectId: text(200).optional(), q: text(100).optional(), max: z.coerce.number().int().min(1).max(5000).optional() }).parse(req.query);
-    const r: any = await TK.transactions(uid(req), q);
+      categoryId: text(200).optional(), projectId: text(200).optional(), q: text(100).optional(), max: z.coerce.number().int().min(1).max(20000).optional(), noOld: z.literal('1').optional() }).parse(req.query);
+    const r: any = await TK.transactions(uid(req), { ...q, noOld: !!q.noOld });
     // time the app recorded the entry (TALKO keeps only the day); a time written in the comment wins — it is the bank's time
     if (r.items.length) {
       const { rows } = await pool.query("SELECT talko_id, to_char(at AT TIME ZONE 'Europe/Kyiv', 'HH24:MI') AS t FROM talko_tx_time WHERE user_id = $1 AND talko_id = ANY($2)",
@@ -635,14 +636,17 @@ export function createApp() {
   }));
   // transfers: TALKO's own (any made there) + those queued/made in the app; edit / delete like «Деньги ОК» → Переводи → Редагування
   const kyivDate = (iso: string) => new Date(iso).toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' });
-  async function allTransfers(userId: string) {
+  const trOut = (t: any) => ({ id: 't:' + t.id, talkoId: String(t.id), fromAccountId: String(t.fromAccountId), toAccountId: String(t.toAccountId),
+    amount: String(t.amount), amountTo: t.amountTo !== undefined && t.currencyTo !== t.currency ? String(t.amountTo) : null, description: String(t.description ?? ''), date: kyivDate(t.date) });
+  /** The last 60 days, or one whole year (the archive's older years). */
+  async function allTransfers(userId: string, year?: string) {
+    if (year) return (await TK.listTransfers(userId, { from: `${year}-01-01`, to: `${year}-12-31` })).map(trOut);
     const [{ rows: log }, tk] = await Promise.all([
       pool.query("SELECT id::int AS id, talko_id, pending_archive, from_account_id, to_account_id, amount::text, amount_to::text, description, to_char(op_date, 'YYYY-MM-DD') AS date FROM talko_transfer_log WHERE user_id = $1 AND op_date >= CURRENT_DATE - 60 ORDER BY op_date DESC, id DESC LIMIT 200", [userId]),
-      TK.listTransfers(userId).catch(() => [] as any[]),
+      TK.listTransfers(userId, { from: new Date(Date.now() - 61 * 86400_000).toISOString().slice(0, 10), noOld: true }).catch(() => [] as any[]),
     ]);
     const since = kyivDate(new Date(Date.now() - 60 * 86400_000).toISOString());
-    const out = tk.filter((t: any) => kyivDate(t.date) >= since).map((t: any) => ({ id: 't:' + t.id, talkoId: String(t.id), fromAccountId: String(t.fromAccountId), toAccountId: String(t.toAccountId),
-      amount: String(t.amount), amountTo: t.amountTo !== undefined && t.currencyTo !== t.currency ? String(t.amountTo) : null, description: String(t.description ?? ''), date: kyivDate(t.date) }));
+    const out = tk.filter((t: any) => kyivDate(t.date) >= since).map(trOut);
     const used = new Set<string>();
     for (const r of log) {
       // the same transfer already in TALKO's list → TALKO's row wins
@@ -687,13 +691,21 @@ export function createApp() {
     await pool.query('DELETE FROM talko_transfer_log WHERE talko_id = $1 AND user_id = $2', [talkoId, uid(req)]);
     res.json({ ok: true, talko: true });
   }));
-  api.get('/talko/transfers', h(async (req, res) => res.json(await allTransfers(uid(req)))));
+  api.get('/talko/transfers', h(async (req, res) => {
+    const { year } = z.object({ year: z.string().regex(/^\d{4}$/).optional() }).parse(req.query);
+    res.json(await allTransfers(uid(req), year));
+  }));
   // the app's own books instead of TALKO (Юрій, 13.12): status, a trial copy with the balance check, the switch
   api.get('/own/status', h(async (req, res) => res.json(await OI.ownStatus(uid(req)))));
   api.post('/own/import', h(async (req, res) => res.json(await OI.importFromTalko(uid(req)))));
   api.post('/own/switch', h(async (req, res) => res.json(await OI.switchToOwn(uid(req)))));
   // 20.12: a new empty database is filled from the Google Drive copy (page /restore); refused when the books are not empty
   api.post('/own/restore', h(async (req, res) => res.json(await OR.restoreFromCopy(uid(req), req.body))));
+  // the history of «Деньги ОК» (Юрій, 23.12): a trial run with real figures first, then «Так, перенести»; can be taken out again
+  api.get('/own/old-history', h(async (req, res) => res.json(await OLDH.oldStatus(uid(req)))));
+  api.post('/own/old-history/check', h(async (req, res) => res.json(await OLDH.importOld(uid(req), req.body, false))));
+  api.post('/own/old-history', h(async (req, res) => { const r = await OLDH.importOld(uid(req), req.body, true); await BK.markDirty(uid(req)); res.json(r); }));
+  api.delete('/own/old-history', h(async (req, res) => { const r = await OLDH.removeOld(uid(req)); await BK.markDirty(uid(req)); res.json(r); }));
   // TALKO accounts ФОП / ПВ / Баня fed from the app (Юрій, 14.12): list first, «Так» in the app, then background sync
   api.get('/talko-mirror', h(async (req, res) => res.json({ ...(await MIR.state(uid(req))), plan: await MIR.plan(uid(req)) })));
   api.post('/talko-mirror/enable', h(async (req, res) => res.json(await MIR.enable(uid(req)))));

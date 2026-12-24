@@ -6,6 +6,7 @@
 import { withTx, pool } from '../db.js';
 import { IntegrationError } from './http.js';
 import * as OWN from './own.js';
+import { unpackOld } from './oldHistory.js';
 
 type Json = Record<string, any>;
 
@@ -68,6 +69,8 @@ export async function restoreFromCopy(userId: string, b: Json) {
           String(r.date).slice(0, 10), new Date(base - m * 1000)]);
       m++;
     }
+    // the history taken from «Деньги ОК» travels as one packed block
+    if (b.oldHistory?.gzip) { const o = await unpackOld(c, userId, b.oldHistory.gzip); n += o.operations; m += o.transfers; }
     // what the bot and the screens lean on
     for (const r of b.payeeRules ?? []) await c.query('INSERT INTO payee_rules (user_id, key, type, category_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [userId, r.key, r.type, r.category_id]);
     for (const r of b.times ?? []) await c.query('INSERT INTO talko_tx_time (user_id, talko_id, at) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [userId, r.talko_id, r.at]);

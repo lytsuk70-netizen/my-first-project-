@@ -31,7 +31,7 @@ export async function refresh(force = false): Promise<boolean> {
   if (!force && Date.now() - u.at < REFRESH_MS) return false;
   const from = new Date(Date.now() - DAYS * 86400000);
   const [tx, tr] = await Promise.all([
-    get('/talko/transactions' + qs({ from: iso(from), to: iso(new Date()), max: 5000 })),
+    get('/talko/transactions' + qs({ from: iso(from), to: iso(new Date()), max: 5000, noOld: '1' })), // the history of «Деньги ОК» does not reorder the icons
     get('/talko/transfers').catch(() => []),
   ]);
   const a: Counts = {}; const c: Counts = {};
