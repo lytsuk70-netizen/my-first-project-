@@ -97,3 +97,14 @@ test('a missing category or a broken file changes nothing', async () => {
   await assert.rejects(OLD.importOld(U, g, true), /пошкоджений/);
   assert.deepEqual(await OLD.oldStatus(U), { operations: 0, transfers: 0 });
 });
+
+test('the one-time door opens only for the pinned file and only until 26.12', async () => {
+  const { isTheFile } = await import('../src/integrations/oldOnce.ts');
+  const { createHash } = await import('node:crypto');
+  const sha = createHash('sha256').update(JSON.stringify(file())).digest('hex'); const open = Date.parse('2026-12-24T09:00:00Z');
+  assert.equal(isTheFile(file(), sha, open), true);
+  assert.equal(isTheFile(file(), undefined, open), false);
+  assert.equal(isTheFile({ ...file(), version: 2 }, sha, open), false);
+  assert.equal(isTheFile(undefined, sha, open), false);
+  assert.equal(isTheFile(file(), sha, Date.parse('2026-12-26T00:00:01Z')), false);
+});
