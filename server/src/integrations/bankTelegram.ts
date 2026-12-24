@@ -327,6 +327,12 @@ async function askWithButtons(userId: string, token: string, chat: string, id: n
   const cats = (await TK.categories(userId).catch(() => [] as any[])).filter((c: any) => c.type === type);
   const text = resultLine({ status: 'pending', type, amount: row.amount, merchant: row.merchant, raw: row.raw }) + '\nНатисніть статтю нижче або напишіть її назву.';
   let sent: any = null;
+  if (type === 'income') {
+    const what = row.merchant || String(row.raw ?? '').replace(/\s+/g, ' ').trim().slice(0, 140);
+    sent = await botCall(token, 'sendMessage', { chat_id: chat, text: `💰 Надійшло ${money0(row.amount)}${what ? ` — ${what}` : ''}.\nЦе переказ між вашими рахунками чи дохід?`,
+      reply_markup: { inline_keyboard: [[{ text: '🔁 Переказ між моїми', callback_data: `x:${id}` }], [{ text: '💰 Дохід — обрати статтю', callback_data: `d:${id}` }]] } }).catch((e: any) => { console.error('[bank] ask income', e?.message ?? e); return null; });
+    if (sent) { await pool.query('UPDATE bank_inbox SET asked_msg = $2 WHERE id = $1', [id, sent.message_id]); return; }
+  }
   try { sent = await botCall(token, 'sendMessage', { chat_id: chat, text, reply_markup: await catKeyboard(userId, id, cats) }); }
   catch (e: any) {
     console.error('[bank] ask keyboard', id, e?.message ?? e);
@@ -466,7 +472,8 @@ async function processItem(userId: string, id: number, text: string, at: Date, p
   const ownIban = !!ci && (await pool.query('SELECT 1 FROM own_ibans WHERE user_id = $1 AND iban = $2', [userId, sha256(ci)])).rows.length > 0;
   const ownMoney = ownIban || ME.test(merchant0) || ME.test(text);
   // no payee (Кредобанк SMS): no category rule — an empty key matched an old rule and 101 ₴ Кредо → Приват became «Комунальні» (21.12)
-  if (type && !ownMoney && merchant0 && keyOf(merchant0) && !ASK_ALWAYS.test(merchant)) {
+  // 24.12 Юрій: money coming IN is always asked — «переказ між рахунками чи дохід?» (no payee rule saves it by itself)
+  if (type === 'expense' && !ownMoney && merchant0 && keyOf(merchant0) && !ASK_ALWAYS.test(merchant)) {
     const rule = await pool.query('SELECT category_id FROM payee_rules WHERE user_id = $1 AND key = ANY($2) AND type = $3 ORDER BY key = $4 DESC LIMIT 1', [userId, [keyOf(merchant), keyOf(merchant0)], type, keyOf(merchant)]);
     categoryId = rule.rows[0]?.category_id ?? null;
     if (!categoryId) { const c = categoryByPayee(merchant0, cats, type); if (c) categoryId = String(c.id); }
@@ -829,7 +836,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
     if (!b.chat_id || chat !== String(b.chat_id)) return;
     const [kind, id, cat, folderArg] = String(q.data ?? '').split(':');
     // folder buttons only change the keyboard of the same message
-    if (kind === 'f' || kind === 'b' || kind === 's' || kind === 'x' || kind === 'm' || kind === 'p' || kind === 'w' || kind === 'noop') {
+    if (kind === 'f' || kind === 'b' || kind === 's' || kind === 'x' || kind === 'm' || kind === 'p' || kind === 'w' || kind === 'd' || kind === 'noop') {
       await botCall(token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
       if (kind === 'noop') return;
       const type = cat === 'i' ? 'income' : 'expense';
@@ -865,6 +872,15 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
           const accs = (await TK.accounts(userId)).accounts as any[]; const nm = (x: string) => accs.find((a: any) => String(a.id) === x)?.name ?? '?';
           await botCall(token, 'sendMessage', { chat_id: chat, text: `🔁 Переказ ${nm(from)} → ${nm(to)} ${money0(w.amount)} записано. Коли прийде сповіщення з іншого банку, другий раз не запишу.` });
         } catch (e: any) { await botCall(token, 'sendMessage', { chat_id: chat, text: '⚠️ Переказ не записано: ' + (e?.message ?? e) }); }
+        return;
+      }
+      if (kind === 'd') {
+        // income after all: the category buttons on the same message
+        const row = (await pool.query("SELECT amount, merchant, raw FROM bank_inbox WHERE id = $1 AND user_id = $2 AND status = 'pending'", [Number(id), userId])).rows[0];
+        if (!row) return;
+        const cats = (await TK.categories(userId).catch(() => [])).filter((c: any) => c.type === 'income');
+        await botCall(token, 'editMessageText', { chat_id: chat, message_id: q.message.message_id,
+          text: resultLine({ status: 'pending', type: 'income', amount: row.amount, merchant: row.merchant, raw: row.raw }), reply_markup: await catKeyboard(userId, Number(id), cats) }).catch(() => {});
         return;
       }
       if (kind === 'w') {
@@ -1295,7 +1311,7 @@ function categoryByPayee(merchant: string, cats: any[], type: string) {
 }
 /** Waiting payments whose payee names a category: recorded there at once (for ones asked before the rule existed). */
 async function autoByName(userId: string): Promise<string[]> {
-  const { rows } = await pool.query(`SELECT id, type, merchant, amount FROM bank_inbox WHERE user_id = $1 AND status = 'pending' AND type IS NOT NULL
+  const { rows } = await pool.query(`SELECT id, type, merchant, amount FROM bank_inbox WHERE user_id = $1 AND status = 'pending' AND type = 'expense'
     AND coalesce(merchant, '') <> '' AND created_at > now() - interval '3 days'`, [userId]);
   if (!rows.length) return [];
   const cats = await TK.categories(userId); const out: string[] = [];
