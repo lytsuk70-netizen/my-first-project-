@@ -335,6 +335,24 @@ async function askWithButtons(userId: string, token: string, chat: string, id: n
   }
   await pool.query('UPDATE bank_inbox SET asked_msg = $2 WHERE id = $1', [id, sent?.message_id ?? -1]);
 }
+/** Юрій's other accounts in the same currency (the bank's own account left out), in a fixed order: banks first, then by name. */
+async function peerAccounts(userId: string, w: any) {
+  const accs = ((await TK.accounts(userId)).accounts as any[]).filter((a: any) => String(a.id) !== String(w.account_id) && (a.currency ?? 'UAH') === (w.currency || 'UAH'));
+  const bank = (a: any) => /^(приват|моно|кредо)$/i.test(String(a.name).trim()) ? 0 : 1;
+  return accs.sort((a: any, b: any) => bank(a) - bank(b) || String(a.name).localeCompare(String(b.name), 'uk')).slice(0, 30);
+}
+/** «🔁 Переказ між моїми»: from which account the money came (or to which it went) — one tap writes the transfer. */
+async function askTransferPeer(userId: string, token: string, chat: string, id: number) {
+  const w = (await pool.query('SELECT * FROM bank_inbox WHERE id = $1 AND user_id = $2', [id, userId])).rows[0];
+  if (!w) return;
+  const peers = await peerAccounts(userId, w);
+  const accs = (await TK.accounts(userId)).accounts as any[];
+  const here = accs.find((a: any) => String(a.id) === String(w.account_id))?.name ?? 'рахунок';
+  const text = w.type === 'expense' ? `🔁 Переказ ${money0(w.amount)} з ${here}. На який рахунок?` : `🔁 Переказ ${money0(w.amount)} на ${here}. З якого рахунку?`;
+  const btns = peers.map((a: any, i: number) => ({ text: a.name, callback_data: `p:${id}:${i}` }));
+  await pool.query('UPDATE bank_inbox SET peer_asked = true WHERE id = $1', [id]);
+  await botCall(token, 'sendMessage', { chat_id: chat, text, reply_markup: { inline_keyboard: [...chunk(btns, 3), [{ text: '⏳ Дочекатися іншого банку', callback_data: `w:${id}` }]] } });
+}
 /** Payments still waiting whose question went out without buttons (or never): asked again once, with the buttons. */
 async function reaskPending(userId: string) {
   const { rows } = await pool.query('SELECT token_enc, chat_id FROM bank_bots WHERE user_id = $1', [userId]);
@@ -343,6 +361,10 @@ async function reaskPending(userId: string) {
   const { rows: w } = await pool.query(`SELECT id FROM bank_inbox WHERE user_id = $1 AND status = 'pending' AND asked_msg IS NULL
     AND created_at > now() - interval '3 days' ORDER BY occurred_at LIMIT 10`, [userId]);
   for (const x of w) await askWithButtons(userId, token, rows[0].chat_id, x.id).catch((e) => console.error('[bank] reask', e?.message ?? e));
+  // own money waiting for the other bank (24.12 «Поповнення своєї картки» 20 000 ₴): offer the accounts once
+  const { rows: own } = await pool.query(`SELECT id FROM bank_inbox WHERE user_id = $1 AND status IN ('wait','ignored') AND NOT peer_asked
+    AND type IS NOT NULL AND account_id IS NOT NULL AND created_at > now() - interval '2 days' ORDER BY occurred_at LIMIT 5`, [userId]);
+  for (const x of own) await askTransferPeer(userId, token, rows[0].chat_id, x.id).catch((e) => console.error('[bank] peer ask', e?.message ?? e));
 }
 function resultLine(r: any) {
   if (r.status === 'saved') return `✅ ${money0(r.amount)} — ${r.categoryName ?? ''}${r.merchant ? ` (${r.merchant})` : ''}`;
@@ -702,9 +724,25 @@ export async function tidyInbox(userId: string) {
   const m = await pairTransfers(userId).catch((e) => { console.error('[bank] tidy', e?.message ?? e); return new Map<number, string>(); });
   const lines = [...new Set(m.values())].filter(Boolean);
   lines.push(...await autoByName(userId).catch((e) => { console.error('[bank] autoByName', e?.message ?? e); return [] as string[]; }));
+  lines.push(...await settle2412(userId).catch((e) => { console.error('[bank] settle2412', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2112(userId).catch((e) => { console.error('[bank] settle2112', e?.message ?? e); return [] as string[]; }));
   if (lines.length) await notifyOwners(lines.join('\n'));
   await reaskPending(userId).catch((e) => console.error('[bank] reask', e?.message ?? e));
+}
+/** 24.12 Юрій: «Поповнення своєї картки» +20 000 ₴ on Приват = transfer from «Мої гроші» to Приват (one «Переказ», no income). */
+async function settle2412(userId: string): Promise<string[]> {
+  const { rows } = await pool.query(`SELECT * FROM bank_inbox WHERE user_id = $1 AND type = 'income' AND status IN ('pending','ignored','wait')
+    AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = '2026-12-24'`, [userId]);
+  const x = rows.find((r: any) => Math.round(num(r.amount)) === 20000); if (!x) return [];
+  const accs = (await TK.accounts(userId)).accounts as any[];
+  const mine = accs.find((a: any) => /^мої\s+гроші$/i.test(String(a.name).trim()) && (a.currency ?? 'UAH') === 'UAH');
+  const to = accs.find((a: any) => String(a.id) === String(x.account_id));
+  if (!mine || !to || String(mine.id) === String(to.id)) return [`⚠️ 20 000 ₴: не знайшов рахунок «Мої гроші» або Приват`];
+  const { rows: dup } = await pool.query(`SELECT 1 FROM own_transfers WHERE user_id = $1 AND deleted_at IS NULL AND from_account_id = $2 AND to_account_id = $3
+    AND amount = 20000 AND op_date BETWEEN '2026-12-23' AND '2026-12-25'`, [userId, String(mine.id), String(to.id)]);
+  if (!dup.length) await OWN.transfer(userId, { fromAccountId: String(mine.id), toAccountId: String(to.id), amount: '20000', date: '2026-12-24', description: '' }, 'ok');
+  await pool.query("UPDATE bank_inbox SET status = 'transfer', peer_asked = true WHERE id = $1", [x.id]);
+  return [dup.length ? `🔁 Переказ ${mine.name} → ${to.name} 20 000 ₴ уже був записаний — дубля немає` : `🔁 Переказ ${mine.name} → ${to.name} 20 000 ₴ записано (не дохід)`];
 }
 /** 21.12 Юрій (said twice, «Це повідомлення вже тобі казав», «забери його видали»): the two payments still asked about —
  *  Никита Сыночек 5 000 ₴ (Моно) → «Нікіта»; Приват +1 ₴ «Безготівкове зарахування» 09:15 → off the list (not an income;
@@ -791,7 +829,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
     if (!b.chat_id || chat !== String(b.chat_id)) return;
     const [kind, id, cat, folderArg] = String(q.data ?? '').split(':');
     // folder buttons only change the keyboard of the same message
-    if (kind === 'f' || kind === 'b' || kind === 's' || kind === 'x' || kind === 'm' || kind === 'noop') {
+    if (kind === 'f' || kind === 'b' || kind === 's' || kind === 'x' || kind === 'm' || kind === 'p' || kind === 'w' || kind === 'noop') {
       await botCall(token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
       if (kind === 'noop') return;
       const type = cat === 'i' ? 'income' : 'expense';
@@ -809,8 +847,30 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
         await pool.query("UPDATE bank_inbox SET status = 'ignored' WHERE id = $1 AND user_id = $2 AND status = 'pending'", [Number(id), userId]);
         await botCall(token, 'editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
         const paired = await pairTransfers(userId).catch(() => new Map<number, string>());
-        await botCall(token, 'sendMessage', { chat_id: chat, text: paired.get(Number(id))
-          || '🔁 Це переказ між вашими рахунками — як витрату чи дохід не записую. Щойно прийде друга частина з іншого банку, запишу переказ сам.' });
+        if (paired.get(Number(id))) { await botCall(token, 'sendMessage', { chat_id: chat, text: paired.get(Number(id))! }); return; }
+        // 24.12 Юрій: the bot offers the accounts — from which one (money in) or to which one (money out)
+        await askTransferPeer(userId, token, chat, Number(id));
+        return;
+      }
+      if (kind === 'p') {
+        const w = (await pool.query("SELECT * FROM bank_inbox WHERE id = $1 AND user_id = $2 AND status IN ('ignored','pending','wait')", [Number(id), userId])).rows[0];
+        const peer = w ? (await peerAccounts(userId, w))[Number(cat)] : undefined;
+        await botCall(token, 'editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        if (!w || !peer) { await botCall(token, 'sendMessage', { chat_id: chat, text: 'Цей платіж уже оброблено.' }); return; }
+        const from = w.type === 'expense' ? w.account_id : String(peer.id); const to = w.type === 'expense' ? String(peer.id) : w.account_id;
+        try {
+          await OWN.transfer(userId, { fromAccountId: from, toAccountId: to, amount: String(num(w.amount)), date: kyivDay(new Date(w.occurred_at)), description: '' }, 'ok');
+          await pool.query("UPDATE bank_inbox SET status = 'transfer', error = NULL WHERE id = $1", [w.id]);
+          if (w.counter_iban) await pool.query('INSERT INTO own_ibans (user_id, iban, account_id) VALUES ($1,$2,$3) ON CONFLICT (user_id, iban) DO UPDATE SET account_id = $3', [userId, sha256(w.counter_iban), String(peer.id)]).catch(() => {});
+          const accs = (await TK.accounts(userId)).accounts as any[]; const nm = (x: string) => accs.find((a: any) => String(a.id) === x)?.name ?? '?';
+          await botCall(token, 'sendMessage', { chat_id: chat, text: `🔁 Переказ ${nm(from)} → ${nm(to)} ${money0(w.amount)} записано. Коли прийде сповіщення з іншого банку, другий раз не запишу.` });
+        } catch (e: any) { await botCall(token, 'sendMessage', { chat_id: chat, text: '⚠️ Переказ не записано: ' + (e?.message ?? e) }); }
+        return;
+      }
+      if (kind === 'w') {
+        await pool.query("UPDATE bank_inbox SET status = 'wait' WHERE id = $1 AND user_id = $2 AND status IN ('ignored','pending')", [Number(id), userId]);
+        await botCall(token, 'editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+        await botCall(token, 'sendMessage', { chat_id: chat, text: '⏳ Чекаю сповіщення з іншого банку — тоді запишу переказ сам.' });
         return;
       }
       if (kind === 'm') {
