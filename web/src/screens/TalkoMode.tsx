@@ -22,15 +22,15 @@ import { interpretLearned, learnedWords } from '../../../server/src/engine/voice
 import * as VM from '../voiceMemory';
 import type { Draft } from '../../../server/src/engine/parser';
 
-interface TAccount { id: string; name: string; type: string; currency: string; balance: string }
-interface TCategory { id: string; name: string; type: 'income' | 'expense'; parentId: string | null }
+interface TAccount { id: string; name: string; type: string; currency: string; balance: string; archived?: boolean }
+interface TCategory { id: string; name: string; type: 'income' | 'expense'; parentId: string | null; archived?: boolean }
 interface TTx { id: string; type: 'income' | 'expense'; amount: string; currency: string; accountId: string; categoryId?: string | null; categoryName: string | null; projectId?: string | null; comment: string; counterparty: string; occurredAt: string; localDate: string; time?: string | null; files?: number }
 type Tab = 'expense' | 'income' | 'accounts' | 'feed' | 'menu';
 
 interface Ctx {
   /** the earliest operation in the books: how far back the history's years go */
   firstDay?: string | null;
-  accounts: TAccount[]; totals: Record<string, string>; totalBase: string | null; baseCurrency: string;
+  accounts: TAccount[]; /** the archived ones too: names in the history, filters */ allAccounts: TAccount[]; totals: Record<string, string>; totalBase: string | null; baseCurrency: string;
   categories: TCategory[]; projects: Array<{ id: string; name: string }>;
   version: number; changed: () => Promise<void>; changedAll: () => Promise<void>; error: string | null;
   outbox: Op[]; syncErr: string | null; enqueue: (op: Op) => void;
@@ -77,11 +77,11 @@ function applyCatOps(cats: TCategory[], ops: Op[]): TCategory[] {
     if (op.kind === 'category' && !out.some((c) => c.id === op.tmpCatId || c.id === SY.realIdOf(op.tmpCatId)))
       out = [...out, { id: op.tmpCatId, name: op.body.name, type: op.body.type, parentId: op.body.parentId }];
     if (op.kind === 'catdel') out = out.filter((c) => c.id !== op.catId && c.id !== SY.realIdOf(op.catId));
-    if (op.kind === 'catmove') out = out.map((c) => (c.id === op.catId || c.id === SY.realIdOf(op.catId) ? { ...c, ...(op.parentId !== undefined ? { parentId: op.parentId } : {}), ...(op.name ? { name: op.name } : {}) } : c));
+    if (op.kind === 'catmove') out = out.map((c) => (c.id === op.catId || c.id === SY.realIdOf(op.catId) ? { ...c, ...(op.parentId !== undefined ? { parentId: op.parentId } : {}), ...(op.name ? { name: op.name } : {}), ...(op.archived !== undefined ? { archived: op.archived } : {}) } : c));
   }
   return out;
 }
-type BaseData = Omit<Ctx, 'version' | 'changed' | 'changedAll' | 'toast' | 'error' | 'outbox' | 'syncErr' | 'enqueue' | 'bankLocal' | 'bankOver'>;
+type BaseData = Omit<Ctx, 'allAccounts' | 'version' | 'changed' | 'changedAll' | 'toast' | 'error' | 'outbox' | 'syncErr' | 'enqueue' | 'bankLocal' | 'bankOver'>;
 const EMPTY: BaseData = { accounts: [], totals: {}, totalBase: null, baseCurrency: 'UAH', categories: [], projects: [] };
 /** State that survives a reload (pull to refresh keeps the user on the same page); forgotten when the app is closed. */
 function useSticky<T>(key: string, init: T): [T, (v: T | ((p: T) => T)) => void] {
@@ -149,7 +149,7 @@ export function TalkoShell() {
       // put the real id in place of the temporary one so nothing jumps
       setData((d) => ({ ...d, categories: d.categories.some((c) => c.id === e.realId) ? d.categories : [...d.categories, { id: e.realId!, name: (e.op as any).body.name, type: (e.op as any).body.type, parentId: (e.op as any).body.parentId ? SY.realIdOf((e.op as any).body.parentId) : null }] }));
     }
-    if (e.type === 'done' && e.op.kind === 'catmove') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.map((c) => (c.id === SY.realIdOf(o.catId) ? { ...c, ...(o.parentId !== undefined ? { parentId: o.parentId ? SY.realIdOf(o.parentId) : null } : {}), ...(o.name ? { name: o.name } : {}) } : c)) })); }
+    if (e.type === 'done' && e.op.kind === 'catmove') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.map((c) => (c.id === SY.realIdOf(o.catId) ? { ...c, ...(o.parentId !== undefined ? { parentId: o.parentId ? SY.realIdOf(o.parentId) : null } : {}), ...(o.name ? { name: o.name } : {}), ...(o.archived !== undefined ? { archived: o.archived } : {}) } : c)) })); }
     if (e.type === 'done' && e.op.kind === 'catdel') { const o = e.op; setData((d) => ({ ...d, categories: d.categories.filter((c) => c.id !== SY.realIdOf(o.catId)) })); }
     if (e.type === 'failed') toast('Не вдалося зберегти: ' + e.message + ' — запис є на телефоні, повторю пізніше', true);
     if (e.type !== 'change' && !SY.busy()) {
@@ -186,8 +186,9 @@ export function TalkoShell() {
     return () => { delete (window as any).__gokRefresh; };
   }); // eslint-disable-line react-hooks/exhaustive-deps
   const pendingDeltas = [...outbox.flatMap(opDeltas), ...bankLocal.map((x): [string, number] => [x.accountId, (x.type === 'expense' ? -1 : 1) * Number(x.amount)])];
+  const allAccounts = byOrder(applyDeltas(data.accounts, pendingDeltas), order.a);
   const ctx: Ctx = {
-    ...data, accounts: byOrder(applyDeltas(data.accounts, pendingDeltas), order.a), categories: byOrder(applyCatOps(data.categories, outbox), order.c), version, error, outbox, syncErr,
+    ...data, accounts: allAccounts.filter((a) => !a.archived), allAccounts, categories: byOrder(applyCatOps(data.categories, outbox), order.c), version, error, outbox, syncErr,
     enqueue: (op) => { countUse(op); SY.enqueue(op); },
     // after a write only balances and lists change; categories/projects are reloaded only when they were edited
     changed: async () => { setVersion((v) => v + 1); await loadAccounts(); },
@@ -333,7 +334,8 @@ function CatEmoji({ name, type, folder, size = '1em', color }: { name: string; t
 /** Categories kept in TALKO but not shown as buttons (not in Юрій's list). */
 const HIDDEN_CATS = new Set(['відрядження']);
 // 19.12 Юрій «Забери»: TALKO's built-in business categories (ids exp_…/inc_…: OPEX, COGS, Маркетинг…) are not shown in the app (kept in data)
-const shownCat = (c: { id?: string; name: string }) => !HIDDEN_CATS.has(c.name.toLowerCase().trim()) && !/^(exp|inc)_/.test(c.id ?? '');
+// 24.12 Юрій: archived categories are not offered when entering; the history and reports of their years still show them
+const shownCat = (c: { id?: string; name: string; archived?: boolean }) => !c.archived && !HIDDEN_CATS.has(c.name.toLowerCase().trim()) && !/^(exp|inc)_/.test(c.id ?? '');
 
 /** Categories shown as big buttons: the personal ones and construction objects; the rest sit behind «Всі статті». */
 function mainCategories(cats: TCategory[], type: 'income' | 'expense') {
@@ -833,7 +835,7 @@ function cleanComment(c: string | null | undefined, cat?: string | null, acc?: s
 
 function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelete, onYesterday, onDate, pending }: { items: TTx[]; compact?: boolean; dayHeads?: boolean; pending?: Set<string>; selected?: string | null; onSelect?: (id: string) => void; actions?: (i: TTx) => React.ReactNode; onDelete?: (i: TTx) => Promise<void>; onYesterday?: (i: TTx) => void; onDate?: (i: TTx) => void }) {
   const { t, lang } = useT();
-  const { accounts } = useTalko();
+  const { allAccounts } = useTalko();
   // Swipe like iPhone: the row follows the finger. Left — a red «Видалити» shows behind it; let go past ~80px and it
   // stays open (tap it to delete); drag on past half the width and the entry is deleted at once.
   // Right — «Вчора» and «Дата».
@@ -923,8 +925,8 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
                   onClick={() => { if (Date.now() < noClickUntil.current) return; if (swiped || swipedR) { close(); return; } onSelect?.(i.id); }}>
                 <span className="ic"><CatEmoji name={i.categoryName ?? ''} size={34} /></span>
                 <div className="main m-2l"><div className="m-l1"><div className="t1">{i.categoryName || i.comment}</div>
-                <div className={'amt num ' + (i.type === 'expense' ? 'c-expense' : 'c-income')}><span className="amt-acc">{accounts.find((a) => a.id === i.accountId)?.name}</span>{money(i.amount, i.currency)}</div></div>
-                <div className="m-l2">{(() => { const c = cleanComment(i.comment, i.categoryName, accounts.find((a) => a.id === i.accountId)?.name); return c && i.categoryName ? <div className="t3">{c}</div> : <div className="t3" />; })()}<div className="amt"><small>{pending?.has(i.id) && <span className="m-pend" title="Ще не в TALKO">⟳ </span>}{((i.files ?? 0) > 0 || FQ.pendingFor(i.id).length > 0) && <span title="Є фото або документ">📎 </span>}{i.time ?? ''}</small></div></div></div>
+                <div className={'amt num ' + (i.type === 'expense' ? 'c-expense' : 'c-income')}><span className="amt-acc">{allAccounts.find((a) => a.id === i.accountId)?.name}</span>{money(i.amount, i.currency)}</div></div>
+                <div className="m-l2">{(() => { const c = cleanComment(i.comment, i.categoryName, allAccounts.find((a) => a.id === i.accountId)?.name); return c && i.categoryName ? <div className="t3">{c}</div> : <div className="t3" />; })()}<div className="amt"><small>{pending?.has(i.id) && <span className="m-pend" title="Ще не в TALKO">⟳ </span>}{((i.files ?? 0) > 0 || FQ.pendingFor(i.id).length > 0) && <span title="Є фото або документ">📎 </span>}{i.time ?? ''}</small></div></div></div>
                 {selected === i.id && actions && <div className="m-actions" onClick={(e) => e.stopPropagation()}>{actions(i)}</div>}
                 </div>
               </div>
@@ -942,7 +944,16 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
 
 function TAccounts() {
   const { t } = useT();
-  const { accounts, totals, totalBase, baseCurrency } = useTalko();
+  const { accounts, allAccounts, totals, totalBase, baseCurrency } = useTalko();
+  const archive = allAccounts.filter((a) => a.archived);
+  const [open, setOpen] = useState<string | null>(null);
+  const row = (a: TAccount) => (
+    <div key={a.id} className="item" onClick={() => setOpen(a.id)}>
+      <div className="main"><div className="t1">{a.name}</div></div>
+      <div className="amt num c-balance">{money(a.balance, a.currency)}</div>
+    </div>
+  );
+  const opened = allAccounts.find((a) => a.id === open);
   const [view, setView] = useState<'accounts' | 'transfers' | 'archive'>(() => (localStorage.getItem('gok.accView') as any) || 'accounts');
   const go = (v: typeof view) => { setView(v); try { localStorage.setItem('gok.accView', v); } catch { /* */ } };
   return (
@@ -954,22 +965,47 @@ function TAccounts() {
       </div>
       {view === 'accounts' && (<>
         <div className="list acc-list">
-          {accounts.map((a) => (
-            <div key={a.id} className="item">
-              <div className="main"><div className="t1">{a.name}</div></div>
-              <div className="amt num c-balance">{money(a.balance, a.currency)}</div>
-            </div>
-          ))}
+          {accounts.map(row)}
         </div>
         <div className="card" style={{ marginTop: 10 }}>
           <div className="faint">{t.netWorth}</div>
           {totalBase && <div className="hero c-balance num">{money(totalBase, baseCurrency)}</div>}
           {Object.entries(totals).map(([c, v]) => <div key={c} className="faint num">{money(v, c)}</div>)}
         </div>
+        {archive.length > 0 && <><div className="m-archhead">Рахунки в архіві</div><div className="list acc-list">{archive.map(row)}</div></>}
+        {/* the last rows stay above the tab bar */}
+        <div className="m-navpad" />
       </>)}
+      {opened && <TAccountPage acc={opened} onClose={() => setOpen(null)} />}
       {view === 'transfers' && <TTransferScreen />}
       {view === 'archive' && <TTransferList days={60} />}
     </>
+  );
+}
+
+/** One account: its history, and into the archive or back (24.12 Юрій). */
+function TAccountPage({ acc, onClose }: { acc: TAccount; onClose: () => void }) {
+  const { toast, changedAll } = useTalko();
+  const [hist, setHist] = useState<null | 'expense' | 'income'>(null);
+  const [busy, setBusy] = useState(false);
+  if (hist) return <THistory type={hist} only={{ accountId: acc.id, all: acc.archived }} onClose={() => setHist(null)} />;
+  async function move() {
+    const left = Number(acc.balance) !== 0 ? ` На ньому ${money(acc.balance, acc.currency)}: ці гроші й далі рахуються в загальному капіталі.` : '';
+    if (!acc.archived && !confirm(`Перенести «${acc.name}» в архів? Для нових записів рахунку не буде, а в історії та звітах він лишиться.${left}`)) return;
+    setBusy(true);
+    try { await post(`/own/accounts/${encodeURIComponent(acc.id)}/archive`, { archived: !acc.archived }); await changedAll(); toast(acc.archived ? `«${acc.name}» повернуто з архіву` : `«${acc.name}» в архіві`); onClose(); }
+    catch (e: any) { toast(e.message, true); setBusy(false); }
+  }
+  return (
+    <div className="m-hist m-catform">
+      <div className="m-picker-top"><button onClick={onClose} aria-label="Назад">‹</button><b>{acc.name}</b><span /></div>
+      <div className="hero c-balance num" style={{ textAlign: 'center', margin: '8px 0 16px' }}>{money(acc.balance, acc.currency)}</div>
+      <div className="m-formgroup">
+        <button className="m-frow" onClick={() => setHist('expense')}><span>Витрати з рахунку</span><span className="m-fval"><i>›</i></span></button>
+        <button className="m-frow" onClick={() => setHist('income')}><span>Доходи на рахунок</span><span className="m-fval"><i>›</i></span></button>
+      </div>
+      <button className="m-deltr m-unarch" disabled={busy} onClick={move}>{acc.archived ? 'Повернути з архіву' : 'Перенести в архів'}</button>
+    </div>
   );
 }
 
@@ -996,7 +1032,7 @@ function AccountPicker({ title, value, onPick, onClose }: { title: string; value
 const justSent = new Map<string, { tr: TTr; at: number }>();
 function TTransferList({ days }: { days?: number }) {
   const { t, lang } = useT();
-  const { accounts, version, outbox, toast, changed, firstDay } = useTalko();
+  const { allAccounts, version, outbox, toast, changed, firstDay } = useTalko();
   // the archive shows the last 60 days; older transfers are opened year by year (the history of «Деньги ОК» goes back to 2015)
   const [year, setYear] = useState<string | null>(null);
   const [cached, setCached] = useState<TTr[]>(() => readCache('gok.transfers2', [] as TTr[]));
@@ -1012,8 +1048,8 @@ function TTransferList({ days }: { days?: number }) {
     get('/talko/transfers' + qs({ year })).then((r: TTr[]) => alive && setYearList(r)).catch((e) => alive && (setYearList([]), toast(e.message, true)));
     return () => { alive = false; };
   }, [year, version, tick]); // eslint-disable-line react-hooks/exhaustive-deps
-  const name = (id: string) => accounts.find((a) => a.id === id)?.name ?? '—';
-  const cur = (id: string) => accounts.find((a) => a.id === id)?.currency ?? 'UAH';
+  const name = (id: string) => allAccounts.find((a) => a.id === id)?.name ?? '—';
+  const cur = (id: string) => allAccounts.find((a) => a.id === id)?.currency ?? 'UAH';
   // queued transfers (not in TALKO yet) on top, marked ⟳
   const queued: TTr[] = outbox.flatMap((o, k) => o.kind === 'transfer' ? [{ id: 'q:' + k, fromAccountId: o.body.fromAccountId, toAccountId: o.body.toAccountId, amount: o.body.amount, amountTo: o.body.amountTo ?? null, description: o.body.description || '', opId: o.id, date: o.body.date ?? localDay(o.at) }] : []);
   // a transfer that has just left the phone's queue stays on screen until the server's list shows it
@@ -1400,10 +1436,10 @@ function CropEditor({ src, corners, onDone, onCancel, onRetake }: { src: HTMLCan
 }
 
 function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
-  const { accounts, categories, enqueue, toast, outbox } = useTalko();
+  const { accounts, allAccounts, categories, enqueue, toast, outbox } = useTalko();
   const [mode, setMode] = useState<null | 'account' | 'category' | 'amount' | 'date' | 'time'>(null);
   const [val, setVal] = useState('');
-  const [note, setNote] = useState(() => cleanComment(tx.comment, tx.categoryName, accounts.find((a) => a.id === tx.accountId)?.name));
+  const [note, setNote] = useState(() => cleanComment(tx.comment, tx.categoryName, allAccounts.find((a) => a.id === tx.accountId)?.name));
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const [files, setFiles] = useState<TFile[] | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -1415,7 +1451,7 @@ function TEditTx({ tx, onClose }: { tx: TTx; onClose: () => void }) {
   const [scanBusy, setScanBusy] = useState(false);
   const [crop, setCrop] = useState<{ src: HTMLCanvasElement; corners: Pt[]; index: number | null } | null>(null);
   const pending = tx.id.startsWith('tmp-') && SY.realIdOf(tx.id) === tx.id;
-  const acc = accounts.find((a) => a.id === tx.accountId);
+  const acc = allAccounts.find((a) => a.id === tx.accountId);
   const exp = tx.type === 'expense';
   const [queued, setQueued] = useState<FQ.QFile[]>(() => FQ.pendingFor(tx.id));
   // a document whose own entry was lost is offered only on entries of the same day (the 09.12 scan belongs to МебТех, not to every entry)
@@ -1709,13 +1745,15 @@ const fmtDayLong = (d: string) => { const [y, m, dd] = d.split('-').map(Number);
 
 // ---------- history (like «Деньги ОК»: month / year, by account, by category) ----------
 
-type Period = { kind: 'month'; ym: string } | { kind: 'year'; y: string };
+type Period = { kind: 'month'; ym: string } | { kind: 'year'; y: string } | { kind: 'all' };
 const periodRange = (p: Period): [string, string] => {
+  if (p.kind === 'all') return ['0000-01-01', '9999-12-31'];
   if (p.kind === 'year') return [`${p.y}-01-01`, `${p.y}-12-31`];
   const [y, m] = p.ym.split('-').map(Number);
   return [`${p.ym}-01`, `${p.ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`];
 };
 const periodName = (p: Period) => {
+  if (p.kind === 'all') return 'Уся історія';
   if (p.kind === 'year') return `${p.y} рік`;
   const [y, m] = p.ym.split('-').map(Number);
   const s = new Date(y, m - 1, 1).toLocaleDateString('uk-UA', { month: 'long' });
@@ -1755,14 +1793,16 @@ function ListPicker({ title, items, value, onPick, onClose }: { title: string; i
   );
 }
 
-function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () => void }) {
+/** `only` = opened for one category or account; `all` = its entries of all years (from the archive). */
+function THistory({ type, onClose, only }: { type: 'income' | 'expense'; onClose: () => void; only?: { categoryId?: string; accountId?: string; all?: boolean } }) {
   // like «Деньги ОК»: the filters slide away while scrolling down the history and come back when scrolling up
-  const { accounts, categories, version, enqueue, outbox, firstDay } = useTalko();
+  const { accounts, allAccounts, categories, version, enqueue, outbox, firstDay } = useTalko();
+  const sk = `hist.${type}${only ? '.' + (only.categoryId ?? only.accountId) : ''}`;
   // 21.12 Юрій: pull to refresh must keep the chosen period, account and category
-  const [period, setPeriod] = useSticky<Period>(`hist.${type}.period`, { kind: 'month', ym: todayISO().slice(0, 7) });
-  const [accountId, setAccountId] = useSticky(`hist.${type}.account`, '');
-  const [categoryId, setCategoryId] = useSticky(`hist.${type}.category`, '');
-  const [q, setQ] = useSticky(`hist.${type}.q`, '');
+  const [period, setPeriod] = useSticky<Period>(`${sk}.period`, only?.all ? { kind: 'all' } : { kind: 'month', ym: todayISO().slice(0, 7) });
+  const [accountId, setAccountId] = useSticky(`${sk}.account`, only?.accountId ?? '');
+  const [categoryId, setCategoryId] = useSticky(`${sk}.category`, only?.categoryId ?? '');
+  const [q, setQ] = useSticky(`${sk}.q`, '');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState(false);
   const [pick, setPick] = useState<null | 'period' | 'account' | 'category'>(null);
@@ -1779,7 +1819,7 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   useEffect(() => {
     let alive = true;
     setItems(readCache<TTx[] | null>(key, null)); setLoading(true);
-    get('/talko/transactions' + qs({ from: query ? undefined : from, to: query ? undefined : to, type, accountId: accountId || undefined, categoryId: categoryId || undefined, q: query || undefined, max: 20000 }))
+    get('/talko/transactions' + qs({ from: query || period.kind === 'all' ? undefined : from, to: query || period.kind === 'all' ? undefined : to, type, accountId: accountId || undefined, categoryId: categoryId || undefined, q: query || undefined, max: 20000 }))
       .then((r) => { if (!alive) return; setItems(r.items ?? []); keepList(r.items ?? []); })
       .catch(() => { /* offline: keep the cached list */ })
       .finally(() => alive && setLoading(false));
@@ -1787,7 +1827,7 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   }, [key, version]); // eslint-disable-line react-hooks/exhaustive-deps
   const deleting = new Set<string>(outbox.flatMap((o) => o.kind === 'delete' ? [o.txId] : []));
   const edits = outbox.filter((o): o is Extract<Op, { kind: 'edit' }> => o.kind === 'edit');
-  const acc = accounts.find((a) => a.id === accountId);
+  const acc = allAccounts.find((a) => a.id === accountId);
   const cat = categories.find((c) => c.id === categoryId);
   // entries that live on the phone (queued, or not yet seen in TALKO's list) are in the history too
   const catNames = cat ? new Set(subtree(categories, cat.id).map((c) => c.name)) : null;
@@ -1805,14 +1845,14 @@ function THistory({ type, onClose }: { type: 'income' | 'expense'; onClose: () =
   const monthsBack = fy ? (now.getFullYear() - fy) * 12 + now.getMonth() + 1 - fm + 1 : 0;
   const months: Period[] = Array.from({ length: Math.max(24, monthsBack) }, (_, i) => { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); return { kind: 'month' as const, ym: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }; });
   const years: Period[] = Array.from({ length: Math.max(3, fy ? now.getFullYear() - fy + 1 : 0) }, (_, i) => i).map((i) => ({ kind: 'year' as const, y: String(now.getFullYear() - i) }));
-  const pid = (p: Period) => p.kind === 'year' ? 'y' + p.y : 'm' + p.ym;
+  const pid = (p: Period) => p.kind === 'all' ? 'all' : p.kind === 'year' ? 'y' + p.y : 'm' + p.ym;
   const cats = categories.filter((c) => c.type === type && shownCat(c));
   const ordered = cats.filter((c) => !c.parentId || !cats.some((x) => x.id === c.parentId)).flatMap((p) => [p, ...cats.filter((c) => c.parentId === p.id)]);
   if (pick === 'period') return <ListPicker title="Період" value={pid(period)} onClose={() => setPick(null)}
     items={[...years.map((p) => ({ id: pid(p), label: periodName(p), folder: true })), ...months.map((p) => ({ id: pid(p), label: periodName(p) }))]}
     onPick={(id) => setPeriod(id.startsWith('y') ? { kind: 'year', y: id.slice(1) } : { kind: 'month', ym: id.slice(1) })} />;
   if (pick === 'account') return <ListPicker title="Рахунок" value={accountId} onClose={() => setPick(null)}
-    items={[{ id: '', label: 'Усі рахунки' }, ...accounts.map((a) => ({ id: a.id, label: a.name, sub: money(a.balance, a.currency) }))]} onPick={setAccountId} />;
+    items={[{ id: '', label: 'Усі рахунки' }, ...accounts.map((a) => ({ id: a.id, label: a.name, sub: money(a.balance, a.currency) })), ...allAccounts.filter((a) => a.archived).map((a) => ({ id: a.id, label: a.name, sub: 'архів' }))]} onPick={setAccountId} />;
   // 21.12 Юрій: the history's «Стаття» filter looks like the «Витрати» grid (icons, most used), not a list
   if (pick === 'category') return <CatGridPicker type={type} value={categoryId} filter onClose={() => setPick(null)} onPick={(id) => { setCategoryId(id); setPick(null); }} />;
   return (
@@ -1905,7 +1945,7 @@ function CatGridPicker({ type, value, onPick, onClose, filter }: { type: 'income
   const { categories } = useTalko();
   const [all, setAll] = useState(false);
   const [folder, setFolder] = useState<string | null>(null);
-  const own = categories.filter((c) => c.type === type && (shownCat(c) || c.id === value));
+  const own = categories.filter((c) => c.type === type && (shownCat(c) || (c.id === value && !c.archived)));
   const isRoot = (c: TCategory) => !c.parentId && /особист/i.test(c.name);
   const isFolder = (c: TCategory) => !isRoot(c) && !/пв-?\s*\d/i.test(c.name) && own.some((k) => k.parentId === c.id);
   const folderSet = new Set(own.filter(isFolder).map((c) => c.id));
@@ -1918,6 +1958,7 @@ function CatGridPicker({ type, value, onPick, onClose, filter }: { type: 'income
   }, [categories, type]); // eslint-disable-line react-hooks/exhaustive-deps
   const top = own.filter((c) => !isRoot(c) && !(c.parentId && folderSet.has(c.parentId)));
   const kids = folder ? own.filter((c) => c.parentId === folder) : [];
+  const archive = categories.filter((c) => c.type === type && c.archived);
   const tile = (c: TCategory) => {
     const f = folderSet.has(c.id);
     const on = c.id === value || (f && own.some((k) => k.parentId === c.id && k.id === value));
@@ -1941,6 +1982,7 @@ function CatGridPicker({ type, value, onPick, onClose, filter }: { type: 'income
           )}
           {(all ? top : used).map(tile)}
         </div>
+        {filter && all && archive.length > 0 && <><div className="m-archhead">Архів</div><div className="m-cats">{archive.map(tile)}</div></>}
         {folder && (
           <div className="m-fold-ov" onClick={() => setFolder(null)}>
             <div className="m-fold" onClick={(e) => e.stopPropagation()}>
@@ -1963,25 +2005,38 @@ function CatGridPicker({ type, value, onPick, onClose, filter }: { type: 'income
 
 function TReports() {
   const { t, lang } = useT();
-  const { version, categories } = useTalko();
+  const { version, categories, firstDay } = useTalko();
+  // 24.12 Юрій: the reports of past years — a whole year at once, any year since the first entry
+  const [mode, setMode] = useSticky<'month' | 'year'>('rep.mode', 'month');
+  const [pickY, setPickY] = useState(false);
   const [inside, setInside] = useSticky<string | null>('rep.inside', null);
   const [month, setMonth] = useSticky('rep.month', todayISO().slice(0, 7));
   const [kind, setKind] = useSticky<'expense' | 'income'>('rep.kind', 'expense');
   const [y, m] = month.split('-').map(Number);
-  const from = `${month}-01`; const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const from = mode === 'year' ? `${y}-01-01` : `${month}-01`; const to = mode === 'year' ? `${y}-12-31` : new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
   const r = useAsyncT(() => get('/talko/report' + qs({ from, to })), [from, to, version], `gok.report.${from}.${to}`);
-  const shift = (d: number) => { const dt = new Date(Date.UTC(y, m - 1 + d, 1)); setMonth(dt.toISOString().slice(0, 7)); };
+  const shift = (d: number) => { const dt = new Date(Date.UTC(mode === 'year' ? y + d : y, mode === 'year' ? m - 1 : m - 1 + d, 1)); setMonth(dt.toISOString().slice(0, 7)); };
   const sec = r.data?.[kind];
   const slices = sec ? groupReport(sec.byCategory, categories, inside) : [];
   const insideCat = inside ? categories.find((c) => c.id === inside) : null;
   const upTo = insideCat?.parentId && !/особист/i.test(categories.find((c) => c.id === insideCat.parentId)?.name ?? 'особист') ? insideCat.parentId : null;
   const insideTotal = slices.reduce((s, x) => s + Math.round(Number(x.total) * 100), 0) / 100;
   const fmt = (v: string) => money(v, r.data?.baseCurrency);
+  const thisYear = new Date().getFullYear(); const firstYear = Number((firstDay ?? '').slice(0, 4)) || thisYear - 1;
+  const trend: Array<{ day: string; total: string }> = !sec ? [] : mode === 'month' ? sec.byDay
+    : Array.from({ length: 12 }, (_, i) => { const mm = `${y}-${String(i + 1).padStart(2, '0')}`; return { day: `${y}-${mm.slice(5)}-${String(i + 1).padStart(2, '0')}`, total: String(sec.byDay.filter((d: any) => d.day.startsWith(mm)).reduce((a: number, d: any) => a + Number(d.total), 0)) }; });
+  if (pickY) return <ListPicker title="Рік" value={mode === 'year' ? String(y) : ''} onClose={() => setPickY(false)}
+    items={Array.from({ length: thisYear - firstYear + 1 }, (_, i) => String(thisYear - i)).map((x) => ({ id: x, label: x + ' рік' }))}
+    onPick={(x) => { setMode('year'); setMonth(x + '-' + month.slice(5)); setInside(null); }} />;
   return (
     <>
+      <div className="seg" style={{ marginBottom: 10 }}>
+        <button className={mode === 'month' ? 'on' : ''} onClick={() => setMode('month')}>Місяць</button>
+        <button className={mode === 'year' ? 'on' : ''} onClick={() => setMode('year')}>Рік</button>
+      </div>
       <div className="row between" style={{ marginBottom: 10 }}>
         <button className="icon-btn" onClick={() => shift(-1)}>{Icons.chevL}</button>
-        <b style={{ textTransform: 'capitalize' }}>{new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString(lang === 'en' ? 'en-GB' : 'uk-UA', { month: 'long', year: 'numeric' })}</b>
+        <b style={{ textTransform: mode === 'year' ? 'none' : 'capitalize' }} onClick={() => setPickY(true)}>{mode === 'year' ? `${y} рік` : new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString(lang === 'en' ? 'en-GB' : 'uk-UA', { month: 'long', year: 'numeric' })} ▾</b>
         <button className="icon-btn" onClick={() => shift(1)}>{Icons.chevR}</button>
       </div>
       <div className="seg" style={{ marginBottom: 12 }}>
@@ -2003,7 +2058,7 @@ function TReports() {
           </div>
           <div className="section-title">{t.trend}</div>
           <div className="card">
-            <Bars labels={sec.byDay.map((d: any) => String(Number(d.day.slice(8))))} series={[{ key: kind, label: kind, color: kind === 'expense' ? '#ff9f0a' : '#30d158', values: sec.byDay.map((d: any) => d.total) }]} format={fmt} />
+            <Bars labels={trend.map((d) => String(Number(d.day.slice(8))))} series={[{ key: kind, label: kind, color: kind === 'expense' ? '#ff9f0a' : '#30d158', values: trend.map((d) => d.total) }]} format={fmt} />
           </div>
         </>
       )}
@@ -2113,7 +2168,7 @@ function TVoice({ defaultType, onClose, onDraft }: { defaultType: 'income' | 'ex
     if (!phrase.trim()) return;
     try {
       // expenses, incomes and transfers are understood on the phone at once
-      const local = interpretLearned(phrase, accounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency })), categories.map((c) => ({ id: c.id, name: c.name, type: c.type })), VM.learned(), { lang: lang === 'en' ? 'en' : 'uk', defaultType });
+      const local = interpretLearned(phrase, accounts.map((a) => ({ id: a.id, name: a.name, currency: a.currency })), categories.filter((c) => !c.archived).map((c) => ({ id: c.id, name: c.name, type: c.type })), VM.learned(), { lang: lang === 'en' ? 'en' : 'uk', defaultType });
       if (local.intent === 'transaction') VM.dictated(phrase, { accountId: local.draft.accountId, categoryId: local.draft.categoryId, amount: local.draft.amount });
       if (local.intent === 'transaction' && onDraft && onDraft(local.draft)) { recRef.current?.abort?.(); onClose(); return; }
       if (local.intent === 'transaction') { setDraft(local.draft); return; }
@@ -2131,7 +2186,7 @@ function TVoice({ defaultType, onClose, onDraft }: { defaultType: 'income' | 'ex
       onText: setText,
       onEnd: () => setListening(false),
       onError: (e) => { setListening(false); setError(e === 'not-allowed' || e === 'service-not-allowed' ? 'Дозвольте мікрофон для застосунку в налаштуваннях' : e); },
-      pick: bestAlt([...accounts.map((a) => a.name), ...categories.map((c) => c.name), ...learnedWords(VM.learned())]),
+      pick: bestAlt([...accounts.map((a) => a.name), ...categories.filter((c) => !c.archived).map((c) => c.name), ...learnedWords(VM.learned())]),
     });
     setListening(true);
   }
@@ -2158,6 +2213,22 @@ function TVoice({ defaultType, onClose, onDraft }: { defaultType: 'income' | 'ex
 
 const STAR = { w: 576, h: 512, d: 'M316.9 18C311.6 7 300.4 0 288.1 0s-23.4 7-28.8 18L195 150.3 51.4 171.5c-12 1.8-22 10.2-25.7 21.7s-.7 24.2 7.9 32.7L137.8 329 113.2 474.7c-2 12 3 24.2 12.9 31.3s23 8 33.8 2.3l128.3-68.5 128.3 68.5c10.8 5.7 23.9 4.9 33.8-2.3s14.9-19.3 12.9-31.3L438.5 329 542.7 225.9c8.6-8.5 11.7-21.2 7.9-32.7s-13.7-19.9-25.7-21.7L381.2 150.3 316.9 18z' };
 
+/** An archived category: its entries of all years, or back among the live ones. */
+function TArchCat({ cat, type, onClose }: { cat?: TCategory; type: 'income' | 'expense'; onClose: () => void }) {
+  const { enqueue, toast } = useTalko();
+  const [hist, setHist] = useState(false);
+  if (!cat) return null;
+  if (hist) return <THistory type={type} only={{ categoryId: cat.id, all: true }} onClose={() => setHist(false)} />;
+  return (
+    <div className="m-hist m-catform">
+      <div className="m-picker-top"><button onClick={onClose} aria-label="Назад">‹</button><b>{cat.name}</b><span /></div>
+      <div className="m-cathint" style={{ margin: '4px 4px 12px' }}>Стаття в архіві: для нових записів її немає, а в історії та звітах за минулі роки вона є.</div>
+      <div className="m-formgroup"><button className="m-frow" onClick={() => setHist(true)}><span>Усі записи статті</span><span className="m-fval"><i>›</i></span></button></div>
+      <button className="m-deltr m-unarch" onClick={() => { enqueue({ id: SY.uid(), kind: 'catmove', catId: cat.id, archived: false, at: new Date().toISOString(), tries: 0 }); toast(`«${cat.name}» повернуто з архіву`); onClose(); }}>Повернути з архіву</button>
+    </div>
+  );
+}
+
 /** The grid of the «Статті» screen: loose categories and folders; a folder opens over the grid. */
 function TCategories({ onClose, onPick, initialType }: { onClose: () => void; onPick?: (id: string) => void; initialType?: 'income' | 'expense' }) {
   const { categories, enqueue, toast } = useTalko();
@@ -2170,6 +2241,8 @@ function TCategories({ onClose, onPick, initialType }: { onClose: () => void; on
   const hold = useRef<{ t: number; x: number; y: number; id: string } | null>(null);
   const dropAt = useRef(0);
   const shown = categories.filter(shownCat);
+  const archive = categories.filter((c) => c.type === type && c.archived);
+  const [arch, setArch] = useState<string | null>(null);
   const folders = folderIds(shown);
   const main = mainCategories(categories, type);
   const grid = main.filter((c) => (!c.parentId || !folders.has(c.parentId) || !main.some((m) => m.id === c.parentId)) && shownCat(c));
@@ -2235,6 +2308,7 @@ function TCategories({ onClose, onPick, initialType }: { onClose: () => void; on
     </button>
   );
   const dragged = drag ? byId(drag.id) : null;
+  if (arch) return <TArchCat cat={byId(arch)} type={type} onClose={() => setArch(null)} />;
   return (
     <div className="m-hist m-catscr">
       <div className="m-picker-top m-cattop">
@@ -2251,6 +2325,13 @@ function TCategories({ onClose, onPick, initialType }: { onClose: () => void; on
       </div>}
       <div className={'m-catgrid' + (editMode ? ' editing' : '')}>
         <div className="m-cats">{grid.map(tile)}</div>
+        {!onPick && !editMode && archive.length > 0 && <>
+          <div className="m-archhead">Архів</div>
+          <div className="m-cats">{archive.map((c) => (
+            <button key={c.id} className="m-cat" onClick={() => setArch(c.id)}>
+              <span className="ic"><CatEmoji name={c.name} type={type} size={50} /></span><span className="lbl">{c.name}</span>
+            </button>))}</div>
+        </>}
       </div>
       {editMode && <div className="m-cathint">Статті можна об'єднувати в папки. Для цього натисніть на статтю, не відпускайте її 1 секунду й перетягніть на іншу статтю чи папку.</div>}
       {folder && (
@@ -2317,7 +2398,7 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
     toast(moveTo ? `Операції переносяться, статтю «${cat.name}» буде видалено` : `Статтю «${cat.name}» видалено`); onClose();
   }
   const curColor = color ?? (icon && !icon.img ? icon.c : undefined) ?? (cat ? lookColor(cat.name, type) : MAGENTA_STAR);
-  const dup = name.trim() && own.some((c) => c.id !== cat?.id && c.name.toLowerCase().trim() === name.toLowerCase().trim());
+  const dup = name.trim() && categories.some((c) => c.type === type && (shownCat(c) || c.archived) && c.id !== cat?.id && c.name.toLowerCase().trim() === name.toLowerCase().trim());
   function save() {
     const nm = name.trim(); if (!nm || dup) return;
     const look = icon?.img ? { img: icon.img, w: undefined, h: undefined, d: undefined } : icon ? { w: icon.w, h: icon.h, d: icon.d, c: color ?? icon.c, img: undefined } : color ? { c: color } : null;
@@ -2357,8 +2438,12 @@ function TCatForm({ cat, type, folderIn, onClose }: { cat: TCategory | null; typ
           </label>
         )}
       </div>
-      {dup && <div className="error" style={{ margin: '8px 4px' }}>Стаття з такою назвою вже є.</div>}
+      {dup && <div className="error" style={{ margin: '8px 4px' }}>Стаття з такою назвою вже є (або лежить в архіві).</div>}
       {cat && hasLook && <button className="m-deltr" onClick={() => { if (confirm('Прибрати цей значок і повернути звичайний?')) { setLook(cat.name, null); toast('Значок прибрано'); onClose(); } }}>Видалити значок</button>}
+      {cat && !isFolder && <button className="m-deltr m-unarch" onClick={() => {
+        if (!confirm(`Перенести «${cat.name}» в архів? Для нових записів статті не буде, а в історії та звітах за минулі роки вона лишиться.`)) return;
+        enqueue({ id: SY.uid(), kind: 'catmove', catId: cat.id, archived: true, at: new Date().toISOString(), tries: 0 }); toast(`«${cat.name}» в архіві`); onClose();
+      }}>Перенести в архів</button>}
       {cat && !isFolder && <button className="m-deltr" onClick={startDelete}>Видалити статтю</button>}
       {cat && isFolder && <div className="m-cathint" style={{ margin: '12px 4px' }}>Щоб видалити папку, спершу витягніть з неї всі статті.</div>}
       {moveAsk && cat && (

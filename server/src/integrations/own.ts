@@ -45,9 +45,10 @@ async function balances(userId: string): Promise<Map<string, string>> {
   return new Map(rows.map((r: any) => [r.id, r.balance]));
 }
 
-export async function accounts(userId: string) {
+/** Archived accounts come only when asked for; the money on them is then in the totals too. */
+export async function accounts(userId: string, withArchive = false) {
   const [{ rows }, bal] = await Promise.all([
-    pool.query('SELECT id, name, type, currency, opening_balance::text AS opening FROM own_accounts WHERE user_id = $1 AND NOT hidden ORDER BY sort, name', [userId]),
+    pool.query('SELECT id, name, type, currency, opening_balance::text AS opening, archived FROM own_accounts WHERE user_id = $1 AND NOT hidden AND (NOT archived OR $2) ORDER BY sort, name', [userId, withArchive]),
     balances(userId),
   ]);
   const base = 'UAH';
@@ -59,8 +60,15 @@ export async function accounts(userId: string) {
   return {
     firstDay: first, baseCurrency: base, totalsByCurrency,
     totalBase: [...sums.keys()].every((c) => c === base) ? (totalsByCurrency[base] ?? money(0, base)) : null,
-    accounts: rows.map((a: any) => ({ id: a.id, name: a.name, type: a.type, currency: a.currency, balance: money(bal.get(a.id) ?? a.opening, a.currency), initialBalance: money(a.opening, a.currency) })),
+    accounts: rows.map((a: any) => ({ id: a.id, name: a.name, type: a.type, currency: a.currency, balance: money(bal.get(a.id) ?? a.opening, a.currency), initialBalance: money(a.opening, a.currency), ...(a.archived ? { archived: true } : {}) })),
   };
+}
+
+/** Into the archive or back. Nothing else changes: operations, transfers and the balance stay. */
+export async function archiveAccount(userId: string, id: string, archived: boolean) {
+  const { rowCount } = await pool.query('UPDATE own_accounts SET archived = $3 WHERE user_id = $1 AND id = $2 AND NOT hidden', [userId, id, archived]);
+  if (!rowCount) throw new IntegrationError('Рахунок не знайдено', 404);
+  return { ok: true, id, archived };
 }
 
 export async function visibleAccountIds(userId: string): Promise<Set<string>> {
@@ -68,10 +76,11 @@ export async function visibleAccountIds(userId: string): Promise<Set<string>> {
   return new Set(rows.map((r: any) => r.id));
 }
 
-export async function categories(userId: string) {
+/** Archived categories come only when asked for: the bot, voice and every picker work with the live ones. */
+export async function categories(userId: string, withArchive = false) {
   // 19.12 Юрій: TALKO's own folders (built-in business categories, ids exp_…/inc_…) never appear in «Гроші ОК», also if an import brings them again
-  const { rows } = await pool.query("SELECT id, name, type, parent_id FROM own_categories WHERE user_id = $1 AND NOT deleted AND id !~ '^(exp|inc)_' ORDER BY created_at, name", [userId]);
-  return rows.map((c: any) => ({ id: c.id, name: c.name, type: c.type, parentId: c.parent_id || null }));
+  const { rows } = await pool.query("SELECT id, name, type, parent_id, archived FROM own_categories WHERE user_id = $1 AND NOT deleted AND (NOT archived OR $2) AND id !~ '^(exp|inc)_' ORDER BY created_at, name", [userId, withArchive]);
+  return rows.map((c: any) => ({ id: c.id, name: c.name, type: c.type, parentId: c.parent_id || null, ...(c.archived ? { archived: true } : {}) }));
 }
 
 export async function createCategory(userId: string, input: { name: string; type: 'income' | 'expense'; parentId?: string | null }) {
@@ -80,11 +89,15 @@ export async function createCategory(userId: string, input: { name: string; type
   return { id, result: { id } };
 }
 
-export async function updateCategory(userId: string, id: string, input: { parentId?: string | null; name?: string }, confirmationToken?: string) {
+export async function updateCategory(userId: string, id: string, input: { parentId?: string | null; name?: string; archived?: boolean }, confirmationToken?: string) {
   if (!confirmationToken) return { status: 'needs_confirmation' as const, confirmationToken: 'dry-run-ok', preview: { categoryId: id, ...input } };
   if (input.parentId !== undefined && input.parentId === id) throw new IntegrationError('Статтю не можна покласти саму в себе', 400);
-  await pool.query('UPDATE own_categories SET parent_id = CASE WHEN $3 THEN $4 ELSE parent_id END, name = COALESCE($5, name) WHERE user_id = $1 AND id = $2',
-    [userId, id, input.parentId !== undefined, input.parentId ?? null, input.name || null]);
+  if (input.archived) {
+    const kids = await pool.query('SELECT 1 FROM own_categories WHERE user_id = $1 AND parent_id = $2 AND NOT deleted AND NOT archived LIMIT 1', [userId, id]);
+    if (kids.rows.length) throw new IntegrationError('У папці є статті — спершу перенесіть їх', 409);
+  }
+  await pool.query('UPDATE own_categories SET parent_id = CASE WHEN $3 THEN $4 ELSE parent_id END, name = COALESCE($5, name), archived = COALESCE($6, archived) WHERE user_id = $1 AND id = $2',
+    [userId, id, input.parentId !== undefined, input.parentId ?? null, input.name || null, input.archived ?? null]);
   return { status: 'saved' as const, result: { id } };
 }
 

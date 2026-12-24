@@ -8,6 +8,7 @@ const { pool } = await import('../src/db.ts');
 const { migrate } = await import('../src/migrate.ts');
 const OWN = await import('../src/integrations/own.ts');
 const OLD = await import('../src/integrations/oldHistory.ts');
+const TKR = await import('../src/integrations/talko.ts');
 const MIR = await import('../src/integrations/talkoMirror.ts');
 const BK = await import('../src/backup.ts');
 const { restoreFromCopy } = await import('../src/integrations/ownRestore.ts');
@@ -96,4 +97,53 @@ test('a missing category or a broken file changes nothing', async () => {
   const g = file(); g.tx[0][3] = '1e9';
   await assert.rejects(OLD.importOld(U, g, true), /пошкоджений/);
   assert.deepEqual(await OLD.oldStatus(U), { operations: 0, transfers: 0 });
+});
+
+test('archived categories: created with their old entries, seen in history and reports, never offered to the bot or voice', async () => {
+  const f = { ...file(), categories: [{ id: 'old_kafe', name: 'Кафе', type: 'expense', archive: true }], transfers: [],
+    tx: [['do_901', '2015-06-21 14:39', 0, '10', 0, 0, ''], ['do_902', '2016-01-05', 0, '35', 2, 0, 'обід']] };
+  const b0 = await bal();
+  const c0 = await OWN.categories(U);
+  const r: any = await OLD.importOld(U, f, true);
+  assert.deepEqual([r.operations, r.archived], [2, ['Кафе']]);
+  const b1 = await bal(); for (const k of Object.keys(b0)) assert.equal(b1[k], b0[k]);
+  assert.deepEqual(await OWN.categories(U), c0);
+  const a = (await OWN.categories(U, true)).find((c: any) => c.id === 'old_kafe') as any;
+  assert.equal(a.archived, true);
+  const y: any = await OWN.transactions(U, { from: '2015-01-01', to: '2015-12-31', type: 'expense', categoryId: 'old_kafe' });
+  assert.deepEqual(y.items.map((t: any) => [t.id, t.categoryName]), [['do_901', 'Кафе']]);
+  const again: any = await OLD.importOld(U, f, true);
+  assert.deepEqual([again.operations, again.archived], [0, []]);
+  const copy: any = JSON.parse(JSON.stringify(await BK.build(U)));
+  assert.equal(copy.categories.find((c: any) => c.id === 'old_kafe').archived, true);
+  await OLD.removeOld(U);
+  assert.equal((await OWN.categories(U, true)).some((c: any) => c.id === 'old_kafe'), false);
+});
+
+test('any account or category goes into the archive and back: totals, history and reports stay the same', async () => {
+  const before = await OWN.accounts(U); const rep = await TKR.report(U, '2015-01-01', '2026-12-31');
+  await OWN.archiveAccount(U, 'pb', true);
+  assert.equal((await OWN.accounts(U)).accounts.some((a: any) => a.id === 'pb'), false);
+  const all = await OWN.accounts(U, true);
+  assert.equal(all.accounts.find((a: any) => a.id === 'pb')!.archived, true);
+  assert.deepEqual(all.totalsByCurrency, before.totalsByCurrency);
+  await OWN.updateCategory(U, PV3, { archived: true }, 'ok');
+  assert.equal((await OWN.categories(U)).some((c: any) => c.id === PV3), false);
+  assert.deepEqual(await TKR.report(U, '2015-01-01', '2026-12-31'), rep);
+  assert.ok((await OWN.transactions(U, { accountId: 'pb', categoryId: PV3 })).items.length > 0);
+  // the copy keeps the archive marks and every balance
+  const copy: any = await JSON.parse(JSON.stringify(await BK.build(U)));
+  for (const x of ['own_tx', 'own_transfers', 'own_accounts', 'own_categories', 'own_projects', 'own_mode', 'talko_tx_time']) await pool.query(`DELETE FROM ${x} WHERE user_id = $1`, [V]);
+  const r: any = await restoreFromCopy(V, copy);
+  assert.deepEqual(r.mismatches, []);
+  assert.equal((await OWN.accounts(V, true)).accounts.find((a: any) => a.id === 'pb')!.archived, true);
+  await OWN.archiveAccount(U, 'pb', false); await OWN.updateCategory(U, PV3, { archived: false }, 'ok');
+  assert.deepEqual(await OWN.accounts(U), before);
+  await assert.rejects(OWN.archiveAccount(U, 'nope', true));
+});
+
+test('a folder with live categories inside cannot be archived', async () => {
+  const f = await OWN.createCategory(U, { name: 'Папка', type: 'expense' });
+  await OWN.createCategory(U, { name: 'Всередині', type: 'expense', parentId: f.id });
+  await assert.rejects(OWN.updateCategory(U, f.id, { archived: true }, 'ok'));
 });

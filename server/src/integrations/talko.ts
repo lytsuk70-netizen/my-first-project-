@@ -168,8 +168,8 @@ export async function visibleAccountIds(userId: string): Promise<Set<string> | n
   return ids;
 }
 
-export async function accounts(userId: string) {
-  if (await OWN.isOwn(userId)) return (await OWN.accounts(userId)) as never;
+export async function accounts(userId: string, withArchive = false) {
+  if (await OWN.isOwn(userId)) return (await OWN.accounts(userId, withArchive)) as never;
   const { r, list, filtered } = await rawAccounts(userId);
   const base = r.baseCurrency ?? 'UAH';
   let totalsByCurrency: Record<string, string>;
@@ -195,8 +195,8 @@ export async function accounts(userId: string) {
   };
 }
 
-export async function categories(userId: string) {
-  if (await OWN.isOwn(userId)) return (await OWN.categories(userId)) as never;
+export async function categories(userId: string, withArchive = false) {
+  if (await OWN.isOwn(userId)) return (await OWN.categories(userId, withArchive)) as never;
   const r = await talko(userId, 'talko_list_finance_categories', {});
   return (r.categories ?? []).map((c: Json) => ({ id: c.id, name: c.name, type: c.type, parentId: c.parentId || null }));
 }
@@ -215,7 +215,7 @@ export async function createCategory(userId: string, input: { name: string; type
 }
 
 /** Move a category into a folder (parentId) and/or rename it: dry run first, then the confirmed write. */
-export async function updateCategory(userId: string, id: string, input: { parentId?: string | null; name?: string }, confirmationToken?: string) {
+export async function updateCategory(userId: string, id: string, input: { parentId?: string | null; name?: string; archived?: boolean }, confirmationToken?: string) {
   if (await OWN.isOwn(userId)) return (await OWN.updateCategory(userId, id, input, confirmationToken)) as never;
   const base: Json = { categoryId: id, ...(input.parentId !== undefined ? { parentId: input.parentId } : {}), ...(input.name ? { name: input.name } : {}) };
   if (!confirmationToken) {
@@ -312,7 +312,7 @@ export async function transactions(userId: string, q: TxQuery) {
 
 /** Category / account / day breakdown in the base currency, computed from TALKO's stored base amounts. */
 export async function report(userId: string, from: string, to: string) {
-  const { items, complete } = await transactions(userId, { from, to, max: 5000 });
+  const { items, complete } = await transactions(userId, { from, to, max: 20000 });
   const base = items[0]?.baseCurrency ?? (await getIntegration(userId, 'talko'))?.config.baseCurrency ?? 'UAH';
   const cents = (s: string | null) => (s ? BigInt(s.replace('.', '').replace(/^(-?)0+(?=\d)/, '$1')) : 0n);
   const fmt = (v: bigint) => { const neg = v < 0n; const s = (neg ? -v : v).toString().padStart(3, '0'); return `${neg ? '-' : ''}${s.slice(0, -2)}.${s.slice(-2)}`; };

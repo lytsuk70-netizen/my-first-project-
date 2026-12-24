@@ -456,6 +456,10 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-cat .lbl.red { color: #ff453a; }
 .m-cat.dragging { opacity: .3; }
 .m-cathint { background: #c9b53a; color: #111; font-size: 13px; text-align: center; padding: 6px 10px; border-radius: 4px; }
+.m-unarch { color: #0a84ff !important; }
+.m-unarch + .m-deltr { margin-top: 0; }
+.m-navpad { height: calc(var(--nav-h) + 24px + env(safe-area-inset-bottom)); }
+.m-archhead { color: #98989f; font-size: 14px; padding: 18px 6px 8px; margin-top: 14px; border-top: 1px solid #38383a; }
 .m-cathint.small { margin: 10px 12px 0; }
 .m-dragghost { position: fixed; z-index: 80; transform: translate(-50%, -60%); pointer-events: none; filter: drop-shadow(0 4px 8px rgba(0,0,0,.6)); }
 .m-joinbox .input { width: 100%; }

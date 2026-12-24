@@ -17,7 +17,7 @@ const tokenOf = (r: Json) => r.confirmationToken ?? r.previewToken ?? null;
 const low = (s: unknown) => String(s ?? '').trim().toLowerCase().replace(/[’']/g, "'");
 
 async function resolve(userId: string, table: 'own_accounts' | 'own_categories', input: string, type?: string) {
-  const extra = table === 'own_categories' ? ' AND NOT deleted AND type = $2' : ' AND NOT hidden';
+  const extra = table === 'own_categories' ? ' AND NOT deleted AND NOT archived AND type = $2' : ' AND NOT hidden AND NOT archived';
   const { rows } = await pool.query(`SELECT id, name FROM ${table} WHERE user_id = $1${extra}`, table === 'own_categories' ? [userId, type] : [userId]);
   const hit = rows.filter((r: any) => r.id === input || low(r.name) === low(input));
   if (hit.length === 1) return hit[0] as { id: string; name: string };
@@ -119,7 +119,7 @@ export async function addItem(userId: string, noteId: string, i: number, it: Jso
   if (it.type === 'audit') {
     const acc = await resolve(userId, 'own_accounts', String(it.account ?? ''));
     const from = /^\d{4}-\d{2}-\d{2}$/.test(String(it.from ?? '')) ? String(it.from) : new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10);
-    const all = await OWN.accounts(userId);
+    const all = await OWN.accounts(userId, true);
     const me = (all.accounts as any[]).find((a) => a.id === acc.id);
     const exact = (await pool.query(`SELECT (a.opening_balance
         + COALESCE((SELECT sum(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END) FROM own_tx t WHERE t.user_id = a.user_id AND t.account_id = a.id AND t.deleted_at IS NULL AND NOT COALESCE(t.no_cash, false)), 0)
