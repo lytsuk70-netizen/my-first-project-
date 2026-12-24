@@ -650,11 +650,12 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
   return (
     <div className={'m-entry ' + (exp ? 'exp' : 'inc')}>
       <div className="m-head">
-        <button className="m-hbtn" onClick={() => setVoice(true)} aria-label={t.voice}>{Icons.mic}</button>
-        <div className="m-title">{exp ? t.expenses : t.income}</div>
+        {/* 24.12 Юрій: the microphone top right, the «saved» mark on the left */}
         {outbox.length
           ? <button className={'m-hbtn m-sync' + (syncErr ? ' err' : '')} onClick={() => { SY.kick(); if (syncErr) toast(syncErr, true); }} aria-label="Збереження">⟳<small>{outbox.length}</small></button>
           : <span className="m-hbtn m-sync ok" title="Усе збережено">✓</span>}
+        <div className="m-title">{exp ? t.expenses : t.income}</div>
+        <button className="m-hbtn" onClick={() => setVoice(true)} aria-label={t.voice}>{Icons.mic}</button>
       </div>
       {/* like «Деньги ОК»: the amount and accounts scroll away with the history, and the keypad tucks away */}
       <div className={'m-scrollwrap' + (hasAmount ? ' fixed' : '')}
