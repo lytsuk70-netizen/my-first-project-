@@ -29,6 +29,7 @@ import * as OWNX from './integrations/own.js';
 import * as OWN from './integrations/own.js';
 import * as OI from './integrations/ownImport.js';
 import * as BTG from './integrations/bankTelegram.js';
+import * as TF from './twoFactor.js';
 import * as MIR from './integrations/talkoMirror.js';
 import * as MH from './integrations/monoHook.js';
 import * as SMSH from './integrations/smsHook.js';
@@ -117,6 +118,10 @@ export function createApp() {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('Permissions-Policy', 'microphone=(self), camera=(self)');
+    // 25.12: always HTTPS, never inside another site's frame, no foreign scripts sent the session cookie
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'");
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     next();
   });
   app.use(express.json({ limit: '16mb' }));
@@ -190,15 +195,34 @@ export function createApp() {
   }));
   api.post('/auth/login', h(async (req, res) => {
     const ip = req.ip ?? 'unknown';
+    const device = TF.deviceOf(req.headers['user-agent'], req.ip);
     if (!auth.throttle(ip)) return res.status(429).json({ error: 'too_many', message: 'Забагато спроб. Спробуйте за 15 хвилин.' });
-    const body = z.object({ email: z.string(), password: z.string() }).parse(req.body);
+    const body = z.object({ email: z.string().max(200), password: z.string().max(200) }).parse(req.body);
     const u = (await pool.query('SELECT id, password_hash FROM users WHERE email=$1', [body.email.toLowerCase().trim()])).rows[0];
+    if (u && TF.locked(u.id)) return res.status(429).json({ error: 'locked', message: 'Вхід тимчасово заблоковано. Спробуйте за годину.' });
     if (!u || !(await auth.verifyPassword(body.password, u.password_hash))) {
       auth.recordFailure(ip);
+      if (u) await TF.wrongPassword(u.id, device);
       return res.status(401).json({ error: 'unauthorized', message: 'Невірний email або пароль' });
     }
     auth.clearFailures(ip);
+    TF.rightPassword(u.id);
+    // 25.12 second step: a code in the owner's Telegram bot (skipped only while no bot is linked yet)
+    const ticket = await TF.startSecondStep(u.id, device);
+    if (ticket) return res.json({ ok: false, needCode: true, ticket, message: 'Код надіслано в Telegram-бот «Гроші ОК»' });
     await auth.createSession(res, u.id);
+    await TF.signedIn(u.id, device);
+    res.json({ ok: true });
+  }));
+  api.post('/auth/login/code', h(async (req, res) => {
+    const ip = req.ip ?? 'unknown';
+    if (!auth.throttle(ip)) return res.status(429).json({ error: 'too_many', message: 'Забагато спроб. Спробуйте за 15 хвилин.' });
+    const body = z.object({ ticket: z.string().max(100), code: z.string().trim().max(10) }).parse(req.body);
+    const r = TF.checkCode(body.ticket, body.code);
+    if (!r.userId) { auth.recordFailure(ip); return res.status(401).json({ error: 'unauthorized', message: r.error }); }
+    auth.clearFailures(ip);
+    await auth.createSession(res, r.userId);
+    await TF.signedIn(r.userId, TF.deviceOf(req.headers['user-agent'], req.ip));
     res.json({ ok: true });
   }));
   api.post('/auth/logout', h(async (req, res) => { await auth.destroySession(req, res); res.json({ ok: true }); }));
@@ -240,6 +264,9 @@ export function createApp() {
     const u = (await pool.query('SELECT password_hash FROM users WHERE id=$1', [uid(req)])).rows[0];
     if (!(await auth.verifyPassword(body.current, u.password_hash))) return res.status(400).json({ error: 'invalid', message: 'Поточний пароль невірний' });
     await pool.query('UPDATE users SET password_hash=$2, updated_at=now() WHERE id=$1', [uid(req), await auth.hashPassword(body.next)]);
+    // 25.12: a new password signs out every other device (this phone stays signed in)
+    await pool.query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> encode(sha256(convert_to($2, 'UTF8')), 'hex')", [uid(req), String(req.cookies?.[auth.COOKIE] ?? '')]);
+    await BTG.notifyUser(uid(req), '🔑 Пароль до «Гроші ОК» змінено. Усі інші пристрої вийшли з акаунта.').catch(() => false);
     res.json({ ok: true });
   }));
 

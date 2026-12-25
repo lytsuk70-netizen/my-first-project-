@@ -2532,14 +2532,14 @@ function TIconPicker({ color, onClose, onPick }: { color: string | null; onClose
 
 function TMenu() {
   const { t } = useT();
-  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup' | 'own' | 'sounds' | 'mirror' | 'old'>('menu', null);
+  const [screen, setScreen] = useSticky<null | 'reports' | 'talko' | 'bank' | 'cats' | 'backup' | 'own' | 'sounds' | 'mirror' | 'old' | 'security'>('menu', null);
   const [companyName, setCompanyName] = useState('');
   useEffect(() => { get('/talko/status').then((s) => setCompanyName(s.companyName ?? '')).catch(() => {}); }, []);
   return (
     <>
       <div className="topbar">
         {screen && <button className="icon-btn" onClick={() => setScreen(null)} aria-label="back">{Icons.back}</button>}
-        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Банки' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'old' ? 'Історія з «Деньги ОК»' : screen === 'own' ? 'Власна база' : screen === 'mirror' ? 'Рахунки бізнесу в TALKO' : t.menu}</h1>
+        <h1>{screen === 'reports' ? t.reports : screen === 'talko' ? 'TALKO' : screen === 'bank' ? 'Банки' : screen === 'backup' ? 'Копії на Google Диск' : screen === 'sounds' ? 'Звуки' : screen === 'old' ? 'Історія з «Деньги ОК»' : screen === 'security' ? 'Захист' : screen === 'own' ? 'Власна база' : screen === 'mirror' ? 'Рахунки бізнесу в TALKO' : t.menu}</h1>
       </div>
       {!screen && (
         <>
@@ -2556,6 +2556,7 @@ function TMenu() {
             <button className="item" onClick={() => setScreen('old')}><span className="ic">📚</span><div className="main"><div className="t1">Історія з «Деньги ОК»</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('backup')}><span className="ic">💾</span><div className="main"><div className="t1">Резервні копії на Google Диск</div></div>{Icons.chevR}</button>
             <button className="item" onClick={() => setScreen('bank')}><span className="ic">🔔</span><div className="main"><div className="t1">Банки: Приват, Моно, Кредо</div></div>{Icons.chevR}</button>
+            <button className="item" onClick={() => setScreen('security')}><span className="ic">🔐</span><div className="main"><div className="t1">Захист і пароль</div></div>{Icons.chevR}</button>
           </div>
           <button className="btn danger block" style={{ marginTop: 16 }} onClick={async () => { await post('/auth/logout'); try { localStorage.removeItem('gok.me'); } catch { /* ignore */ } location.reload(); }}>{t.logout}</button>
         </>
@@ -2568,6 +2569,7 @@ function TMenu() {
       {screen === 'old' && <TOldHistory />}
       {screen === 'mirror' && <TMirror />}
       {screen === 'sounds' && <TSounds />}
+      {screen === 'security' && <TSecurity />}
       {screen === 'bank' && <>
         <div className="faint" style={{ margin: '0 4px 8px' }}><b>1. Автоматично:</b> сервер бачить нові сповіщення Привату й сам записує витрати.</div>
         <TBankTg />
@@ -3102,5 +3104,36 @@ export function TalkoConnect() {
         </>
       )}
     </div>
+  );
+}
+
+/** 25.12 Юрій «Постав подвійний захист»: what protects the account, and the password change. */
+function TSecurity() {
+  const [pw, setPw] = useState({ current: '', next: '', again: '' });
+  const [msg, setMsg] = useState<{ m: string; err?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function change() {
+    if (pw.next !== pw.again) { setMsg({ m: 'Новий пароль і повтор не збігаються', err: true }); return; }
+    setBusy(true);
+    try { await post('/auth/password', { current: pw.current, next: pw.next }); setPw({ current: '', next: '', again: '' }); setMsg({ m: 'Пароль змінено. Усі інші пристрої вийшли з акаунта.' }); }
+    catch (e: any) { setMsg({ m: e.message, err: true }); } finally { setBusy(false); }
+  }
+  return (
+    <>
+      <div className="card" style={{ marginBottom: 12, lineHeight: 1.45 }}>
+        <div>🔐 Вхід на новому пристрої — у два кроки: пароль і код, який приходить у ваш Telegram-бот «Гроші ОК».</div>
+        <div style={{ marginTop: 8 }}>🔔 Про кожен новий вхід і про невірні паролі бот одразу пише вам.</div>
+        <div style={{ marginTop: 8 }}>⛔ Після 10 невірних паролів вхід блокується на годину.</div>
+        <div style={{ marginTop: 8 }}>📱 Цей телефон, де ви вже увійшли, працює як і раніше, і без інтернету теж.</div>
+      </div>
+      <div className="card">
+        <div className="faint" style={{ marginBottom: 8 }}>Змінити пароль (усі інші пристрої вийдуть)</div>
+        <input className="input" type="password" autoComplete="current-password" placeholder="Поточний пароль" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} />
+        <input className="input" style={{ marginTop: 8 }} type="password" autoComplete="new-password" placeholder="Новий пароль (від 8 знаків)" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+        <input className="input" style={{ marginTop: 8 }} type="password" autoComplete="new-password" placeholder="Повторіть новий пароль" value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} />
+        {msg && <div className={msg.err ? 'error' : 'faint'} style={{ marginTop: 8 }}>{msg.m}</div>}
+        <button className="btn primary block" style={{ marginTop: 12 }} disabled={busy || !pw.current || pw.next.length < 8} onClick={change}>Змінити пароль</button>
+      </div>
+    </>
   );
 }

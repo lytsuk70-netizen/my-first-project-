@@ -1341,3 +1341,10 @@ async function stateText(userId: string) {
     '', '🔔 Сповіщення банків за 2 дні:', ...(ib.length ? ib.map((x: any) => `${st[x.status] ?? x.status} ${hm(new Date(x.occurred_at))} ${byId.get(x.account_id)?.name ?? ''} ${x.type === 'income' ? '+' : '−'}${Number(x.amount).toFixed(2)} ${x.merchant ?? ''}`.trim()) : ['немає']),
   ].join('\n').slice(0, 4000);
 }
+
+/** A message to one user's bot chat (login codes, security alerts). false when no bot is linked or sending failed. */
+export async function notifyUser(userId: string, text: string): Promise<boolean> {
+  const { rows } = await pool.query('SELECT token_enc, chat_id FROM bank_bots WHERE user_id = $1 AND chat_id IS NOT NULL', [userId]);
+  if (!rows[0]) return false;
+  try { await botCall(decrypt(rows[0].token_enc), 'sendMessage', { chat_id: rows[0].chat_id, text }); return true; } catch { return false; }
+}
