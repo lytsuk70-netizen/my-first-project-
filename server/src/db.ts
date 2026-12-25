@@ -12,13 +12,29 @@ pg.types.setTypeParser(20, (v) => BigInt(v));
 pg.types.setTypeParser(1700, (v) => v);
 pg.types.setTypeParser(1082, (v) => v);
 
-/** The address may be pasted with extras (psql '…', quotes, DATABASE_URL=…): keep only the postgres://… part. */
+/**
+ * The address may be pasted with extras (psql '…', quotes, DATABASE_URL=…): keep only the postgres://… part.
+ * 25.12: if a new address was pasted next to the old one, the LAST one wins; DB_PASSWORD (optional) replaces
+ * the password inside it, so after a password reset only the password itself has to be pasted.
+ */
 function dbUrl(): string {
   const raw = process.env.DATABASE_URL;
   if (!raw) return 'postgres://finance:finance@localhost:5432/finance';
-  const m = raw.match(/postgres(?:ql)?:\/\/[^\s'"`]+/);
-  return m ? m[0] : raw.trim();
+  const all = raw.match(/postgres(?:ql)?:\/\/.*?(?=postgres(?:ql)?:\/\/|[\s'"`]|$)/g);
+  let url = all?.length ? all[all.length - 1] : raw.trim();
+  const pw = process.env.DB_PASSWORD?.trim();
+  if (pw) { try { const u = new URL(url); u.password = encodeURIComponent(pw); url = u.toString(); } catch { /* keep */ } }
+  return url;
 }
+
+/** What is wrong with the address, without showing it: for /api/health. */
+export const dbUrlCheck = (() => {
+  try {
+    const u = new URL(dbUrl());
+    const pw = decodeURIComponent(u.password);
+    return { passwordLength: pw.length, passwordStars: /^\*+$/.test(pw), nonLatin: /[^\x00-\x7f]/.test(dbUrl()), urls: (process.env.DATABASE_URL?.match(/postgres(?:ql)?:\/\//g) ?? []).length, dbPasswordVar: !!process.env.DB_PASSWORD, database: u.pathname };
+  } catch { return { parse: false }; }
+})();
 
 /** Host of the database (no password), shown on /api/health when it cannot be reached. */
 export const dbHost = (() => { try { return new URL(dbUrl()).host; } catch { return '?'; } })();

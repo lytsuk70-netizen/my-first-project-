@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z, ZodError } from 'zod';
-import { pool, dbHost } from './db.js';
+import { pool, dbHost, dbUrlCheck } from './db.js';
 import { usage } from './dbUsage.js';
 import { MoneyError } from './engine/money.js';
 import { parseVoice } from './engine/parser.js';
@@ -169,7 +169,7 @@ export function createApp() {
   api.get('/health', async (_req, res) => {
     const startErr = (globalThis as any).__gokStartError as string | null | undefined;
     try { await pool.query('SELECT 1'); } catch (e: any) {
-      res.status(500).json({ error: 'database', host: dbHost, code: e?.code ?? null, message: String(e?.message || (e?.errors ?? []).map((x: any) => x?.message).join('; ') || e).replace(/\/\/[^@\s]*@/g, '//***@'), startError: startErr ?? null });
+      res.status(500).json({ error: 'database', host: dbHost, code: e?.code ?? null, message: String(e?.message || (e?.errors ?? []).map((x: any) => x?.message).join('; ') || e).replace(/\/\/[^@\s]*@/g, '//***@'), startError: startErr ?? null, url: dbUrlCheck });
       return;
     }
     if (startErr) { res.status(500).json({ error: 'start', startError: startErr }); return; }
