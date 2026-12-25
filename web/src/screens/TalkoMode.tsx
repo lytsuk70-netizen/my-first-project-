@@ -97,6 +97,7 @@ export function TalkoShell() {
   const [tab, setTab] = useSticky<Tab>('tab', 'expense');
   const [seen, setSeen] = useState<Set<Tab>>(() => new Set([tab]));
   useEffect(() => { setSeen((x) => x.has(tab) ? x : new Set([...x, tab])); }, [tab]);
+  useEffect(() => { (window as unknown as { __gokTab?: string }).__gokTab = tab; }, [tab]); // snapshot.ts saves only «Витрати»
   // the last known TALKO data is shown at once from the phone's memory, then refreshed in the background
   const [data, setDataRaw] = useState<BaseData>(() => readCache('gok.base', EMPTY));
   const setData = useCallback((f: (d: BaseData) => BaseData) => setDataRaw((d) => { const n = f(d); writeCache('gok.base', n); return n; }), []);

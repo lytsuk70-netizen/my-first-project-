@@ -5,11 +5,13 @@ import './styles.css';
 import './pullRefresh';
 import './noSideways';
 import { hookTyping } from './sounds';
+import { startSnapshots } from './snapshot';
 hookTyping();
 // iOS shows :active (the press highlight) only when the page listens to touches
 document.addEventListener('touchstart', () => {}, { passive: true });
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+startSnapshots();
 
 // open instantly from the phone's cache, even when the server is asleep (see public/sw.js)
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
