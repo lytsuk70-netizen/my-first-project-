@@ -22,7 +22,10 @@ function dbUrl(): string {
   if (!raw) return 'postgres://finance:finance@localhost:5432/finance';
   const all = raw.match(/postgres(?:ql)?:\/\/.*?(?=postgres(?:ql)?:\/\/|[\s'"`]|$)/g);
   let url = all?.length ? all[all.length - 1] : raw.trim();
-  const pw = process.env.DB_PASSWORD?.trim();
+  let pw = process.env.DB_PASSWORD?.trim().replace(/^['"]|['"]$/g, '');
+  // a whole address or a «PGPASSWORD=…» line pasted instead of the password itself: take only the password
+  if (pw && /postgres(?:ql)?:\/\//.test(pw)) { try { pw = decodeURIComponent(new URL(pw.match(/postgres(?:ql)?:\/\/[^\s'"`]+/)![0]).password); } catch { /* keep */ } }
+  else if (pw && /PASSWORD\s*=/.test(pw)) pw = pw.replace(/^.*PASSWORD\s*=\s*/s, '').split(/\s/)[0].replace(/^['"]|['"]$/g, '');
   if (pw) { try { const u = new URL(url); u.password = encodeURIComponent(pw); url = u.toString(); } catch { /* keep */ } }
   return url;
 }
