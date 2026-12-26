@@ -10,7 +10,7 @@ let timer = 0;
 function take() {
   if ((window as unknown as { __gokTab?: string }).__gokTab !== 'expense' || !('caches' in window)) return;
   const root = document.getElementById('root');
-  if (!root || !root.querySelector('.m-entry.exp')) return;
+  if (!root || !root.querySelector('.m-entry.exp') || root.querySelector('.m-hist, .m-picker-top')) return; // 26.12: never keep a History screen as the start picture
   const copy = root.cloneNode(true) as HTMLElement;
   copy.querySelectorAll('.overlay, .sheet, .m-modal, [class*="toast"], [role="dialog"]').forEach((el) => el.remove());
   const html = copy.innerHTML;

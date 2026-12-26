@@ -909,10 +909,12 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
   for (const g of groupDays(items)) { if (drawn >= limit) break; days.push(g); drawn += g[1].length; }
   return (
     <>
-      {days.map(([d, list]) => (
-        <div key={d}>
-          {!compact && <div className="day-head"><span>{fmtDay(d, lang, t)}</span><span className="num">{sumByCurrency(list)}</span></div>}
-          {compact && dayHeads && <div className="m-day">{d === todayISO() ? (list[0]?.type === 'income' ? 'Отримано сьогодні' : 'Витрачено сьогодні') : d === isoDay(-1) ? (list[0]?.type === 'income' ? 'Отримано вчора' : 'Витрачено вчора') : fmtDay(d, lang, t)}: <b className="num">{sumByCurrency(list)}</b></div>}
+      {days.map(([d, list]) => { const sum = sumByCurrency(list); return (
+        // 26.12: «ср, 23 грудня: 2 190» over Дім rows 8 500 + 500 + 3 500 — 2 190 was that day's Моно total: the iPhone kept the
+        // pinned day line painted from the list shown before. The key holds the rows and the sum, so any change builds a new line.
+        <div key={d + '|' + sum + '|' + list.map((x) => x.id).join(',')}>
+          {!compact && <div className="day-head"><span>{fmtDay(d, lang, t)}</span><span className="num">{sum}</span></div>}
+          {compact && dayHeads && <div className="m-day">{d === todayISO() ? (list[0]?.type === 'income' ? 'Отримано сьогодні' : 'Витрачено сьогодні') : d === isoDay(-1) ? (list[0]?.type === 'income' ? 'Отримано вчора' : 'Витрачено вчора') : fmtDay(d, lang, t)}: <b className="num">{sum}</b></div>}
           <div className="list">
             {list.map((i) => {
               const x = gone === i.id ? -2000 : drag?.id === i.id ? drag.x : swiped === i.id ? -OPEN_L : swipedR === i.id ? OPEN_R : 0;
@@ -944,7 +946,7 @@ function TxList({ items, compact, dayHeads, selected, onSelect, actions, onDelet
             })}
           </div>
         </div>
-      ))}
+      ); })}
       {drawn < items.length && <div ref={more} className="empty">…</div>}
     </>
   );
@@ -1888,7 +1890,7 @@ function THistory({ type, onClose, only }: { type: 'income' | 'expense'; onClose
           <div>{type === 'expense' ? 'Витрачено' : 'Отримано'} {query ? 'за весь час' : 'за період'}: <b className="num">{total}</b>{loading && ' · оновлюю…'}</div>
         </div>
         {items === null && loading ? <div className="empty">Завантаження…</div> : (
-          <TxList items={shown} onSelect={(id) => { const it = shown.find((x) => x.id === id); if (it) setOpenTx(it); }}
+          <TxList key={key} items={shown} onSelect={(id) => { const it = shown.find((x) => x.id === id); if (it) setOpenTx(it); }}
             onDelete={async (i) => { enqueue({ id: SY.uid(), kind: 'delete', txId: i.id, at: new Date().toISOString(), tries: 0, item: i }); }} />
         )}
       </div>
