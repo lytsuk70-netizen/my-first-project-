@@ -375,7 +375,9 @@ function evalExpr(expr: string): string | null {
   let r = out[0] as number;
   for (let i = 1; i < out.length; i += 2) r = out[i] === '+' ? r + (out[i + 1] as number) : r - (out[i + 1] as number);
   if (!Number.isFinite(r)) return null;
-  return String(Math.round(r * 100) / 100).replace('.', ',');
+  // 26.12: round to kopecks without float errors (1,005 → 1,01; 0,285 → 0,29), half away from zero
+  const cents = Math.round(Number(Math.abs(r).toPrecision(12) + 'e2')) * Math.sign(r);
+  return String(cents / 100).replace('.', ',');
 }
 
 const PAGE = 4;
