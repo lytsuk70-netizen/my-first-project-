@@ -44,7 +44,9 @@ async function checkForUpdate() {
     if (!fresh || fresh === runningScript) return;
     if (sessionStorage.getItem('gok.updated') === fresh) return; // reload at most once per version
     sessionStorage.setItem('gok.updated', fresh);
-    await caches.open('gok-shell-v2').then((c) => c.delete('/')).catch(() => {});
+    // 26.12 Юрій «не треба було весь час перезавантажувати»: the old page was dropped from a cache that no longer exists
+    // (gok-shell-v2), so the reload opened the old version again. Now the cached page goes from every app cache.
+    await caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('gok-shell')).map((k) => caches.open(k).then((c) => c.delete('/'))))).catch(() => {});
     location.reload();
   } catch { /* offline: keep the cached version */ }
 }
