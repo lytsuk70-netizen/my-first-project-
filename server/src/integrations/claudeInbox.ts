@@ -194,7 +194,7 @@ export async function poll(userId: string) {
       if (t) d = await talko(userId, 'talko_journal_delete', { entryId: id, expectedVersion: version, confirmed: true, confirmationToken: t, confirmationReason: 'Оброблено застосунком «Гроші ОК»' }).catch((er) => ({ error: er?.message }));
       if (!d?.deleted) console.error('inbox delete', id, JSON.stringify(d).slice(0, 300));
     }
-  } catch (e: any) { console.error('claude inbox', e?.message ?? e); }
+  } catch (e: any) { if (!/TALKO не підключено/.test(String(e?.message ?? e))) console.error('claude inbox', e?.message ?? e); } // 26.12: TALKO is off on purpose, so this isn't an error to log every minute
   finally { busy.delete(userId); }
 }
 
