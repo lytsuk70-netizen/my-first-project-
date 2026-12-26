@@ -172,23 +172,27 @@ export function TalkoShell() {
     document.addEventListener('visibilitychange', tick);
     return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', tick); };
   }, [loadAccounts, loadBank]);
-  const bankOver: Ctx['bankOver'] = Object.fromEntries(bankRaw.filter((x) => x.talkoId).map((x) => [String(x.talkoId),
-    { categoryId: x.categoryId, comment: (x.fixedNote ? x.fixedNote : /^(SurfCafe|МИЙ САМ|PLAY ресторан|Аналіз — OXFMED|Nebesnii Migdal Ozerna|Небесний мигдаль)$/.test(x.merchant ?? '') ? x.merchant : x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? '')) }]));
-  const bankLocal: TTx[] = bankRaw.filter((x) => !x.talkoId).map((x) => {
+  // 26.12 audit: worked out only when the bot's list changes, not on every tab tap
+  const bankOver: Ctx['bankOver'] = useMemo(() => Object.fromEntries(bankRaw.filter((x) => x.talkoId).map((x) => [String(x.talkoId),
+    { categoryId: x.categoryId, comment: (x.fixedNote ? x.fixedNote : /^(SurfCafe|МИЙ САМ|PLAY ресторан|Аналіз — OXFMED|Nebesnii Migdal Ozerna|Небесний мигдаль)$/.test(x.merchant ?? '') ? x.merchant : x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? '')) }])), [bankRaw]);
+  const bankLocal: TTx[] = useMemo(() => bankRaw.filter((x) => !x.talkoId).map((x) => {
     const at = new Date(x.occurredAt);
     return { id: 'bank-' + x.id, type: x.type, amount: String(x.amount).replace(/\s/g, '').replace(',', '.'), currency: x.currency || 'UAH', accountId: x.accountId,
       categoryId: x.categoryId, categoryName: data.categories.find((c) => c.id === x.categoryId)?.name ?? null,
       comment: (x.fixedNote ? x.fixedNote : /^(SurfCafe|МИЙ САМ|PLAY ресторан|Аналіз — OXFMED|Nebesnii Migdal Ozerna|Небесний мигдаль)$/.test(x.merchant ?? '') ? x.merchant : x.note ? `${x.note}${x.merchant ? ' — ' + x.merchant : ''}` : (x.merchant ?? '')), counterparty: '', occurredAt: x.occurredAt,
       localDate: at.toLocaleDateString('sv-SE', { timeZone: 'Europe/Kyiv' }), time: at.toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' }) };
-  });
+  }), [bankRaw]); // eslint-disable-line react-hooks/exhaustive-deps
   // 21.12 Юрій: pull to refresh reloads the data in place — no page reload, no black screen
   useEffect(() => {
     (window as any).__gokRefresh = async () => { SY.kick(); await load().catch(() => {}); setVersion((v) => v + 1); };
     return () => { delete (window as any).__gokRefresh; };
   }); // eslint-disable-line react-hooks/exhaustive-deps
+  // 26.12 audit: a tab tap used to re-draw every open screen (all lists); now screens re-draw only when their data changes
+  const orderKey = order.a.join(',') + '|' + order.c.join(',');
+  const ctx: Ctx = useMemo(() => {
   const pendingDeltas = [...outbox.flatMap(opDeltas), ...bankLocal.map((x): [string, number] => [x.accountId, (x.type === 'expense' ? -1 : 1) * Number(x.amount)])];
   const allAccounts = byOrder(applyDeltas(data.accounts, pendingDeltas), order.a);
-  const ctx: Ctx = {
+  return {
     ...data, accounts: allAccounts.filter((a) => !a.archived), allAccounts, categories: byOrder(applyCatOps(data.categories, outbox), order.c), version, error, outbox, syncErr,
     enqueue: (op) => { countUse(op); SY.enqueue(op); },
     // after a write only balances and lists change; categories/projects are reloaded only when they were edited
@@ -196,6 +200,8 @@ export function TalkoShell() {
     changedAll: async () => { await load(); setVersion((v) => v + 1); },
     toast, bankLocal, bankOver,
   };
+  }, [data, outbox, bankLocal, bankOver, version, error, syncErr, orderKey, toast, load, loadAccounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const screens = useMemo(() => ({ expense: <TEntry type="expense" />, income: <TEntry type="income" />, accounts: <TAccounts />, feed: <TFeed /> }), []);
   const nav: Array<[Tab, string, JSX.Element, string]> = [
     ['expense', t.expenses, Icons.minus, 'expense'], ['income', t.income, Icons.plus, 'income'], ['accounts', t.accounts, Icons.wallet, ''],
     ['feed', t.feed, Icons.list, ''], ['menu', t.menu, Icons.menu, ''],
@@ -205,10 +211,10 @@ export function TalkoShell() {
       <main className="app">
         {error && <div className="error" style={{ marginTop: 12 }}>{error}</div>}
         {/* screens once opened stay ready in memory, so going back to them is instant (14.12); hidden ones just wait */}
-        {seen.has('expense') && <div style={{ display: tab === 'expense' ? undefined : 'none' }}><TEntry type="expense" /></div>}
-        {seen.has('income') && <div style={{ display: tab === 'income' ? undefined : 'none' }}><TEntry type="income" /></div>}
-        {seen.has('accounts') && <div style={{ display: tab === 'accounts' ? undefined : 'none' }}><TAccounts /></div>}
-        {seen.has('feed') && <div style={{ display: tab === 'feed' ? undefined : 'none' }}><TFeed /></div>}
+        {seen.has('expense') && <div style={{ display: tab === 'expense' ? undefined : 'none' }}>{screens.expense}</div>}
+        {seen.has('income') && <div style={{ display: tab === 'income' ? undefined : 'none' }}>{screens.income}</div>}
+        {seen.has('accounts') && <div style={{ display: tab === 'accounts' ? undefined : 'none' }}>{screens.accounts}</div>}
+        {seen.has('feed') && <div style={{ display: tab === 'feed' ? undefined : 'none' }}>{screens.feed}</div>}
         {tab === 'menu' && <TMenu />}
       </main>
       <nav className="nav">

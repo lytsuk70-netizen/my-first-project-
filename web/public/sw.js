@@ -7,7 +7,7 @@
  * served from the cache only when all of them are there — otherwise a new version could open
  * without its styles (v1 had that bug).
  */
-const CACHE = 'gok-shell-v89';
+const CACHE = 'gok-shell-v90';
 // the last picture of the «Витрати» screen, saved by the app (snapshot.ts); kept across versions
 const SNAP = 'gok-snap';
 // app icons and the category pictures (public/cat) — kept on the phone so everything shows without internet
