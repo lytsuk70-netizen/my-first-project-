@@ -68,7 +68,10 @@ export async function checkBalances(userId: string, force = false) {
     // the card whose balance this account follows (Приват: the main card; other cards' money may sit elsewhere)
     const best = list.map((c) => ({ ...c, diff: Math.round((c.bal - app) * 100) / 100 })).sort((x, y) => Math.abs(x.diff) - Math.abs(y.diff))[0];
     const was = before.get(accId);
-    const off = Math.abs(best.diff) >= 1;
+    // 27.12 Юрій: kopecks are rounded the usual way (under 50 down, from 50 up) before comparing, so kopecks alone never
+    // raise a warning; only whole hryvnias that differ after rounding both sides do.
+    const uah = (v: number) => Math.sign(v) * Math.round(Math.abs(v));
+    const off = uah(best.bal) !== uah(app);
     if (off && (was === undefined || Math.abs(best.diff - was) >= 1)) {
       out.push(`⚠️ Залишок не збігається — ${a.name} (${best.card}): у банку ${fmt(best.bal)}, у застосунку ${fmt(app)}, різниця ${fmt(Math.abs(best.diff))} (${best.diff > 0 ? 'у банку більше' : 'у застосунку більше'}). Можливо, якийсь платіж не записаний або записаний двічі.`);
     } else if (!off && was !== undefined && Math.abs(was) >= 1) {
