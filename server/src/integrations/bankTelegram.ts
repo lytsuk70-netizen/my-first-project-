@@ -22,7 +22,7 @@ async function gram() {
   return { TelegramClient: t.TelegramClient, Api: t.Api, StringSession: s.StringSession, NewMessage: e.NewMessage };
 }
 
-interface Live { client: any; chatId: string | null; entity: any; queue: Promise<void> }
+interface Live { client: any; chatId: string | null; entity: any; queue: Promise<void>; lastId?: number; fails?: number; warnedAt?: number }
 const live = new Map<string, Live>();
 const login = new Map<string, { client: any; phone: string; apiId: number; apiHash: string; hash: string; at: number }>();
 
@@ -180,6 +180,39 @@ export async function startAll() {
   for (const r of rows) run(r.user_id).catch((e) => console.error('[bank-tg] start', e?.message ?? e));
   // safety net: every 10 minutes read the bank chat again (a dropped connection must not lose a payment)
   setInterval(() => { if (!roundAllowed('bank-catchup', 3 * 3600_000)) return; for (const uid of live.keys()) catchUp(uid).catch(() => {}); }, 60 * 60_000).unref();
+  // 27.12 Юрій «щоб усі платежі приходили вчасно»: every 5 minutes the last notices of the bank chat are looked at
+  // (Telegram only, no database unless something new): a notice the live connection missed is processed now, and a
+  // connection that stopped working is restarted. If the bank chat can't be read for ~20 minutes the bot says so.
+  setInterval(() => { for (const uid of live.keys()) watchPrivat(uid).catch(() => {}); }, 5 * 60_000).unref();
+}
+
+async function watchPrivat(userId: string) {
+  const l = live.get(userId); if (!l || !l.entity || !l.chatId || l.lastId === undefined) return;
+  try {
+    const msgs: any[] = await withTimeout(l.client.getMessages(l.entity, { limit: 15 }), 30_000);
+    l.fails = 0;
+    const missed = msgs.filter((m) => !m.out && m.id > (l.lastId ?? 0)).sort((a, b) => a.id - b.id);
+    if (!missed.length) return;
+    // the live listener should have had these: if they are older than 3 minutes it is stuck — reconnect it
+    const stuck = missed.some((m) => Date.now() / 1000 - Number(m.date) > 180);
+    for (const m of missed) l.queue = l.queue.then(() => handle(userId, l.chatId!, m)).catch((e) => console.error('[bank-tg] watch', e?.message ?? e));
+    await l.queue;
+    if (stuck) { console.warn('[bank-tg] live listener missed', missed.length, '— reconnecting'); run(userId).catch(() => {}); }
+  } catch (e: any) {
+    l.fails = (l.fails ?? 0) + 1;
+    console.error('[bank-tg] watch failed', l.fails, e?.errorMessage ?? e?.message ?? e);
+    if (l.fails >= 2) run(userId).catch(() => {});
+    if (l.fails >= 4 && Date.now() - (l.warnedAt ?? 0) > 6 * 3600_000) {
+      l.warnedAt = Date.now();
+      const msg = String(e?.errorMessage ?? e?.message ?? e);
+      await notifyOwners(/AUTH_KEY|SESSION_REVOKED|USER_DEACTIVATED/.test(msg)
+        ? '⚠️ Telegram відключив читання повідомлень ПриватБанку (сесія закінчилась). Платежі Привату зараз не надходять. Напишіть Claude — підключимо знову за хвилину.'
+        : '⚠️ Вже 20 хвилин не можу прочитати повідомлення ПриватБанку в Telegram. Пробую підключитись знову. Якщо платежі Привату не з\'являтимуться — напишіть Claude.');
+    }
+  }
+}
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 }
 
 async function run(userId: string) {
@@ -229,6 +262,7 @@ async function catchUp(userId: string) {
   // after a long stop (20.12: database down for days) up to 500 missed notices are read, oldest first
   const msgs: any[] = await l.client.getMessages(l.entity, { limit: 500, ...(last ? { minId: last } : {}) });
   const fresh = msgs.filter((m) => !m.out && (last || Date.now() / 1000 - m.date < 72 * 3600)).sort((a, b) => a.id - b.id);
+  l.lastId = Math.max(l.lastId ?? 0, last, ...msgs.map((m) => Number(m.id) || 0));
   for (const m of fresh) l.queue = l.queue.then(() => handle(userId, l.chatId!, m)).catch((e) => console.error('[bank-tg] catch-up', e?.message ?? e));
   await l.queue;
 }
@@ -270,6 +304,7 @@ async function handle(userId: string, chatId: string, m: any) {
   const ins = await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (user_id, chat_id, msg_id) DO NOTHING RETURNING id`, [userId, chatId, m.id, text || '—', at]);
   await pool.query('UPDATE tg_user_sessions SET last_msg_id = GREATEST(last_msg_id, $2) WHERE user_id = $1', [userId, m.id]);
+  const lv = live.get(userId); if (lv && chatId === lv.chatId) lv.lastId = Math.max(lv.lastId ?? 0, Number(m.id) || 0);
   if (!ins.rows.length || !text) return; // seen before
   const id = ins.rows[0].id as number;
   let r: any;
@@ -485,7 +520,7 @@ async function processItem(userId: string, id: number, text: string, at: Date, p
   await pool.query('UPDATE bank_inbox SET type = $2, amount = $3, currency = $4, merchant = $5, account_id = $6, category_id = $7, fixed_note = $8 WHERE id = $1',
     [id, type, p.amount, currency, merchant, accountId, categoryId, fixed]);
   // money moved between Юрій's own accounts and already entered in the app as a transfer: not asked about (Юрій, 10.12)
-  if (type && !ownMoney && await transferCovers(userId, { type, accountId, amount: p.amount!, at })) {
+  if (type && !ownMoney && await transferCovers(userId, { type, accountId, amount: p.amount!, at, id })) {
     await pool.query("UPDATE bank_inbox SET status = 'transfer' WHERE id = $1", [id]);
     return { status: 'skip' as const };
   }
@@ -516,8 +551,9 @@ export async function save(userId: string, id: number, choice: { categoryId: str
   // the very same notification already handled (e.g. forwarded to the bot and also seen in the bank chat)
   const { rows: twin } = await pool.query(`SELECT 1 FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status IN ('saved','dup')
     AND regexp_replace(raw, '\\s+', ' ', 'g') = regexp_replace($3, '\\s+', ' ', 'g')
-    AND (raw NOT LIKE 'monobank %' OR abs(extract(epoch FROM occurred_at - $4::timestamptz)) < 120) LIMIT 1`, [userId, id, it.raw, it.occurred_at]);
-  // 27.12: a Mono line has no time in its text («monobank −150.00 ₴ Никита Сыночек»), so the same payment on another day is NOT a repeat
+    AND raw NOT LIKE 'monobank %' AND $3 NOT LIKE 'monobank %' LIMIT 1`, [userId, id, it.raw]);
+  // 27.12: a Mono line has no time in its text («monobank −150.00 ₴ Никита Сыночек»), so equal text is NOT the same payment.
+  // A Mono payment is told apart by its own operation id (one row per id, webhook and statement alike) — not by text.
   if (twin.length) {
     await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
     return { status: 'dup' };
@@ -651,14 +687,20 @@ export async function inbox(userId: string) {
 }
 
 /** Is there a transfer (entered in the app) that this bank notice is one side of? Same account, sum and day (±1). */
-async function transferCovers(userId: string, x: { type: string; accountId: string | null; amount: string; at: Date }) {
+async function transferCovers(userId: string, x: { type: string; accountId: string | null; amount: string; at: Date; id?: number }) {
   const { rows } = await pool.query(
     "SELECT from_account_id, to_account_id, amount::text, amount_to::text FROM talko_transfer_log WHERE user_id = $1 AND op_date BETWEEN ($2::timestamptz AT TIME ZONE 'Europe/Kyiv')::date - 1 AND ($2::timestamptz AT TIME ZONE 'Europe/Kyiv')::date + 1",
     [userId, x.at.toISOString()]);
   const a = num(x.amount);
-  return rows.some((t: any) => x.type === 'income'
+  const hits = rows.filter((t: any) => x.type === 'income'
     ? (!x.accountId || t.to_account_id === x.accountId) && num(t.amount_to ?? t.amount) === a
-    : (!x.accountId || t.from_account_id === x.accountId) && num(t.amount) === a);
+    : (!x.accountId || t.from_account_id === x.accountId) && num(t.amount) === a).length;
+  if (!hits) return false;
+  // 27.12: one transfer stands for ONE notice on each side — a second payment of the same sum the next day is a new payment
+  const { rows: used } = await pool.query(`SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND status = 'transfer' AND type = $2
+    AND ($3::text IS NULL OR account_id = $3) AND abs(extract(epoch FROM occurred_at - $4::timestamptz)) < 2 * 86400
+    AND replace(replace(amount, ' ', ''), ',', '.')::numeric = $5 AND ($6::int IS NULL OR id <> $6)`, [userId, x.type, x.accountId, x.at.toISOString(), a, x.id ?? null]);
+  return hits > used[0].n;
 }
 /**
  * Transfers made in the app (also ones still on the phone, not in TALKO yet): bank notices that are their two sides
@@ -1149,28 +1191,29 @@ export async function notifyOwners(text: string) {
  * A monobank payment (webhook or statement) goes the same way as a Приват notice: payee rules, duplicate check,
  * bot message with category buttons. One row per monobank operation id, so a repeat is ignored.
  */
-export async function handleMono(userId: string, accountId: string, item: { id: string; time: number; amount: number; description?: string; comment?: string; currencyCode?: number; operationAmount?: number; counterIban?: string }) {
-  if (!item?.id || !item.amount) return;
+export async function handleMono(userId: string, accountId: string, item: { id: string; time: number; amount: number; description?: string; comment?: string; currencyCode?: number; operationAmount?: number; counterIban?: string }): Promise<boolean> {
+  if (!item?.id || !item.amount) return false;
   const at = new Date(Number(item.time) * 1000);
   const type: 'income' | 'expense' = item.amount < 0 ? 'expense' : 'income';
   const amount = (Math.abs(item.amount) / 100).toFixed(2);
   const merchant = String(item.description ?? '').replace(/\s+/g, ' ').trim();
   const raw = `monobank ${type === 'expense' ? '−' : '+'}${amount} ₴ ${merchant}${item.comment ? ' · ' + item.comment : ''}`;
-  await handleReady(userId, 'mono', String(item.id), raw, at, { amount, currency: 'UAH', type, merchant, accountId }, item.counterIban);
+  return handleReady(userId, 'mono', String(item.id), raw, at, { amount, currency: 'UAH', type, merchant, accountId }, item.counterIban);
 }
 
 /** A payment that arrives already parsed (monobank, Кредобанк SMS): one inbox row per key, then the Приват way. */
-export async function handleReady(userId: string, chat: string, key: string, raw: string, at: Date, pre: Pre, counterIban?: string) {
+export async function handleReady(userId: string, chat: string, key: string, raw: string, at: Date, pre: Pre, counterIban?: string): Promise<boolean> {
   let h = 0; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) % 9007199254740881;
   const ins = await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (user_id, chat_id, msg_id) DO NOTHING RETURNING id`, [userId, chat, h, raw, at]);
-  if (!ins.rows.length) return;
+  if (!ins.rows.length) return false;
   const id = ins.rows[0].id as number;
   if (counterIban) await pool.query('UPDATE bank_inbox SET counter_iban = $2 WHERE id = $1', [id, String(counterIban).replace(/\s/g, '').toUpperCase().slice(0, 34)]);
   let r: any;
   try { r = await processItem(userId, id, raw, at, pre); }
   catch (e: any) { await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]); r = { status: 'error', error: e?.message ?? String(e) }; }
   await notifyBot(userId, id, r).catch((e) => console.error('[bank] notify', e?.message ?? e));
+  return true;
 }
 
 /**

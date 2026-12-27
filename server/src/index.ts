@@ -8,7 +8,7 @@ import { startScheduler as startBackups } from './backup.js';
 import { startTransferArchiver } from './integrations/transferQueue.js';
 import { startTalkoMirror } from './integrations/talkoMirror.js';
 import { startClaudeInbox } from './integrations/claudeInbox.js';
-import { backfillIbans } from './integrations/monoHook.js';
+import { backfillIbans, startMonoWatch } from './integrations/monoHook.js';
 import { startAll as startBankTelegram, startAllBots as startBankBots, startArchiver as startBankArchiver } from './integrations/bankTelegram.js';
 
 // a forgotten promise in a background job must not stop the whole app for Юрій
@@ -29,6 +29,7 @@ function startIntegrations() {
   startTalkoMirror();
   startClaudeInbox();
   setTimeout(() => backfillIbans().catch((e) => console.error('mono iban backfill', e?.message ?? e)), 30_000);
+  startMonoWatch();
   startBackups();
 }
 // A database problem must not stop the web server: it keeps answering (health shows why) and retries.

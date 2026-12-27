@@ -94,38 +94,67 @@ export async function onEvent(key: string, body: any) {
   if (!h) return;
   if (!(h.cards ?? []).includes(String(body.data.account))) return;
   await pool.query('UPDATE mono_hooks SET last_event = now() WHERE user_id = $1', [h.user_id]);
+  seen.add(String(body.data.statementItem.id));
   await handleMono(h.user_id, await accountFor(h.user_id, String(body.data.account), h.account_id, h.fop_cards ?? []), body.data.statementItem);
 }
 
+/** Mono operations already handled since this start (webhook or statement): a later round skips them without the database. */
+const seen = new Set<string>();
+const BASE = () => (process.env.RENDER_EXTERNAL_URL || 'https://groshi-ok.onrender.com').replace(/\/$/, '');
+
 /**
- * After every server start (deploys too): the last 2 days of each Mono card are read once. A payment whose webhook
- * came while the server was restarting is processed now (20.12: 3 ₴ Моно → Кредо was lost that way), IBANs missing on
- * saved rows are filled in, and waiting transfers are paired again — the bot sorts it out itself.
+ * After every server start (deploys too) and then every 2 hours (27.12 Юрій «щоб усі платежі приходили вчасно, без помилок»):
+ * - monobank stops sending to a webhook that failed a few times (e.g. while the server restarted): the address is
+ *   checked and set again if it is gone, and the bot says so;
+ * - the last 2 days of each card are read: a payment whose webhook never came is processed now (the bot tells that it
+ *   came late), IBANs missing on saved rows are filled in, waiting transfers are paired again.
  */
-export async function backfillIbans() {
-  const { rows } = await pool.query('SELECT user_id, token_enc, cards, account_id, fop_cards FROM mono_hooks');
+export async function backfillIbans() { return monoRound(true); }
+export function startMonoWatch() {
+  setInterval(() => monoRound(false).catch((e) => console.error('[mono] round', e?.message ?? e)), 2 * 3600_000).unref();
+}
+async function monoRound(first: boolean) {
+  const { rows } = await pool.query('SELECT user_id, token_enc, cards, account_id, fop_cards, hook_key FROM mono_hooks');
   for (const h of rows) {
     const token = decrypt(h.token_enc);
-    // which card is the ФОП account (connections made before 26.12 don't know it yet)
+    const notes: string[] = [];
+    // which card is the ФОП account (connections made before 26.12 don't know it yet), and is the webhook still there
     let fop: string[] = h.fop_cards ?? [];
-    const info = await mono(token, '/personal/client-info').catch(() => null);
-    if (info) { fop = fopIds(info); await pool.query('UPDATE mono_hooks SET fop_cards = $2 WHERE user_id = $1', [h.user_id, JSON.stringify(fop)]); }
+    const info = await mono(token, '/personal/client-info').catch((e) => { console.error('[mono] client-info', e?.message ?? e); return null; });
+    if (info) {
+      fop = fopIds(info);
+      if (first) await pool.query('UPDATE mono_hooks SET fop_cards = $2 WHERE user_id = $1', [h.user_id, JSON.stringify(fop)]);
+      const want = `${BASE()}/api/hooks/mono/${h.hook_key}`;
+      if (info.webHookUrl !== want) {
+        await new Promise((r) => setTimeout(r, 61_000));
+        const ok = await mono(token, '/personal/webhook', { method: 'POST', body: JSON.stringify({ webHookUrl: want }) }).then(() => true, (e) => { console.error('[mono] webhook', e?.message ?? e); return false; });
+        notes.push(ok ? '🔧 monobank перестав надсилати платежі на сервер — підключив знову.' : '⚠️ monobank перестав надсилати платежі, а підключити знову не вдалося. Напишіть Claude.');
+      }
+    }
     await new Promise((r) => setTimeout(r, 61_000)); // monobank allows one request a minute
     const from = Math.floor((Date.now() - 2 * 86400_000) / 1000);
+    let late = 0;
     for (let i = 0; i < (h.cards ?? []).length; i++) {
       if (i) await new Promise((r) => setTimeout(r, 61_000));
-      const items: any[] = await mono(token, `/personal/statement/${h.cards[i]}/${from}`).catch(() => []);
+      const items: any[] = await mono(token, `/personal/statement/${h.cards[i]}/${from}`).catch((e) => { console.error('[mono] statement', e?.message ?? e); return []; });
       for (const it of items.sort((a, b) => a.time - b.time)) {
-        if (it.counterIban) {
-          let k = 0; for (const ch of String(it.id)) k = (k * 31 + ch.charCodeAt(0)) % 9007199254740881;
+        const sid = String(it.id);
+        if (!first && seen.has(sid)) continue;
+        if (first && it.counterIban) {
+          let k = 0; for (const ch of sid) k = (k * 31 + ch.charCodeAt(0)) % 9007199254740881;
           await pool.query("UPDATE bank_inbox SET counter_iban = $3 WHERE user_id = $1 AND chat_id = 'mono' AND msg_id = $2 AND counter_iban IS NULL",
             [h.user_id, k, String(it.counterIban).replace(/\s/g, '').toUpperCase()]);
         }
-        await handleMono(h.user_id, await accountFor(h.user_id, h.cards[i], h.account_id, fop), it); // already saved → nothing happens
+        const fresh = await handleMono(h.user_id, await accountFor(h.user_id, h.cards[i], h.account_id, fop), it); // already saved → nothing happens
+        seen.add(sid);
+        if (fresh && Date.now() / 1000 - Number(it.time) > 600) late++;
       }
     }
-    const m = await pairTransfers(h.user_id);
-    const lines = [...new Set(m.values())].filter(Boolean);
-    if (lines.length) await notifyOwners(lines.join('\n'));
+    if (late) notes.push(`⏱ ${late} ${late === 1 ? 'платіж' : 'платежі(в)'} monobank не прийшли вчасно — знайшов у виписці й записав.`);
+    if (first || late) {
+      const m = await pairTransfers(h.user_id);
+      notes.push(...[...new Set(m.values())].filter(Boolean));
+    }
+    if (notes.length) await notifyOwners(notes.join('\n'));
   }
 }
