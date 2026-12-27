@@ -238,6 +238,7 @@ export function createApp() {
     res.json({ ...k, key: undefined, url: `${base}/api/hooks/sms/${k.key}` });
   }));
   api.get('/mono', h(async (req, res) => res.json(await MH.status(uid(req)))));
+  api.get('/mono/statement', h(async (req, res) => res.json(await MH.statementView(uid(req), String(req.query.card ?? ''), Number(req.query.days ?? 10)))));
   // 27.12: the last bank-vs-app balance comparison of each account (what the bot reported)
   api.get('/balance-checks', h(async (req, res) => res.json((await pool.query('SELECT account_id, diff::float8 AS diff, bank::float8 AS bank, card, at FROM balance_checks WHERE user_id = $1', [uid(req)])).rows)));
   api.post('/mono', h(async (req, res) => {

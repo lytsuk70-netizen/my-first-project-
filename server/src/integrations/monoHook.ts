@@ -93,7 +93,7 @@ async function catchUp(userId: string, token: string, cards: string[], accountId
 export async function status(userId: string) {
   const r = (await pool.query('SELECT account_id, cards, last_event, last_error, updated_at FROM mono_hooks WHERE user_id = $1', [userId])).rows[0];
   if (!r) return { connected: false };
-  return { connected: true, cards: (r.cards ?? []).length, lastEvent: r.last_event, lastError: r.last_error, since: r.updated_at };
+  return { connected: true, cards: (r.cards ?? []).length, cardIds: (r.cards ?? []).map((c: string) => ({ id: c, label: cardInfo.get(c)?.label })), lastEvent: r.last_event, lastError: r.last_error, since: r.updated_at };
 }
 
 export async function disconnect(userId: string) {
@@ -101,6 +101,17 @@ export async function disconnect(userId: string) {
   if (r) await mono(decrypt(r.token_enc), '/personal/webhook', { method: 'POST', body: JSON.stringify({ webHookUrl: '' }) }).catch(() => {});
   await pool.query('DELETE FROM mono_hooks WHERE user_id = $1', [userId]);
   return { ok: true };
+}
+
+/** 27.12: read-only — one card's statement with the balance after each operation (bank's own figures), to find where the
+ *  app and the bank part. Never writes anything. Mono allows one statement request a minute. */
+export async function statementView(userId: string, card: string, days: number) {
+  const h = (await pool.query('SELECT token_enc, cards FROM mono_hooks WHERE user_id = $1', [userId])).rows[0];
+  if (!h || !(h.cards ?? []).includes(card)) return { error: 'немає такої картки' };
+  const from = Math.floor(Date.now() / 1000) - Math.min(31, Math.max(1, days)) * 86400;
+  const items: any[] = await mono(decrypt(h.token_enc), `/personal/statement/${card}/${from}`);
+  const lim = cardInfo.get(card)?.limit ?? 0;
+  return { card, label: cardInfo.get(card)?.label, items: items.map((it) => ({ time: it.time, amount: it.amount / 100, balance: (it.balance - lim) / 100, description: it.description, comment: it.comment ?? '' })) };
 }
 
 /** monobank POSTs {type:"StatementItem", data:{account, statementItem}}; unknown keys and other cards are ignored. */
