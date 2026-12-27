@@ -515,7 +515,9 @@ export async function save(userId: string, id: number, choice: { categoryId: str
   // duplicate: the same amount already on that day and account (e.g. entered by hand) — more than the bank sent
   // the very same notification already handled (e.g. forwarded to the bot and also seen in the bank chat)
   const { rows: twin } = await pool.query(`SELECT 1 FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status IN ('saved','dup')
-    AND regexp_replace(raw, '\\s+', ' ', 'g') = regexp_replace($3, '\\s+', ' ', 'g') LIMIT 1`, [userId, id, it.raw]);
+    AND regexp_replace(raw, '\\s+', ' ', 'g') = regexp_replace($3, '\\s+', ' ', 'g')
+    AND (raw NOT LIKE 'monobank %' OR abs(extract(epoch FROM occurred_at - $4::timestamptz)) < 120) LIMIT 1`, [userId, id, it.raw, it.occurred_at]);
+  // 27.12: a Mono line has no time in its text («monobank −150.00 ₴ Никита Сыночек»), so the same payment on another day is NOT a repeat
   if (twin.length) {
     await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
     return { status: 'dup' };
@@ -733,8 +735,29 @@ export async function tidyInbox(userId: string) {
   lines.push(...await autoByName(userId).catch((e) => { console.error('[bank] autoByName', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2412(userId).catch((e) => { console.error('[bank] settle2412', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2112(userId).catch((e) => { console.error('[bank] settle2112', e?.message ?? e); return [] as string[]; }));
+  lines.push(...await repairMonoRepeats(userId).catch((e) => { console.error('[bank] repairMonoRepeats', e?.message ?? e); return [] as string[]; }));
   if (lines.length) await notifyOwners(lines.join('\n'));
   await reaskPending(userId).catch((e) => console.error('[bank] reask', e?.message ?? e));
+}
+/** 27.12 Юрій «Чого не записується 150₴ на статтю Нік»: a Mono payment equal in text to an earlier one (same sum, same payee,
+ *  another day — Никита Сыночек 150 ₴ on 23.12, 26.12, 27.12) was taken for the same notice and left out as a repeat.
+ *  Such rows are saved again now (the same-day/same-sum check in save() still guards against real doubles). */
+async function repairMonoRepeats(userId: string): Promise<string[]> {
+  const { rows } = await pool.query(`SELECT b.id, b.amount, b.merchant, b.category_id, b.type, b.account_id FROM bank_inbox b
+    WHERE b.user_id = $1 AND b.status = 'dup' AND b.talko_id IS NULL AND b.raw LIKE 'monobank %' AND b.category_id IS NOT NULL AND b.account_id IS NOT NULL
+      AND b.created_at > now() - interval '30 days'
+      AND NOT EXISTS (SELECT 1 FROM bank_inbox o WHERE o.user_id = b.user_id AND o.id <> b.id AND o.status IN ('saved','dup')
+        AND regexp_replace(o.raw, '\\s+', ' ', 'g') = regexp_replace(b.raw, '\\s+', ' ', 'g') AND abs(extract(epoch FROM o.occurred_at - b.occurred_at)) < 120)
+    ORDER BY b.occurred_at`, [userId]);
+  const out: string[] = [];
+  for (const r of rows) {
+    await pool.query("UPDATE bank_inbox SET status = 'pending' WHERE id = $1 AND status = 'dup'", [r.id]);
+    try {
+      const x = await save(userId, r.id, { categoryId: String(r.category_id), type: r.type, accountId: String(r.account_id), remember: false });
+      if (x.status === 'saved') out.push(`✅ ${money0(r.amount)} — ${r.merchant ?? ''} записано (раніше помилково вважалося повтором)`);
+    } catch (e: any) { console.error('[bank] repairMonoRepeats', r.id, e?.message ?? e); }
+  }
+  return out;
 }
 /** 24.12 Юрій: «Поповнення своєї картки» +20 000 ₴ on Приват = transfer from «Мої гроші» to Приват (one «Переказ», no income). */
 async function settle2412(userId: string): Promise<string[]> {
