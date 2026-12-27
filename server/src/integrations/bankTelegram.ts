@@ -547,27 +547,42 @@ export async function save(userId: string, id: number, choice: { categoryId: str
     await pool.query(`INSERT INTO payee_rules (user_id, key, type, category_id) VALUES ($1,$2,$3,$4) ON CONFLICT (user_id, key, type) DO UPDATE SET category_id = $4`,
       [userId, keyOf(it.merchant), type, choice.categoryId]);
   }
-  // duplicate: the same amount already on that day and account (e.g. entered by hand) — more than the bank sent
-  // the very same notification already handled (e.g. forwarded to the bot and also seen in the bank chat)
-  const { rows: twin } = await pool.query(`SELECT 1 FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status IN ('saved','dup')
+  // 27.12 Юрій «обов'язково звертав увагу на дату та час»: a payment is a duplicate ONLY when the date and the time agree.
+  // 1) The very same notice seen twice (Приват chat + forwarded to the bot): the same text WITH its time in it
+  //    («… 4*55 14:46 Бал. 16 573.84₴»), within a day. Text without a time (Mono lines) is never compared — a Mono
+  //    payment is told apart by its own operation id (one row per id, webhook and statement alike).
+  const hasTime = /(?:^|\D)([01]?\d|2[0-3]):[0-5]\d(?!\d)/.test(String(it.raw ?? ''));
+  const { rows: twin } = hasTime ? await pool.query(`SELECT 1 FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status IN ('saved','dup')
     AND regexp_replace(raw, '\\s+', ' ', 'g') = regexp_replace($3, '\\s+', ' ', 'g')
-    AND raw NOT LIKE 'monobank %' AND $3 NOT LIKE 'monobank %' LIMIT 1`, [userId, id, it.raw]);
-  // 27.12: a Mono line has no time in its text («monobank −150.00 ₴ Никита Сыночек»), so equal text is NOT the same payment.
-  // A Mono payment is told apart by its own operation id (one row per id, webhook and statement alike) — not by text.
+    AND abs(extract(epoch FROM occurred_at - $4::timestamptz)) < 86400 LIMIT 1`, [userId, id, it.raw, it.occurred_at]) : { rows: [] as any[] };
   if (twin.length) {
     await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
     return { status: 'dup' };
   }
-  // the same sum already in the archive that day (e.g. entered by hand). TALKO being down never holds the entry back.
+  // 2) Already entered by hand in the app: the same account, type and sum, the same day, and its time within an hour of
+  //    the bank's time (an entry with no time at all is taken as that payment). Entries made from bank notices don't count.
   const list = await TK.transactions(userId, { from: day, to: day, accountId, type, max: 200 }).catch(() => null);
   if (list) {
-    const there = list.items.filter((x: any) => Math.floor(num(x.amount)) === whole).length;
-    const { rows: mine } = await pool.query(`SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND status = ANY($3) AND talko_id IS NOT NULL
-      AND account_id = $4 AND type = $5 AND floor(replace(replace(amount, ' ', ''), ',', '.')::numeric) = $6 AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = $7::date`,
-      [userId, id, ['saved'], accountId, type, whole, day]);
-    if (there > mine[0].n) {
-      await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
-      return { status: 'dup' };
+    const cand = list.items.filter((x: any) => Math.floor(num(x.amount)) === whole);
+    if (cand.length) {
+      const ids = cand.map((x: any) => String(x.id));
+      const [{ rows: fromBank }, { rows: times }] = await Promise.all([
+        pool.query('SELECT talko_id FROM bank_inbox WHERE user_id = $1 AND id <> $2 AND talko_id = ANY($3)', [userId, id, ids]),
+        pool.query("SELECT talko_id, to_char(at AT TIME ZONE 'Europe/Kyiv', 'HH24:MI') AS t FROM talko_tx_time WHERE user_id = $1 AND talko_id = ANY($2)", [userId, ids]),
+      ]);
+      const bankIds = new Set(fromBank.map((r: any) => String(r.talko_id)));
+      const timeOf = new Map(times.map((r: any) => [String(r.talko_id), String(r.t)]));
+      const mins = (t: string) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+      const bankT = mins(kyivTime(at));
+      const hit = cand.some((x: any) => {
+        if (bankIds.has(String(x.id))) return false;
+        const t = (x.time as string | null) ?? timeOf.get(String(x.id)) ?? null;
+        return !t || Math.abs(mins(t) - bankT) <= 60;
+      });
+      if (hit) {
+        await pool.query("UPDATE bank_inbox SET status = 'dup', category_id = $2, type = $3, account_id = $4 WHERE id = $1", [id, choice.categoryId, type, accountId]);
+        return { status: 'dup' };
+      }
     }
   }
   let projectId: string | null = null;
