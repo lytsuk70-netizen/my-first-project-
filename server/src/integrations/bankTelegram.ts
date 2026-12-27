@@ -7,6 +7,7 @@
  * Nothing else from the account is read or stored.
  */
 import { shortPayee } from './payeeName.js';
+import { scheduleCheck } from './balanceCheck.js';
 import { roundAllowed } from '../dbUsage.js';
 import { pool } from '../db.js';
 import * as OWN from './own.js';
@@ -311,6 +312,7 @@ async function handle(userId: string, chatId: string, m: any) {
   try { r = await processItem(userId, id, text, at); }
   catch (e: any) { await pool.query("UPDATE bank_inbox SET status = 'pending', error = $2 WHERE id = $1", [id, String(e?.message ?? e).slice(0, 300)]); r = { status: 'error', error: e?.message ?? String(e) }; }
   await notifyBot(userId, id, r).catch((e) => console.error('[bank-tg] notify', e?.message ?? e));
+  scheduleCheck(userId);
 }
 
 /** The payment a bot line «✅ 770 ₴ — Здоров'я (OXFMED…)» is about: same whole sum (and payee), last 3 days. */
@@ -591,6 +593,7 @@ export async function save(userId: string, id: number, choice: { categoryId: str
   await pool.query("UPDATE bank_inbox SET status = 'saved', category_id = $2, type = $3, account_id = $4, error = NULL, archive_error = NULL WHERE id = $1",
     [id, choice.categoryId, type, accountId]);
   const talkoId = await archiveOne(userId, id, projectId).catch(() => null);
+  scheduleCheck(userId); // 27.12: compare the bank balance with the app a few minutes later
   return { status: 'saved', talkoId };
 }
 

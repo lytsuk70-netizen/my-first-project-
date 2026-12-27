@@ -55,3 +55,20 @@ test('entered by hand: a duplicate only when its time is within an hour of the b
   assert.equal((await notice('monobank −500.00 ₴ Магазин', '2026-12-24T08:30:00Z', '500.00', 'mono')).status, 'dup', '20 minutes apart: the same payment');
   assert.equal((await notice('monobank −700.00 ₴ Квіткова', '2026-12-24T15:00:00Z', '700.00', 'mono')).status, 'saved', '7 hours apart: another payment');
 });
+
+test('balance check: a difference with the bank is told once, and when it is gone', async () => {
+  const BC = await import('../src/integrations/balanceCheck.ts');
+  assert.deepEqual(BC.balanceIn('-120₴ Ресторани, кафе, бари. Кондитерська\n4*55 13:43\nБал. 12 981.9₴'), { card: 'картка 4*55', bal: 12981.9 });
+  assert.deepEqual(BC.balanceIn('Кредобанк −101.00 UAH · залишок 367.00'), { card: 'SMS', bal: 367 });
+  await pool.query("INSERT INTO own_accounts (user_id, id, name, currency, opening_balance) VALUES ($1,'pr','Приват','UAH',1000)", [U]);
+  const old = new Date(Date.now() - 3600_000).toISOString();
+  await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at, type, amount, currency, merchant, account_id, category_id, status)
+    VALUES ($1,'c',9001,'-50₴ Кафе. X\n4*55 10:00\nБал. 950₴',$2,'expense','50','UAH','X','pr','k','dup')`, [U, old]);
+  const pr = (o: string[]) => o.filter((l) => l.includes('Приват'));
+  let out = pr(await BC.checkBalances(U, true));
+  assert.equal(out.length, 1); assert.match(out[0], /Приват.*у банку 950,00.*у застосунку 1[\s\u00a0\u202f]?000,00.*різниця 50,00/);
+  assert.equal(pr(await BC.checkBalances(U, true)).length, 0, 'the same difference is not repeated');
+  await pool.query("INSERT INTO own_tx (user_id, id, type, amount, account_id, category_id, description, op_date) VALUES ($1,'cafe','expense',50,'pr','k','Кафе','2026-12-27')", [U]);
+  out = pr(await BC.checkBalances(U, true));
+  assert.equal(out.length, 1); assert.match(out[0], /✅ Приват/);
+});

@@ -73,7 +73,7 @@ export async function kredoFromText(userId: string, text: string) {
     if (!acc) continue;
     n++;
     await pool.query('UPDATE sms_hooks SET last_event = now() WHERE user_id = $1', [userId]).catch(() => {});
-    const raw = `Кредобанк ${p.type === 'expense' ? '−' : '+'}${p.amount} ${p.currency}`;
+    const raw = `Кредобанк ${p.type === 'expense' ? '−' : '+'}${p.amount} ${p.currency}${p.balance ? ` · залишок ${p.balance}` : ''}`; // 27.12: the balance, for the balance check
     // one row per SMS: date+time+kind+amount+balance identify it (the same SMS forwarded twice is ignored)
     const k = `${p.at.toISOString()}|${p.type}|${p.amount}|${p.balance ?? ''}`;
     await handleReady(userId, 'kredo', k, raw, p.at, { amount: p.amount, currency: p.currency, type: p.type, merchant: '', accountId: String(acc.id) });
