@@ -213,7 +213,7 @@ code.url { display: block; word-break: break-all; background: var(--surface-2); 
 .m-mid .list { background: none; }
 .m-mid .item { padding: 8px 2px; }
 .item .t3 { font-size: 12px; color: #9be564; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.m-cats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px 4px; padding-top: 4px; }
+.m-cats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 4px; padding-top: 4px; }
 .m-cat { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 2px; min-width: 0; }
 .m-cat .ic { width: 48px; height: 48px; display: grid; place-items: center; font-size: 30px; }
 .m-cat .ic.all { color: var(--accent); font-size: 22px; }
@@ -495,6 +495,12 @@ label.m-gbtn input[type=date] { position: absolute; inset: 0; opacity: 0; width:
 .m-catscr .m-cat .ic { width: 52px; height: 52px; }
 .m-catscr .m-cat .lbl { font-size: 14.5px; }
 .m-fold { background: #1c1c1e; }
+/* 27.12 Юрій: on iPhone long names in a folder ran past the screen edge — columns never grow past a quarter, the name gets «…», a little room at the sides */
+.m-fold .m-cats { padding-left: 6px; padding-right: 6px; }
+.m-cat { overflow: hidden; }
+.m-cat .lbl { display: block; width: 100%; text-align: center; }
+/* in a folder the whole name is shown, on two-three lines if needed (Юрій: «не всі літери») */
+.m-fold .m-cat .lbl { white-space: normal; text-overflow: clip; font-size: 13.5px; line-height: 1.2; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 /* icons are just the picture — no circle or grey background behind them (Юрій, 06.12) */
 .item .ic, .cat-btn .ic { border-radius: 0; background: none; width: 40px; height: 40px; font-size: 30px; }
 
