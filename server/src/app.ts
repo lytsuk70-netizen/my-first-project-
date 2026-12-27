@@ -238,6 +238,8 @@ export function createApp() {
     res.json({ ...k, key: undefined, url: `${base}/api/hooks/sms/${k.key}` });
   }));
   api.get('/mono', h(async (req, res) => res.json(await MH.status(uid(req)))));
+  // 27.12: the last bank-vs-app balance comparison of each account (what the bot reported)
+  api.get('/balance-checks', h(async (req, res) => res.json((await pool.query('SELECT account_id, diff::float8 AS diff, bank::float8 AS bank, card, at FROM balance_checks WHERE user_id = $1', [uid(req)])).rows)));
   api.post('/mono', h(async (req, res) => {
     const b = z.object({ token: z.string().trim().min(20).max(200) }).parse(req.body);
     const base = process.env.RENDER_EXTERNAL_URL || `https://${req.get('host')}`;
