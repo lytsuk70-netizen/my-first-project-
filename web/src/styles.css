@@ -160,6 +160,10 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.tbl th, table.tbl td { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; }
 table.tbl td.r, table.tbl th.r { text-align: right; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.m-range { display: flex; align-items: center; gap: 6px; margin-top: 8px; width: 100%; box-sizing: border-box; }
+.m-range .input { flex: 1 1 0; min-width: 0; width: 0; box-sizing: border-box; -webkit-appearance: none; appearance: none; text-align: center; padding-left: 6px; padding-right: 6px; }
+.m-range .input::-webkit-date-and-time-value { text-align: center; }
+.m-range-dash { flex: none; color: var(--muted, #8e8e93); font-size: 17px; }
 @media (max-width: 520px) { .grid2.stack { grid-template-columns: 1fr; } }
 .auth { max-width: 400px; margin: 10vh auto 0; padding: 0 16px; }
 .hero { font-size: 30px; font-weight: 800; }

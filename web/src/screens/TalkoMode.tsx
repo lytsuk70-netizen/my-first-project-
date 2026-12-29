@@ -1911,8 +1911,10 @@ function TFeed() {
     <>
       <div className="topbar"><h1>{t.feed}</h1></div>
       <input className="input" type="search" placeholder={t.search} value={q} onChange={(e) => setQ(e.target.value)} />
-      <div className="grid2" style={{ marginTop: 8 }}>
+      {/* 29.12 Юрій: a dash between the two dates; the row never wider than the search field */}
+      <div className="m-range">
         <input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label={t.from} />
+        <span className="m-range-dash">—</span>
         <input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label={t.to} />
       </div>
       {r.error && <div className="error" style={{ marginTop: 8 }}>{r.error}</div>}
