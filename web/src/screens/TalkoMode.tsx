@@ -3054,7 +3054,9 @@ function TBankInbox({ onClose, onDone }: { onClose: () => void; onDone: () => vo
                 <div className="t2">{accounts.find((a) => a.id === it.accountId)?.name ?? 'Приват'} · {new Date(it.occurredAt).toLocaleString('uk-UA', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{it.type === 'income' ? ' · дохід' : ''}</div>
               </div>
               <b className="num" style={{ color: it.type === 'income' ? 'var(--income)' : 'var(--expense)' }}>{it.amount ? wholeUnits(Number(String(it.amount).replace(',', '.'))) + ' ₴' : '?'}</b>
-              <button className="btn small" style={{ marginLeft: 8 }} onClick={async () => { setItems((x) => (x ?? []).filter((y) => y.id !== it.id)); await post('/bank-inbox/' + it.id + '/ignore').catch(() => {}); onDone(); }}>Пропустити</button>
+              {/* 30.12 Юрій «Що це, платіж не пройшов?»: the way to record it must be a visible button, not only a tap on the name */}
+              <button className="btn small primary" style={{ marginLeft: 8 }} onClick={() => setCur(it)}>Записати</button>
+              <button className="btn small" style={{ marginLeft: 6 }} onClick={async () => { setItems((x) => (x ?? []).filter((y) => y.id !== it.id)); await post('/bank-inbox/' + it.id + '/ignore').catch(() => {}); onDone(); }}>Пропустити</button>
             </div>
           ))}
         </div>
