@@ -61,8 +61,13 @@ export async function checkBalances(userId: string, force = false) {
   const { accounts } = await OWN.accounts(userId) as any;
   const { rows: prev } = await pool.query('SELECT account_id, diff::float8 AS diff FROM balance_checks WHERE user_id = $1', [userId]);
   const before = new Map(prev.map((r: any) => [String(r.account_id), Number(r.diff)]));
+  const { rows: offs } = await pool.query('SELECT account_id, amount::float8 AS amount, label FROM balance_offsets WHERE user_id = $1', [userId]).catch(() => ({ rows: [] as any[] }));
+  const side = new Map(offs.map((r: any) => [String(r.account_id), r]));
   const out: string[] = [];
-  for (const [accId, list] of cands) {
+  for (const [accId, raw] of cands) {
+    // 30.12 Юрій: Кредобанк «Кишеня» stays part of «Кредо» in the app, so its money is added to the card balance
+    const o = side.get(accId);
+    const list = o ? raw.map((c) => ({ ...c, bal: Math.round((c.bal + Number(o.amount)) * 100) / 100, card: `${c.card} + ${o.label} ${fmt(Number(o.amount))}` })) : raw;
     const a = accounts.find((x: any) => String(x.id) === accId); if (!a || a.currency !== 'UAH' || busy.has(accId)) continue;
     const app = num(a.balance);
     // the card whose balance this account follows (Приват: the main card; other cards' money may sit elsewhere)
