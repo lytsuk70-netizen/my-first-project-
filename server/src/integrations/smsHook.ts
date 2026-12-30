@@ -76,7 +76,44 @@ export async function kredoFromText(userId: string, text: string) {
     const raw = `Кредобанк ${p.type === 'expense' ? '−' : '+'}${p.amount} ${p.currency}${p.balance ? ` · залишок ${p.balance}` : ''}`; // 27.12: the balance, for the balance check
     // one row per SMS: date+time+kind+amount+balance identify it (the same SMS forwarded twice is ignored)
     const k = `${p.at.toISOString()}|${p.type}|${p.amount}|${p.balance ?? ''}`;
+    // 30.12: the SMS of a payment the bot already wrote from the balance gap (below) is that same payment — never twice
+    if (p.balance) {
+      const g = await pool.query(`SELECT 1 FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND raw = $2 AND gap
+        AND abs(extract(epoch FROM occurred_at - $3::timestamptz)) < 3 * 86400`, [userId, raw, p.at.toISOString()]);
+      if (g.rows.length) continue;
+    }
     await handleReady(userId, 'kredo', k, raw, p.at, { amount: p.amount, currency: p.currency, type: p.type, merchant: '', accountId: String(acc.id) });
+    if (p.balance) await findGaps(userId, String(acc.id), p.currency).catch((e) => console.error('[sms] gaps', e?.message ?? e));
   }
   return n;
+}
+
+const balOf = (raw: string) => { const m = raw.match(/залишок\s+(-?[\d.]+)/); return m ? Number(m[1]) : null; };
+const signed = (raw: string) => { const m = raw.match(/Кредобанк\s+([−+-])([\d.]+)/); return m ? (m[1] === '+' ? 1 : -1) * Number(m[2]) : null; };
+
+/**
+ * 30.12 Юрій «хай находить 2-й платіж»: two Кредобанк payments of 10 000 ₴ a minute apart, only the first SMS reached the
+ * server (the iPhone automation can skip an SMS). Every SMS carries the balance after it, so between two SMS in time
+ * order: balance before + this payment must equal the balance after. If not, the difference is a payment whose SMS never
+ * came: it is written as a new bank payment (the bot asks the category, like any other) and the owner is told why.
+ */
+export async function findGaps(userId: string, accountId: string, currency: string) {
+  const { rows } = await pool.query(`SELECT id, raw, occurred_at FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND account_id = $2
+    AND raw LIKE '%залишок%' AND occurred_at > now() - interval '5 days' ORDER BY occurred_at, id`, [userId, accountId]);
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1], b = rows[i];
+    const ba = balOf(a.raw), bb = balOf(b.raw), sb = signed(b.raw);
+    if (ba === null || bb === null || sb === null) continue;
+    const miss = Math.round((bb - (ba + sb)) * 100) / 100;
+    if (Math.abs(miss) < 0.01) continue;
+    const after = (ba + miss).toFixed(2);
+    const raw = `Кредобанк ${miss < 0 ? '−' : '+'}${Math.abs(miss).toFixed(2)} ${currency}${` · залишок ${after}`}`;
+    const at = new Date(new Date(b.occurred_at).getTime() - 30_000);
+    const key = `gap|${accountId}|${a.id}|${b.id}`;
+    const made = await handleReady(userId, 'kredo', key, raw, at, { amount: Math.abs(miss).toFixed(2), currency, type: miss < 0 ? 'expense' : 'income', merchant: '', accountId });
+    if (!made) continue;
+    await pool.query("UPDATE bank_inbox SET gap = true WHERE user_id = $1 AND chat_id = 'kredo' AND raw = $2 AND occurred_at = $3", [userId, raw, at]);
+    const t = (d: any) => new Date(d).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    await notifyOwners(`⚠️ Одна SMS Кредобанку не дійшла до мене. За залишками між SMS ${t(a.occurred_at)} і ${t(b.occurred_at)} бракує платежу ${miss < 0 ? '−' : '+'}${Math.abs(miss).toFixed(2)} ${currency}. Я записав його як новий платіж з Кредо — оберіть статтю (або «Переказ між моїми»).`).catch(() => {});
+  }
 }

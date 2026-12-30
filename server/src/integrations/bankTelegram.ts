@@ -796,6 +796,7 @@ export async function tidyInbox(userId: string) {
   lines.push(...await autoByName(userId).catch((e) => { console.error('[bank] autoByName', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2412(userId).catch((e) => { console.error('[bank] settle2412', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2112(userId).catch((e) => { console.error('[bank] settle2112', e?.message ?? e); return [] as string[]; }));
+  await settle3012(userId).catch((e) => console.error('[bank] settle3012', e?.message ?? e));
   lines.push(...await repairMonoRepeats(userId).catch((e) => { console.error('[bank] repairMonoRepeats', e?.message ?? e); return [] as string[]; }));
   if (lines.length) await notifyOwners(lines.join('\n'));
   await reaskPending(userId).catch((e) => console.error('[bank] reask', e?.message ?? e));
@@ -821,6 +822,22 @@ async function repairMonoRepeats(userId: string): Promise<string[]> {
   return out;
 }
 /** 24.12 Юрій: «Поповнення своєї картки» +20 000 ₴ on Приват = transfer from «Мої гроші» to Приват (one «Переказ», no income). */
+/**
+ * 30.12 Юрій «хай находить 2-й платіж»: Кредобанк SMS «30.12.26 14:05 Spysannia 10000.00 UAH. Zalyshok: 10905.00» (his
+ * screenshot) never reached the server; only the 14:04 one (залишок 20 905) did. It goes in exactly as if the SMS had
+ * come — once (the SMS key holds date, time, sum and balance), only next to that 14:04 SMS, and the bot asks the category.
+ */
+let settled3012 = false;
+async function settle3012(userId: string) {
+  if (settled3012 || Date.now() > Date.parse('2027-01-03T00:00:00Z')) return;
+  const { rows } = await pool.query(`SELECT 1 FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND raw = 'Кредобанк −10000.00 UAH · залишок 20905.00'
+    AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = '2026-12-30'`, [userId]);
+  if (!rows.length) return;
+  settled3012 = true;
+  const { kredoFromText } = await import('./smsHook.js');
+  await kredoFromText(userId, '30.12.26 14:05 Spysannia 10000.00 UAH. Zalyshok: 10905.00 UAH. Overdraft: 0.00 UAH. Dostupno: 10905.00 UAH');
+}
+
 async function settle2412(userId: string): Promise<string[]> {
   const { rows } = await pool.query(`SELECT * FROM bank_inbox WHERE user_id = $1 AND type = 'income' AND status IN ('pending','ignored','wait')
     AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = '2026-12-24'`, [userId]);

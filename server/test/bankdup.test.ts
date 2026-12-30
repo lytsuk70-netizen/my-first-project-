@@ -72,3 +72,24 @@ test('balance check: a difference with the bank is told once, and when it is gon
   out = pr(await BC.checkBalances(U, true));
   assert.equal(out.length, 1); assert.match(out[0], /✅ Приват/);
 });
+
+test('Кредо: a payment whose SMS never came is found from the balances, and its late SMS is not a second one', async () => {
+  const SMS = await import('../src/integrations/smsHook.ts');
+  await pool.query("INSERT INTO own_accounts (user_id, id, name, currency) VALUES ($1,'kredo','Кредо','UAH') ON CONFLICT DO NOTHING", [U]);
+  const d = new Date(Date.now() - 3600_000);
+  const p2 = (x: number) => String(x).padStart(2, '0');
+  const stamp = (min: number) => { const t = new Date(d.getTime() + min * 60_000); const k = new Date(t.toLocaleString('en-US', { timeZone: 'Europe/Kyiv' })); return `${p2(k.getDate())}.${p2(k.getMonth() + 1)}.${String(k.getFullYear()).slice(2)} ${p2(k.getHours())}:${p2(k.getMinutes())}`; };
+  await SMS.kredoFromText(U, `${stamp(0)} Zarakhuvannia 30900.00 UAH. Zalyshok: 30905.00 UAH.`);
+  await SMS.kredoFromText(U, `${stamp(2)} Spysannia 10000.00 UAH. Zalyshok: 20905.00 UAH.`);
+  // the 14:05-like SMS is lost; the next one shows the balance went 10 000 further down
+  await SMS.kredoFromText(U, `${stamp(9)} Spysannia 5.00 UAH. Zalyshok: 10900.00 UAH.`);
+  const gaps = (await pool.query("SELECT raw FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND gap", [U])).rows;
+  assert.deepEqual(gaps.map((r) => r.raw), ['Кредобанк −10000.00 UAH · залишок 10905.00']);
+  // the lost SMS arrives late after all: the same payment, not a second one
+  await SMS.kredoFromText(U, `${stamp(3)} Spysannia 10000.00 UAH. Zalyshok: 10905.00 UAH.`);
+  const all = (await pool.query("SELECT raw FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND raw LIKE '%10000.00%'", [U])).rows;
+  assert.equal(all.length, 2);
+  // a straight chain makes no gap rows
+  await SMS.kredoFromText(U, `${stamp(12)} Spysannia 100.00 UAH. Zalyshok: 10800.00 UAH.`);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND gap", [U])).rows[0].n, 1);
+});
