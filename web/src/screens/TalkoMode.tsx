@@ -695,7 +695,7 @@ function TEntry({ type }: { type: 'income' | 'expense' }) {
         </div>
         {accounts.length > PAGE && <button className="m-acc-next" onClick={() => setAccPick(true)} aria-label="Усі рахунки">›</button>}
       </div>
-      {bankPending > 0 && <button className="m-bankbar" onClick={() => setBankOpen(true)}>🔔 З Привату: {bankPending} — на яку статтю?</button>}
+      {bankPending > 0 && <button className="m-bankbar" onClick={() => setBankOpen(true)}>🔔 Нові платежі з банків: {bankPending} — на яку статтю?</button>}
       {/* today's header lives in the list (sticky, replaced by the next day's while scrolling); the strip only when today is empty */}
       {!items.some((x) => x.localDate === todayISO()) && <div className="m-strip">{exp ? 'Витрачено сьогодні' : 'Отримано сьогодні'}: <b className="num">{totalTxt}</b></div>}
       <div className="m-mid">
@@ -3042,7 +3042,7 @@ function TBankInbox({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   const type = cur?.type ?? 'expense';
   return (
     <div className="m-hist">
-      <div className="m-picker-top"><button onClick={cur ? () => setCur(null) : onClose} aria-label="Назад">‹</button><b>{cur ? 'На яку статтю?' : 'З Привату'}</b><span /></div>
+      <div className="m-picker-top"><button onClick={cur ? () => setCur(null) : onClose} aria-label="Назад">‹</button><b>{cur ? 'На яку статтю?' : 'Нові платежі з банків'}</b><span /></div>
       {!cur && (
         <div className="list">
           {items === null && <div className="empty">Завантаження…</div>}
