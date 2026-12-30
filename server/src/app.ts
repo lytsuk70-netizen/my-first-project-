@@ -238,6 +238,8 @@ export function createApp() {
     res.json({ ...k, key: undefined, url: `${base}/api/hooks/sms/${k.key}` });
   }));
   api.get('/mono', h(async (req, res) => res.json(await MH.status(uid(req)))));
+  // 30.12: every Кредобанк SMS of the last days with its status (also 'transfer'/'wait'/'ignored', which the inbox list leaves out)
+  api.get('/bank-inbox/kredo', h(async (req, res) => res.json({ settle: BTG.settle3012Note, rows: (await pool.query("SELECT id, raw, status, occurred_at, created_at, talko_id, gap, error FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND occurred_at > now() - interval '4 days' ORDER BY occurred_at", [uid(req)])).rows, hook: (await pool.query('SELECT last_hit, last_hit_kind, hits, last_event FROM sms_hooks WHERE user_id = $1', [uid(req)])).rows[0] ?? null })));
   api.get('/mono/statement', h(async (req, res) => res.json(await MH.statementView(uid(req), String(req.query.card ?? ''), Number(req.query.days ?? 10)))));
   // 27.12: the last bank-vs-app balance comparison of each account (what the bot reported)
   api.get('/balance-checks', h(async (req, res) => res.json((await pool.query('SELECT account_id, diff::float8 AS diff, bank::float8 AS bank, card, at FROM balance_checks WHERE user_id = $1', [uid(req)])).rows)));

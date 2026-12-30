@@ -828,14 +828,18 @@ async function repairMonoRepeats(userId: string): Promise<string[]> {
  * come — once (the SMS key holds date, time, sum and balance), only next to that 14:04 SMS, and the bot asks the category.
  */
 let settled3012 = false;
+export let settle3012Note = '';
 async function settle3012(userId: string) {
   if (settled3012 || Date.now() > Date.parse('2027-01-03T00:00:00Z')) return;
+  settle3012Note = 'run ' + new Date().toISOString();
   const { rows } = await pool.query(`SELECT 1 FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND raw = 'Кредобанк −10000.00 UAH · залишок 20905.00'
     AND (occurred_at AT TIME ZONE 'Europe/Kyiv')::date = '2026-12-30'`, [userId]);
-  if (!rows.length) return;
-  settled3012 = true;
+  if (!rows.length) { settle3012Note += ' · no 14:04 row'; return; }
   const { kredoFromText } = await import('./smsHook.js');
-  await kredoFromText(userId, '30.12.26 14:05 Spysannia 10000.00 UAH. Zalyshok: 10905.00 UAH. Overdraft: 0.00 UAH. Dostupno: 10905.00 UAH');
+  try {
+    const n = await kredoFromText(userId, '30.12.26 14:05 Spysannia 10000.00 UAH. Zalyshok: 10905.00 UAH. Overdraft: 0.00 UAH. Dostupno: 10905.00 UAH');
+    settled3012 = true; settle3012Note += ' · parsed ' + n;
+  } catch (e: any) { settle3012Note += ' · error ' + String(e?.message ?? e).slice(0, 200); }
 }
 
 async function settle2412(userId: string): Promise<string[]> {
