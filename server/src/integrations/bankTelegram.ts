@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * Bank notifications from the user's own Telegram (PrivatBank sends payments to its bot chat).
  * The user signs in to Telegram once from the app (the code is typed by the user); the server then
@@ -1243,7 +1244,12 @@ export async function handleMono(userId: string, accountId: string, item: { id: 
 
 /** A payment that arrives already parsed (monobank, Кредобанк SMS): one inbox row per key, then the Приват way. */
 export async function handleReady(userId: string, chat: string, key: string, raw: string, at: Date, pre: Pre, counterIban?: string): Promise<boolean> {
-  let h = 0; for (const ch of key) h = (h * 31 + ch.charCodeAt(0)) % 9007199254740881;
+  // 30.12: the old rolling hash lost precision past 2^53, so different payments got the same number and the second was
+  // silently dropped as «already there» (Кредо 10 000 ₴ at 14:04 and 14:05 collided). Now: 52 bits of sha256 of the key,
+  // and a payment with the very same text at the very same time is the one already kept (rows stored under the old numbers).
+  const h = parseInt(createHash('sha256').update(key).digest('hex').slice(0, 13), 16);
+  const same = await pool.query('SELECT 1 FROM bank_inbox WHERE user_id = $1 AND chat_id = $2 AND raw = $3 AND occurred_at = $4 LIMIT 1', [userId, chat, raw, at]);
+  if (same.rows.length) return false;
   const ins = await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (user_id, chat_id, msg_id) DO NOTHING RETURNING id`, [userId, chat, h, raw, at]);
   if (!ins.rows.length) return false;

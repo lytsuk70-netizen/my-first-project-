@@ -93,3 +93,16 @@ test('Кредо: a payment whose SMS never came is found from the balances, and
   await SMS.kredoFromText(U, `${stamp(12)} Spysannia 100.00 UAH. Zalyshok: 10800.00 UAH.`);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND gap", [U])).rows[0].n, 1);
 });
+
+test('Кредо: two payments of the same sum a minute apart are both kept (30.12, 14:04 and 14:05)', async () => {
+  const SMS = await import('../src/integrations/smsHook.ts');
+  await pool.query("DELETE FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo'", [U]);
+  await pool.query("INSERT INTO own_accounts (user_id, id, name, currency) VALUES ($1,'kredo','Кредо','UAH') ON CONFLICT DO NOTHING", [U]);
+  const day = new Date(Date.now() - 2 * 3600_000).toLocaleString('en-GB', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', year: '2-digit' }).replace(/\//g, '.');
+  await SMS.kredoFromText(U, `${day} 09:00 Zarakhuvannia 30900.00 UAH. Zalyshok: 30905.00 UAH.`);
+  await SMS.kredoFromText(U, `${day} 09:04 Spysannia 10000.00 UAH. Zalyshok: 20905.00 UAH.`);
+  await SMS.kredoFromText(U, `${day} 09:05 Spysannia 10000.00 UAH. Zalyshok: 10905.00 UAH.`);
+  await SMS.kredoFromText(U, `${day} 09:05 Spysannia 10000.00 UAH. Zalyshok: 10905.00 UAH.`); // the same SMS sent twice
+  const rows = (await pool.query("SELECT raw, gap FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND raw LIKE '%10000.00%' ORDER BY occurred_at", [U])).rows;
+  assert.deepEqual(rows.map((r) => [r.raw, r.gap]), [['Кредобанк −10000.00 UAH · залишок 20905.00', false], ['Кредобанк −10000.00 UAH · залишок 10905.00', false]]);
+});
