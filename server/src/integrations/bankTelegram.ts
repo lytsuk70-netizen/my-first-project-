@@ -693,7 +693,8 @@ async function addComment(userId: string, id: number, comment: string): Promise<
   // the comment is kept with the entry in the app; the archive gets it now or when the entry reaches it
   await pool.query('UPDATE bank_inbox SET note = $2, archive_dirty = (talko_id IS NOT NULL) WHERE id = $1', [id, c]);
   if (it.talko_id) await syncArchived(userId, id).catch(() => { /* the archive gets it on the next round */ });
-  return `✅ Коментар додано до ${money0(it.amount)}${it.merchant ? ` — ${it.merchant}` : ''}: ${c}`;
+  // 30.12 Юрій: no «✅ Коментар додано» reply — the comment is visible anyway; only a failure is told
+  return '';
 }
 
 export async function inbox(userId: string) {
@@ -1042,14 +1043,14 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   const promptId = m.reply_to_message && !m.forward_origin && !m.forward_date ? await paymentOfPrompt(userId, String(m.reply_to_message.text ?? '')) : null;
   if (promptId) {
     await pool.query('UPDATE bank_bots SET await_comment = NULL WHERE user_id = $1', [userId]);
-    await botCall(token, 'sendMessage', { chat_id: chat, text: await addComment(userId, promptId, text) });
+    { const said = await addComment(userId, promptId, text); if (said) await botCall(token, 'sendMessage', { chat_id: chat, text: said }); }
     return;
   }
   // a reply to the bot's «✅ 770 ₴ — …» line that is not a category = a comment for exactly that payment
   const repId = m.reply_to_message ? await paymentOfLine(userId, String(m.reply_to_message.text ?? '')) : null;
   if (wait && !m.forward_origin && !m.forward_date && !/^\s*[-+]?\d[\d\s.,]*\s*(₴|грн|uah|\$|€)/iu.test(text)) {
     await pool.query('UPDATE bank_bots SET await_comment = NULL WHERE user_id = $1', [userId]);
-    await botCall(token, 'sendMessage', { chat_id: chat, text: await addComment(userId, Number(wait), text) });
+    { const said = await addComment(userId, Number(wait), text); if (said) await botCall(token, 'sendMessage', { chat_id: chat, text: said }); }
     return;
   }
   // a correction of a payment already recorded: «88 Анжеліка», or a reply to «✅ 88 ₴ — Здоров'я…» with the right category (Юрій, 05.12)
@@ -1067,7 +1068,7 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
   if (text.length <= 200 && !/\d[\d\s]*[.,]?\d*\s*(₴|грн|uah|\$|€)/iu.test(text) && !m.forward_origin && !m.forward_date) {
     const target = repId ?? (await pool.query(`SELECT id FROM bank_inbox WHERE user_id = $1 AND status = 'saved' AND created_at > now() - interval '2 hours'
       ORDER BY created_at DESC LIMIT 1`, [userId])).rows[0]?.id;
-    if (target) { await botCall(token, 'sendMessage', { chat_id: chat, text: await addComment(userId, Number(target), text) }); return; }
+    if (target) { { const said = await addComment(userId, Number(target), text); if (said) await botCall(token, 'sendMessage', { chat_id: chat, text: said }); } return; }
   }
   const fwd = m.forward_origin?.date ?? m.forward_date;
   // forwarded → time of the bank's message; pasted text → the time written in it (20:14), today or the day before
