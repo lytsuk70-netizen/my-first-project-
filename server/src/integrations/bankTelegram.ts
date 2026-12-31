@@ -797,7 +797,8 @@ export async function tidyInbox(userId: string) {
   lines.push(...await autoByName(userId).catch((e) => { console.error('[bank] autoByName', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2412(userId).catch((e) => { console.error('[bank] settle2412', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2112(userId).catch((e) => { console.error('[bank] settle2112', e?.message ?? e); return [] as string[]; }));
-  await settle3012(userId).catch((e) => console.error('[bank] settle3012', e?.message ?? e));
+  // 31.12: settle3012 (the lost 14:05 SMS) is done — it re-ran after each restart; now the 30.12 card → Кишеня move is set right
+  await import('./smsHook.js').then((m) => m.settleMove3012(userId)).catch((e) => console.error('[bank] settleMove3012', e?.message ?? e));
   lines.push(...await repairMonoRepeats(userId).catch((e) => { console.error('[bank] repairMonoRepeats', e?.message ?? e); return [] as string[]; }));
   if (lines.length) await notifyOwners(lines.join('\n'));
   await reaskPending(userId).catch((e) => console.error('[bank] reask', e?.message ?? e));

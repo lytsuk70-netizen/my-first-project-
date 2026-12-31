@@ -106,3 +106,19 @@ test('Кредо: two payments of the same sum a minute apart are both kept (30.
   const rows = (await pool.query("SELECT raw, gap FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND raw LIKE '%10000.00%' ORDER BY occurred_at", [U])).rows;
   assert.deepEqual(rows.map((r) => [r.raw, r.gap]), [['Кредобанк −10000.00 UAH · залишок 20905.00', false], ['Кредобанк −10000.00 UAH · залишок 10905.00', false]]);
 });
+
+test('Кредо: a move card → «Кишеня» (two SMS a moment apart) is no payment and no gap; Кишеня joins the check', async () => {
+  const SMS = await import('../src/integrations/smsHook.ts');
+  await pool.query("DELETE FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo'", [U]);
+  await pool.query("DELETE FROM balance_offsets WHERE user_id = $1", [U]);
+  const day = new Date(Date.now() - 2 * 3600_000).toLocaleString('en-GB', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', year: '2-digit' }).replace(/\//g, '.');
+  await SMS.kredoFromText(U, `${day} 09:05 Spysannia 10000.00 UAH. Zalyshok: 10905.00 UAH.`);
+  await SMS.kredoFromText(U, `${day} 09:27 Spysannia 10905.00 UAH. Zalyshok: 0.00 UAH.`);
+  await SMS.kredoFromText(U, `${day} 09:27 Zarakhuvannia 10905.00 UAH. Zalyshok: 11266.00 UAH.`);
+  const live = (await pool.query("SELECT raw FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND (gap OR status IN ('pending','wait'))", [U])).rows;
+  assert.deepEqual(live.filter((r) => !/10000/.test(r.raw)), []);
+  assert.equal(Number((await pool.query("SELECT amount FROM balance_offsets WHERE user_id = $1 AND account_id = 'kredo'", [U])).rows[0].amount), 11266);
+  // the card goes on from 0: a payment after the move is no gap either
+  await SMS.kredoFromText(U, `${day} 10:00 Zarakhuvannia 500.00 UAH. Zalyshok: 500.00 UAH.`);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND gap", [U])).rows[0].n, 0);
+});

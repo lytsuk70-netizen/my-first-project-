@@ -41,7 +41,7 @@ export async function checkBalances(userId: string, force = false) {
   last.set(userId, Date.now());
   const { rows } = await pool.query(`SELECT DISTINCT ON (account_id, card) account_id, card, raw, occurred_at FROM (
       SELECT account_id, raw, occurred_at, coalesce(substring(raw from '\\d\\*\\d{2}'), 'SMS') AS card FROM bank_inbox
-      WHERE user_id = $1 AND account_id IS NOT NULL AND occurred_at > now() - interval '30 days' AND (raw ~ 'Бал\\.' OR raw ~* '^Кредобанк.*залишок')) q
+      WHERE user_id = $1 AND account_id IS NOT NULL AND NOT side AND NOT (gap AND status = 'ignored') AND occurred_at > now() - interval '30 days' AND (raw ~ 'Бал\\.' OR raw ~* '^Кредобанк.*залишок')) q
     ORDER BY account_id, card, occurred_at DESC`, [userId]);
   const cands = new Map<string, Array<{ card: string; bal: number; at: number }>>();
   for (const r of rows) {

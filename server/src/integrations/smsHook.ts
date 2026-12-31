@@ -82,8 +82,12 @@ export async function kredoFromText(userId: string, text: string) {
         AND abs(extract(epoch FROM occurred_at - $3::timestamptz)) < 3 * 86400`, [userId, raw, p.at.toISOString()]);
       if (g.rows.length) continue;
     }
-    await handleReady(userId, 'kredo', k, raw, p.at, { amount: p.amount, currency: p.currency, type: p.type, merchant: '', accountId: String(acc.id) });
-    if (p.balance) await findGaps(userId, String(acc.id), p.currency).catch((e) => console.error('[sms] gaps', e?.message ?? e));
+    const fresh = await handleReady(userId, 'kredo', k, raw, p.at, { amount: p.amount, currency: p.currency, type: p.type, merchant: '', accountId: String(acc.id) });
+    // 31.12: only a newly kept SMS can show a move or a gap (an SMS sent again found the gap check re-running on its own rows)
+    if (fresh && p.balance) {
+      await markMoves(userId, String(acc.id)).catch((e) => console.error('[sms] moves', e?.message ?? e));
+      await findGaps(userId, String(acc.id), p.currency).catch((e) => console.error('[sms] gaps', e?.message ?? e));
+    }
   }
   return n;
 }
@@ -99,7 +103,7 @@ const signed = (raw: string) => { const m = raw.match(/Кредобанк\s+([�
  */
 export async function findGaps(userId: string, accountId: string, currency: string) {
   const { rows } = await pool.query(`SELECT id, raw, occurred_at FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND account_id = $2
-    AND raw LIKE '%залишок%' AND occurred_at > now() - interval '5 days' ORDER BY occurred_at, id`, [userId, accountId]);
+    AND raw LIKE '%залишок%' AND NOT side AND NOT (gap AND status = 'ignored') AND occurred_at > now() - interval '5 days' ORDER BY occurred_at, id`, [userId, accountId]);
   for (let i = 1; i < rows.length; i++) {
     const a = rows[i - 1], b = rows[i];
     const ba = balOf(a.raw), bb = balOf(b.raw), sb = signed(b.raw);
@@ -116,4 +120,43 @@ export async function findGaps(userId: string, accountId: string, currency: stri
     const t = (d: any) => new Date(d).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     await notifyOwners(`⚠️ Одна SMS Кредобанку не дійшла до мене. За залишками між SMS ${t(a.occurred_at)} і ${t(b.occurred_at)} бракує платежу ${miss < 0 ? '−' : '+'}${Math.abs(miss).toFixed(2)} ${currency}. Я записав його як новий платіж з Кредо — оберіть статтю (або «Переказ між моїми»).`).catch(() => {});
   }
+}
+
+/**
+ * 31.12 Юрій «я ці гроші перевів на депозит Кредобанк»: money moved between the Кредо card and the savings «Кишеня»
+ * comes as two SMS a moment apart (−X with the card balance, +X with the Кишеня balance, or the other way round). In the
+ * app «Кишеня» is part of «Кредо», so this is nothing to record: both SMS are set aside, the Кишеня one is marked as the
+ * other balance (it is not the card's, so no gap is seen from it) and its balance is what the check adds to the card.
+ */
+export async function markMoves(userId: string, accountId: string) {
+  const { rows } = await pool.query(`SELECT id, raw, occurred_at, status, side, gap FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND account_id = $2
+    AND raw LIKE '%залишок%' AND occurred_at > now() - interval '5 days' ORDER BY occurred_at, id`, [userId, accountId]);
+  const real = rows.filter((r: any) => !r.gap);
+  for (let i = 0; i < real.length; i++) for (let j = i + 1; j < real.length; j++) {
+    const x = real[i], y = real[j];
+    if (Math.abs(new Date(y.occurred_at).getTime() - new Date(x.occurred_at).getTime()) > 180_000) break;
+    const sx = signed(x.raw), sy = signed(y.raw);
+    if (sx === null || sy === null || sx + sy !== 0 || x.side || y.side) continue;
+    const e = sx < 0 ? x : y, inc = sx < 0 ? y : x, amt = Math.abs(sx);
+    const before = real.filter((r: any) => !r.side && r.id !== x.id && r.id !== y.id && new Date(r.occurred_at) <= new Date(x.occurred_at)).pop();
+    const b0 = before ? balOf(before.raw) : null;
+    if (b0 === null) continue;
+    let pocket: any = null;
+    if (Math.abs(b0 - amt - balOf(e.raw)!) < 0.01) pocket = inc;        // card → Кишеня
+    else if (Math.abs(b0 + amt - balOf(inc.raw)!) < 0.01) pocket = e;   // Кишеня → card
+    if (!pocket) continue;
+    await pool.query("UPDATE bank_inbox SET side = (id = $3), status = CASE WHEN status IN ('pending','wait') THEN 'ignored' ELSE status END WHERE id IN ($1,$2)", [x.id, y.id, pocket.id]);
+    // the card's gap rows the move made look like missing payments are set aside too
+    await pool.query(`UPDATE bank_inbox SET status = 'ignored' WHERE user_id = $1 AND chat_id = 'kredo' AND account_id = $2 AND gap AND status IN ('pending','wait')
+      AND occurred_at > $3::timestamptz AND occurred_at <= $4::timestamptz + interval '1 minute'`, [userId, accountId, before.occurred_at, y.occurred_at]);
+    await pool.query(`INSERT INTO balance_offsets (user_id, account_id, amount, label) VALUES ($1,$2,$3,'Кишеня')
+      ON CONFLICT (user_id, account_id) DO UPDATE SET amount = $3, label = 'Кишеня'`, [userId, accountId, balOf(pocket.raw)]);
+  }
+}
+
+/** 31.12: the 30.12 18:26–18:27 move card → «Кишеня» was read as missing payments (−10 905, +10 544, +361) — set right once. */
+export async function settleMove3012(userId: string) {
+  const { rows } = await pool.query(`SELECT DISTINCT account_id FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND gap AND status IN ('pending','wait')
+    AND occurred_at BETWEEN '2026-12-30T16:00:00Z' AND '2026-12-30T16:30:00Z'`, [userId]);
+  for (const r of rows) await markMoves(userId, String(r.account_id));
 }
