@@ -135,3 +135,12 @@ test('own transfer: two runs at the same moment write ONE transfer (01.01 Мон
   const { rows } = await pool.query("SELECT count(*)::int AS n FROM own_transfers WHERE user_id = $1 AND deleted_at IS NULL", [U]);
   assert.equal(rows[0].n, 1);
 });
+
+test('01.01: «Кишеня» interest 4 ₴ is written once on Кредо as «Дивіденди»', async () => {
+  await pool.query("INSERT INTO own_categories (user_id, id, name, type) VALUES ($1,'div','Дивіденди','income') ON CONFLICT DO NOTHING", [U]);
+  await BT.tidyInbox(U);
+  await new Promise((r) => setTimeout(r, 50));
+  const q = () => pool.query("SELECT amount, account_id, category_id FROM own_tx WHERE user_id = $1 AND description LIKE 'Відсотки%' AND deleted_at IS NULL", [U]);
+  const { rows } = await q();
+  assert.equal(rows.length, 1); assert.equal(Number(rows[0].amount), 4); assert.equal(rows[0].category_id, 'div');
+});

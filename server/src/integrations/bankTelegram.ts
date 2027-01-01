@@ -796,6 +796,7 @@ export async function tidyInbox(userId: string) {
   const lines = [...new Set(m.values())].filter(Boolean);
   lines.push(...await autoByName(userId).catch((e) => { console.error('[bank] autoByName', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2412(userId).catch((e) => { console.error('[bank] settle2412', e?.message ?? e); return [] as string[]; }));
+  lines.push(...await settle0101(userId).catch((e) => { console.error('[bank] settle0101', e?.message ?? e); return [] as string[]; }));
   lines.push(...await settle2112(userId).catch((e) => { console.error('[bank] settle2112', e?.message ?? e); return [] as string[]; }));
   // 31.12: settle3012 (the lost 14:05 SMS) is done — it re-ran after each restart; now the 30.12 card → Кишеня move is set right
   await import('./smsHook.js').then((m) => m.settleMove3012(userId)).catch((e) => console.error('[bank] settleMove3012', e?.message ?? e));
@@ -857,6 +858,20 @@ async function settle2412(userId: string): Promise<string[]> {
   if (!dup.length) await OWN.transfer(userId, { fromAccountId: String(mine.id), toAccountId: String(to.id), amount: '20000', date: '2026-12-24', description: '' }, 'ok');
   await pool.query("UPDATE bank_inbox SET status = 'transfer', peer_asked = true WHERE id = $1", [x.id]);
   return [dup.length ? `🔁 Переказ ${mine.name} → ${to.name} 20 000 ₴ уже був записаний — дубля немає` : `🔁 Переказ ${mine.name} → ${to.name} 20 000 ₴ записано (не дохід)`];
+}
+/** 01.01.2027 Юрій «Запиши» (Кредобанк screenshot): «Кишеня» interest «Депозит · Заощадження» +4.44 ₴ today → income 4 ₴
+ *  on «Кредо», category «Дивіденди» (31.12 rule), comment like the 31.12 one. Written once (checked by its comment). */
+const NOTE0101 = 'Відсотки «Кишеня» Кредобанк 01.01';
+async function settle0101(userId: string): Promise<string[]> {
+  if (Date.now() > Date.parse('2027-01-05T00:00:00Z')) return [];
+  const { rows: had } = await pool.query("SELECT 1 FROM own_tx WHERE user_id = $1 AND description = $2 LIMIT 1", [userId, NOTE0101]);
+  if (had.length) return [];
+  const accs = (await TK.accounts(userId)).accounts as any[];
+  const kr = accs.find((a: any) => String(a.name).trim() === 'Кредо' && (a.currency ?? 'UAH') === 'UAH');
+  const cat = ((await TK.categories(userId).catch(() => [])) as any[]).find((c: any) => c.type === 'income' && String(c.name).trim() === 'Дивіденди');
+  if (!kr || !cat) return [];
+  await OWN.addTransaction(userId, { type: 'income', amount: '4', accountId: String(kr.id), categoryId: String(cat.id), date: '2027-01-01', description: NOTE0101 } as any);
+  return ['💰 Відсотки «Кишені» 4 ₴ записано на Кредо (Дивіденди)'];
 }
 /** 21.12 Юрій (said twice, «Це повідомлення вже тобі казав», «забери його видали»): the two payments still asked about —
  *  Никита Сыночек 5 000 ₴ (Моно) → «Нікіта»; Приват +1 ₴ «Безготівкове зарахування» 09:15 → off the list (not an income;
