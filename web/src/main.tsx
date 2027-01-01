@@ -6,11 +6,19 @@ import './pullRefresh';
 import './noSideways';
 import { hookTyping } from './sounds';
 import { startSnapshots } from './snapshot';
+import { ErrorBoundary, reportError } from './ErrorBoundary';
 hookTyping();
 // iOS shows :active (the press highlight) only when the page listens to touches
 document.addEventListener('touchstart', () => {}, { passive: true });
 
-createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);
+window.addEventListener('error', (e) => reportError('window', e.error ?? e.message));
+window.addEventListener('unhandledrejection', (e) => reportError('promise', (e as PromiseRejectionEvent).reason));
+createRoot(document.getElementById('root')!).render(<StrictMode><ErrorBoundary><App /></ErrorBoundary></StrictMode>);
+// 01.01.2027: if nothing is on the screen 8 s after start (black screen), open the app again once
+setTimeout(() => {
+  const root = document.getElementById('root');
+  if (root && !root.textContent?.trim() && !sessionStorage.getItem('gok.blank')) { sessionStorage.setItem('gok.blank', '1'); reportError('blank', new Error('empty screen after 8 s')); location.reload(); }
+}, 8000);
 startSnapshots();
 
 // open instantly from the phone's cache, even when the server is asleep (see public/sw.js)

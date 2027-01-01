@@ -242,6 +242,15 @@ export function createApp() {
   api.get('/bank-inbox/kredo', h(async (req, res) => res.json({ settle: BTG.settle3012Note, rows: (await pool.query("SELECT id, raw, status, occurred_at, created_at, talko_id, gap, error FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND occurred_at > now() - interval '4 days' ORDER BY occurred_at", [uid(req)])).rows, hook: (await pool.query('SELECT last_hit, last_hit_kind, hits, last_event FROM sms_hooks WHERE user_id = $1', [uid(req)])).rows[0] ?? null })));
   api.get('/mono/statement', h(async (req, res) => res.json(await MH.statementView(uid(req), String(req.query.card ?? ''), Number(req.query.days ?? 10)))));
   // 27.12: the last bank-vs-app balance comparison of each account (what the bot reported)
+  // 01.01.2027 Юрій «Чого чорний екран»: the phone reports its errors here (and the last ones can be read back)
+  api.post('/client-error', h(async (req, res) => {
+    const b = z.object({ message: z.string().max(2000), stack: z.string().max(8000).optional(), where: z.string().max(200).optional() }).parse(req.body);
+    const n = (await pool.query("SELECT count(*)::int AS n FROM client_errors WHERE user_id = $1 AND at > now() - interval '1 hour'", [uid(req)])).rows[0].n;
+    if (n < 50) await pool.query('INSERT INTO client_errors (user_id, message, stack, where_, ua) VALUES ($1,$2,$3,$4,$5)', [uid(req), b.message, b.stack ?? null, b.where ?? null, String(req.get('user-agent') ?? '').slice(0, 300)]);
+    console.error('[client]', b.where ?? '', b.message);
+    res.json({ ok: true });
+  }));
+  api.get('/client-errors', h(async (req, res) => res.json((await pool.query('SELECT at, where_, message, stack, ua FROM client_errors WHERE user_id = $1 ORDER BY at DESC LIMIT 30', [uid(req)])).rows)));
   api.get('/balance-checks', h(async (req, res) => res.json((await pool.query('SELECT account_id, diff::float8 AS diff, bank::float8 AS bank, card, at FROM balance_checks WHERE user_id = $1', [uid(req)])).rows)));
   api.post('/mono', h(async (req, res) => {
     const b = z.object({ token: z.string().trim().min(20).max(200) }).parse(req.body);
