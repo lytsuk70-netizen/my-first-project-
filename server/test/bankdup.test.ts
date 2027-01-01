@@ -122,3 +122,16 @@ test('Кредо: a move card → «Кишеня» (two SMS a moment apart) is n
   await SMS.kredoFromText(U, `${day} 10:00 Zarakhuvannia 500.00 UAH. Zalyshok: 500.00 UAH.`);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM bank_inbox WHERE user_id = $1 AND chat_id = 'kredo' AND gap", [U])).rows[0].n, 0);
 });
+
+test('own transfer: two runs at the same moment write ONE transfer (01.01 Моно → Кредо 12 500 twice)', async () => {
+  await pool.query("DELETE FROM bank_inbox WHERE user_id = $1", [U]);
+  await pool.query("DELETE FROM own_transfers WHERE user_id = $1", [U]);
+  await pool.query("INSERT INTO own_accounts (user_id, id, name, currency) VALUES ($1,'kr','Кредо','UAH') ON CONFLICT DO NOTHING", [U]);
+  const at = new Date(Date.now() - 600_000).toISOString();
+  await pool.query(`INSERT INTO bank_inbox (user_id, chat_id, msg_id, raw, occurred_at, type, amount, currency, merchant, account_id, status) VALUES
+    ($1,'mono',9001,'monobank −12500.00 ₴ Луцюк Юрій Петрович',$2,'expense','12500.00','UAH','Луцюк Юрій Петрович','mono','pending'),
+    ($1,'kredo',9002,'Кредобанк +12500.00 UAH · залишок 36266.00',$2,'income','12500.00','UAH','','kr','pending')`, [U, at]);
+  await Promise.all([BT.pairTransfers(U), BT.pairTransfers(U), BT.pairTransfers(U)]);
+  const { rows } = await pool.query("SELECT count(*)::int AS n FROM own_transfers WHERE user_id = $1 AND deleted_at IS NULL", [U]);
+  assert.equal(rows[0].n, 1);
+});

@@ -973,6 +973,9 @@ async function onUpdate(userId: string, token: string, b: any, u: any) {
         if (!w || !peer) { await botCall(token, 'sendMessage', { chat_id: chat, text: 'Цей платіж уже оброблено.' }); return; }
         const from = w.type === 'expense' ? w.account_id : String(peer.id); const to = w.type === 'expense' ? String(peer.id) : w.account_id;
         try {
+          // 01.01: the other bank's notice may have written this transfer meanwhile — then it is not written twice
+          const paired = await pairTransfers(userId).catch(() => new Map<number, string>());
+          if (paired.get(Number(w.id))) { await botCall(token, 'sendMessage', { chat_id: chat, text: paired.get(Number(w.id))! }); return; }
           await OWN.transfer(userId, { fromAccountId: from, toAccountId: to, amount: String(num(w.amount)), date: kyivDay(new Date(w.occurred_at)), description: '' }, 'ok');
           await pool.query("UPDATE bank_inbox SET status = 'transfer', error = NULL WHERE id = $1", [w.id]);
           if (w.counter_iban) await pool.query('INSERT INTO own_ibans (user_id, iban, account_id) VALUES ($1,$2,$3) ON CONFLICT (user_id, iban) DO UPDATE SET account_id = $3', [userId, sha256(w.counter_iban), String(peer.id)]).catch(() => {});
@@ -1273,7 +1276,16 @@ const SELF = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|luts?iuk\s+y
 // Юрій himself as payee — stricter than SELF: only these are held back without the other side
 // (JS \\b does not see Cyrillic letters, so word edges are spelled out: «Мій Кредо IBAN» was missed, 20.12)
 const ME = /луцюк\s+ю|юрій\s+луцюк|lutsiuk|lutsyuk|(?:^|[^a-zа-яіїєґ'’])(?:мій|моя|мой|мои|мої)(?![a-zа-яіїєґ'’])|на свою карт|між власними|своїх рахунк|свого рахунк|власними коштами|svoho rakhunk|vlasnymy koshtamy/i;
+// 01.01 Юрій «Чого задвоїлась сума?» (two Моно → Кредо 12 500): pairTransfers runs from many places (bank notice, bot
+// message, button, app screen). Two runs at the same moment both found no transfer yet and both wrote one. Now one at a time.
+const pairing = new Map<string, Promise<unknown>>();
 export async function pairTransfers(userId: string): Promise<Map<number, string>> {
+  const prev = pairing.get(userId) ?? Promise.resolve();
+  const run = prev.catch(() => {}).then(() => pairTransfersNow(userId));
+  pairing.set(userId, run);
+  try { return await run; } finally { if (pairing.get(userId) === run) pairing.delete(userId); }
+}
+async function pairTransfersNow(userId: string): Promise<Map<number, string>> {
   await repairTransfers(userId).catch((e) => console.error('[bank] repair', e?.message ?? e));
   const out = new Map<number, string>();
   const { rows } = await pool.query(`SELECT id, type, amount, account_id, occurred_at, merchant, counter_iban, raw FROM bank_inbox
