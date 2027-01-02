@@ -3,7 +3,7 @@
  * Same functions and answer shapes as talko.ts, so the app, the bot and the Drive backup work unchanged.
  * Ids of rows imported from TALKO are kept; new rows get their own ids.
  */
-import { currentRates } from './fx.js';
+import { yearRates } from './fx.js';
 import { randomBytes } from 'node:crypto';
 import { pool } from '../db.js';
 import { IntegrationError } from './http.js';
@@ -271,25 +271,35 @@ export async function listTransfers(userId: string, q: { from?: string; to?: str
  * accounts and chosen categories (a folder counts with everything inside it). Whole hryvnias per operation (rounded:
  * <50 kopecks down, ≥50 up — Юрій 19.12), like every other total in the app; other currencies by their hryvnia value.
  */
-export async function stats(userId: string, q: { from: string; to: string; type: 'income' | 'expense'; unit: 'day' | 'month' | 'year'; accounts?: string[]; cats?: string[] }) {
+export async function stats(userId: string, q: { from: string; to: string; type: 'income' | 'expense'; unit: 'day' | 'month' | 'year'; accounts?: string[]; cats?: string[]; cur?: 'UAH' | 'USD' | 'EUR' }) {
   const fmtKey = q.unit === 'day' ? 'YYYY-MM-DD' : q.unit === 'month' ? 'YYYY-MM' : 'YYYY';
-  const fx = await currentRates();
-  const params = [userId, q.from, q.to, q.type, q.accounts?.length ? q.accounts : null, q.cats?.length ? q.cats : null, JSON.stringify(fx.rates)];
+  const cur = q.cur ?? 'UAH';
+  const y1 = Number(q.from.slice(0, 4)), y2 = Number(q.to.slice(0, 4));
+  const yr = await yearRates(userId, y1, y2, [cur]);
+  const flat: Record<string, Record<string, number>> = {};
+  for (const [y, m] of Object.entries(yr)) { flat[y] = { UAH: 1 }; for (const [cc, r] of Object.entries(m)) flat[y][cc] = r.rate; }
+  const params = [userId, q.from, q.to, q.type, q.accounts?.length ? q.accounts : null, q.cats?.length ? q.cats : null, JSON.stringify(flat), cur];
+  // each operation: its own currency → hryvnias at its year's average rate → the chosen currency; whole units per operation
   const base = `WITH RECURSIVE k(id) AS (SELECT unnest($6::text[]) UNION SELECT c2.id FROM own_categories c2 JOIN k ON c2.parent_id = k.id WHERE c2.user_id = $1),
-    rows AS (SELECT t.op_date, t.category_id, round(CASE WHEN t.currency = 'UAH' THEN t.amount
-        WHEN ($7::jsonb ->> t.currency) IS NOT NULL THEN t.amount * ($7::jsonb ->> t.currency)::numeric ELSE t.amount_base END) AS v
+    raw AS (SELECT t.op_date, t.category_id,
+        CASE WHEN t.currency = $8 THEN t.amount
+          ELSE t.amount * ($7::jsonb -> extract(year FROM t.op_date)::int::text ->> t.currency)::numeric
+               / ($7::jsonb -> extract(year FROM t.op_date)::int::text ->> $8)::numeric END AS v0,
+        CASE WHEN $8 = 'UAH' AND t.currency <> 'UAH' THEN t.amount_base END AS fb
       FROM own_tx t JOIN own_accounts a ON a.user_id = t.user_id AND a.id = t.account_id AND NOT a.hidden
       WHERE t.user_id = $1 AND t.deleted_at IS NULL AND NOT t.no_cash AND t.type = $4 AND t.op_date BETWEEN $2::date AND $3::date
-        AND ($5::text[] IS NULL OR t.account_id = ANY($5)) AND ($6::text[] IS NULL OR t.category_id IN (SELECT id FROM k))
-        AND (t.currency = 'UAH' OR t.amount_base IS NOT NULL OR ($7::jsonb ->> t.currency) IS NOT NULL))`;
-  const [b, c] = await Promise.all([
-    pool.query(`${base} SELECT to_char(op_date, '${fmtKey}') AS key, sum(v)::text AS total, count(*)::int AS n FROM rows GROUP BY 1 ORDER BY 1`, params),
+        AND ($5::text[] IS NULL OR t.account_id = ANY($5)) AND ($6::text[] IS NULL OR t.category_id IN (SELECT id FROM k))),
+    rows AS (SELECT op_date, category_id, round(coalesce(v0, fb)) AS v FROM raw)`;
+  const [b, c, m] = await Promise.all([
+    pool.query(`${base} SELECT to_char(op_date, '${fmtKey}') AS key, sum(v)::text AS total, count(*)::int AS n FROM rows WHERE v IS NOT NULL GROUP BY 1 ORDER BY 1`, params),
     pool.query(`${base} SELECT r.category_id AS id, coalesce(c.name, '—') AS name, sum(r.v)::text AS total, count(*)::int AS n FROM rows r
-      LEFT JOIN own_categories c ON c.user_id = $1 AND c.id = r.category_id GROUP BY 1, 2 ORDER BY sum(r.v) DESC`, params),
+      LEFT JOIN own_categories c ON c.user_id = $1 AND c.id = r.category_id WHERE r.v IS NOT NULL GROUP BY 1, 2 ORDER BY sum(r.v) DESC`, params),
+    pool.query(`${base} SELECT count(*)::int AS n FROM rows WHERE v IS NULL`, params),
   ]);
   const total = b.rows.reduce((s: number, r: any) => s + Number(r.total), 0);
+  const used = Object.entries(yr).map(([year, mm]) => ({ year: Number(year), ...Object.fromEntries(Object.entries(mm).map(([cc, r]) => [cc, { rate: Math.round(r.rate * 100) / 100, source: r.source }])) }));
   return {
-    from: q.from, to: q.to, unit: q.unit, type: q.type, baseCurrency: 'UAH', rates: { USD: fx.rates.USD ?? null, EUR: fx.rates.EUR ?? null, date: fx.date },
+    from: q.from, to: q.to, unit: q.unit, type: q.type, baseCurrency: cur, currency: cur, yearRates: used, skipped: m.rows[0].n,
     total: total.toFixed(2), count: b.rows.reduce((s: number, r: any) => s + r.n, 0),
     buckets: b.rows.map((r: any) => ({ key: r.key, total: Number(r.total).toFixed(2), count: r.n })),
     byCategory: c.rows.map((r: any) => ({ id: r.id ?? '—', name: r.name, total: Number(r.total).toFixed(2), count: r.n, percent: total ? Math.round(Number(r.total) * 10000 / total) / 100 : 0 })),

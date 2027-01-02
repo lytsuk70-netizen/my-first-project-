@@ -2104,10 +2104,17 @@ function StatsBody({ data, kind }: { data: any; kind: 'expense' | 'income' }) {
   if (!slices.length) return <div className="empty" style={{ padding: '60px 0' }}>Для вибраних рахунків операцій немає</div>;
   const maxPct = Math.max(...slices.map((s) => s.percent), 1);
   const color = kind === 'expense' ? 'var(--expense)' : 'var(--income)';
+  const cur: string = data.currency ?? 'UAH';
+  const fmtR = (x: any) => Number(x.rate).toFixed(2).replace('.', ',') + (x.source === 'app' ? ' (ваші обміни)' : ' (НБУ)');
+  const yrs: any[] = (data.yearRates ?? []).filter((y: any) => y.USD || y.EUR);
+  const rateNote = !yrs.length ? null : yrs.length === 1
+    ? `Середній курс ${yrs[0].year} року: ${[yrs[0].USD && `$ ${fmtR(yrs[0].USD)}`, yrs[0].EUR && `€ ${fmtR(yrs[0].EUR)}`].filter(Boolean).join(' · ')}`
+    : 'Валюта перерахована за середнім курсом кожного року: ваші обміни, а якщо їх не було, НБУ';
   return (
     <>
-      <div className="rep-total" style={{ color }}>{kind === 'expense' ? 'Всього витрачено' : 'Всього отримано'}: <span className="num">{money(sum.toFixed(2), 'UAH')}</span></div>
-      {data.rates?.USD && <div className="faint" style={{ textAlign: 'center', fontSize: 13, margin: '-8px 0 12px' }}>Долари й євро пораховано за курсом НБУ{data.rates.date ? ` на ${data.rates.date}` : ''}: $ {Number(data.rates.USD).toFixed(2).replace('.', ',')}{data.rates.EUR ? ` · € ${Number(data.rates.EUR).toFixed(2).replace('.', ',')}` : ''}</div>}
+      <div className="rep-total" style={{ color }}>{kind === 'expense' ? 'Всього витрачено' : 'Всього отримано'}: <span className="num">{money(sum.toFixed(2), cur)}</span></div>
+      {rateNote && <div className="faint" style={{ textAlign: 'center', fontSize: 13, margin: '-8px 0 12px' }}>{rateNote}</div>}
+      {data.skipped > 0 && <div className="faint" style={{ textAlign: 'center', fontSize: 13, margin: '-6px 0 12px' }}>Без курсу поки не пораховано операцій: {data.skipped}</div>}
       {insideCat && <button className="rep-back" onClick={() => setInside(upTo)}>‹ {insideCat.name}</button>}
       <PieChart slices={slices.map((s, i) => ({ key: s.id, label: s.name.replace(/^Витрати\s+/i, ''), value: Number(s.total), color: PIE_COLORS[i % PIE_COLORS.length] }))} />
       <div className="rep-list">
@@ -2117,7 +2124,7 @@ function StatsBody({ data, kind }: { data: any; kind: 'expense' | 'income' }) {
             <div className="rep-name">
               <span className="ic"><CatEmoji name={s.name} type={kind} folder={s.folder} size={26} /></span>
               <span className="grow ellipsis">{s.name.replace(/^Витрати\s+/i, '')}{s.folder ? ' ›' : ''}</span>
-              <span className="num" style={{ color }}>{money(s.total, 'UAH')}</span>
+              <span className="num" style={{ color }}>{money(s.total, cur)}</span>
             </div>
           </div>
         ))}
@@ -2132,6 +2139,7 @@ function TReports() {
   const [kind, setKind] = useSticky<'expense' | 'income'>('rep.kind', 'expense');
   const [accs, setAccs] = useSticky<string[]>('rep.accs', []);
   const [cats, setCats] = useSticky<string[]>('rep.cats', []);
+  const [cur, setCur] = useSticky<'UAH' | 'USD' | 'EUR'>('rep.cur', 'UAH');
   const [pick, setPick] = useState<null | 'accs' | 'cats' | 'year'>(null);
   // categories belong to one kind: switching Витрати ↔ Доходи starts from «Усі статті»
   const kindSeen = useRef(kind);
@@ -2158,19 +2166,22 @@ function TReports() {
       {pickers}
       {switcher}
       {kindSeg}
+      <div className="seg" style={{ marginBottom: 10 }}>
+        {(['UAH', 'USD', 'EUR'] as const).map((c) => <button key={c} className={cur === c ? 'on' : ''} onClick={() => setCur(c)}>{c === 'UAH' ? '₴ гривні' : c === 'USD' ? '$ долари' : '€ євро'}</button>)}
+      </div>
       {view === 'report'
-        ? <RepReport kind={kind} accs={accs} cats={cats} accBtn={accBtn} catBtn={catBtn} version={version} firstDay={firstDay} />
-        : <RepChart kind={kind} accs={accs} cats={cats} accBtn={accBtn} catBtn={catBtn} version={version} firstDay={firstDay} />}
+        ? <RepReport kind={kind} cur={cur} accs={accs} cats={cats} accBtn={accBtn} catBtn={catBtn} version={version} firstDay={firstDay} />
+        : <RepChart kind={kind} cur={cur} accs={accs} cats={cats} accBtn={accBtn} catBtn={catBtn} version={version} firstDay={firstDay} />}
     </>
   );
 }
 
-function RepReport({ kind, accs, cats, accBtn, catBtn, version, firstDay }: { kind: 'expense' | 'income'; accs: string[]; cats: string[]; accBtn: React.ReactNode; catBtn: React.ReactNode; version: number; firstDay: string | null | undefined }) {
+function RepReport({ kind, cur, accs, cats, accBtn, catBtn, version, firstDay }: { kind: 'expense' | 'income'; cur: string; accs: string[]; cats: string[]; accBtn: React.ReactNode; catBtn: React.ReactNode; version: number; firstDay: string | null | undefined }) {
   const [unit, setUnit] = useSticky<RepUnit>('rep.unit2', 'month');
   const [date, setDate] = useSticky('rep.date', todayISO());
   const [pickY, setPickY] = useState(false);
   const [from, to] = periodOf(unit, date);
-  const r = useAsyncT(() => get('/talko/stats' + qs({ from, to, type: kind, unit: 'day', accounts: accs.join(','), cats: cats.join(',') })), [from, to, kind, accs.join(','), cats.join(','), version], `gok.stats.${from}.${to}.${kind}.${accs.join(',')}.${cats.join(',')}`);
+  const r = useAsyncT(() => get('/talko/stats' + qs({ from, to, type: kind, unit: 'day', accounts: accs.join(','), cats: cats.join(','), cur })), [from, to, kind, accs.join(','), cats.join(','), cur, version], `gok.stats.${from}.${to}.${kind}.${accs.join(',')}.${cats.join(',')}.${cur}`);
   const thisYear = new Date().getFullYear(); const firstYear = Number((firstDay ?? '').slice(0, 4)) || thisYear - 1;
   if (pickY) return <ListPicker title="Рік" value={date.slice(0, 4)} onClose={() => setPickY(false)}
     items={Array.from({ length: thisYear - firstYear + 1 }, (_, i) => String(thisYear - i)).map((x) => ({ id: x, label: x }))}
@@ -2195,12 +2206,12 @@ function RepReport({ kind, accs, cats, accBtn, catBtn, version, firstDay }: { ki
   );
 }
 
-function RepChart({ kind, accs, cats, accBtn, catBtn, version, firstDay }: { kind: 'expense' | 'income'; accs: string[]; cats: string[]; accBtn: React.ReactNode; catBtn: React.ReactNode; version: number; firstDay: string | null | undefined }) {
+function RepChart({ kind, cur, accs, cats, accBtn, catBtn, version, firstDay }: { kind: 'expense' | 'income'; cur: string; accs: string[]; cats: string[]; accBtn: React.ReactNode; catBtn: React.ReactNode; version: number; firstDay: string | null | undefined }) {
   const [unit, setUnit] = useSticky<RepUnit>('rep.cunit', 'day');
   const today = todayISO();
   const start = unit === 'day' ? dayAdd(today, -364) : unit === 'month' ? `${(firstDay ?? today).slice(0, 7)}-01` : `${(firstDay ?? today).slice(0, 4)}-01-01`;
-  const filt = { accounts: accs.join(','), cats: cats.join(',') };
-  const r = useAsyncT(() => get('/talko/stats' + qs({ from: start, to: today, type: kind, unit, ...filt })), [start, today, kind, unit, filt.accounts, filt.cats, version], `gok.chart.${unit}.${kind}.${filt.accounts}.${filt.cats}`);
+  const filt = { accounts: accs.join(','), cats: cats.join(','), cur };
+  const r = useAsyncT(() => get('/talko/stats' + qs({ from: start, to: today, type: kind, unit, ...filt })), [start, today, kind, unit, filt.accounts, filt.cats, cur, version], `gok.chart.${unit}.${kind}.${filt.accounts}.${filt.cats}.${cur}`);
   // every day / month / year of the range, the empty ones as 0
   const points = useMemo(() => {
     const by = new Map<string, number>((r.data?.buckets ?? []).map((b: any) => [b.key, Number(b.total)]));
@@ -2222,7 +2233,7 @@ function RepChart({ kind, accs, cats, accBtn, catBtn, version, firstDay }: { kin
   const keyFrom = (k: string) => (unit === 'day' ? k : unit === 'month' ? `${k}-01` : `${k}-01-01`);
   const keyTo = (k: string) => (unit === 'day' ? k : unit === 'month' ? periodOf('month', `${k}-01`)[1] : `${k}-12-31`);
   const iFrom = n ? keyFrom(points[a].key) : today, iTo = n ? keyTo(points[b].key) : today;
-  const pie = useAsyncT(() => get('/talko/stats' + qs({ from: iFrom, to: iTo, type: kind, unit: 'year', ...filt })), [iFrom, iTo, kind, filt.accounts, filt.cats, version], `gok.chartpie.${iFrom}.${iTo}.${kind}.${filt.accounts}.${filt.cats}`);
+  const pie = useAsyncT(() => get('/talko/stats' + qs({ from: iFrom, to: iTo, type: kind, unit: 'year', ...filt })), [iFrom, iTo, kind, filt.accounts, filt.cats, cur, version], `gok.chartpie.${iFrom}.${iTo}.${kind}.${filt.accounts}.${filt.cats}.${cur}`);
   const lbl = (k: string) => (unit === 'day' ? periodLabel('day', k) : unit === 'month' ? periodLabel('month', `${k}-01`) : k);
   return (
     <>

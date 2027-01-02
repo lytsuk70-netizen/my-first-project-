@@ -530,7 +530,7 @@ export function createApp() {
   // 02.01.2027: «Звіт» and «Графік» like «Деньги ОК» — any period, chosen accounts and categories
   api.get('/talko/stats', h(async (req, res) => {
     const q = z.object({ from: isoDate, to: isoDate, type: z.enum(['income', 'expense']).default('expense'), unit: z.enum(['day', 'month', 'year']).default('day'),
-      accounts: text(4000).optional(), cats: text(8000).optional() }).parse(req.query);
+      accounts: text(4000).optional(), cats: text(8000).optional(), cur: z.enum(['UAH', 'USD', 'EUR']).default('UAH') }).parse(req.query);
     const list = (s?: string) => (s ? s.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
     res.json(await OWN.stats(uid(req), { ...q, accounts: list(q.accounts), cats: list(q.cats) }));
   }));

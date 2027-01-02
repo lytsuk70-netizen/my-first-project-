@@ -145,23 +145,34 @@ test('01.01: «Кишеня» interest 4 ₴ is written once on Кредо as «
   assert.equal(rows.length, 1); assert.equal(Number(rows[0].amount), 4); assert.equal(rows[0].category_id, 'div');
 });
 
-test('reports: dollar and euro operations count at the NBU rate, kopecks rounded per operation, folders include their insides', async () => {
+test('reports: each currency at its year average — his own exchanges first, else NBU (kept); any of ₴ $ €', async () => {
   const FX = await import('../src/integrations/fx.ts');
-  FX._setRates({ rates: { USD: 43.9, EUR: 49.25 }, date: '02.01.2027' });
+  let calls = 0;
+  FX._setNbuFetch(async (cc, year) => { calls++; return year === 2025 && cc === 'EUR' ? { rate: 49, days: 250 } : year === 2025 && cc === 'USD' ? { rate: 41, days: 250 } : null; });
+  await pool.query("DELETE FROM fx_year");
   await pool.query("INSERT INTO own_accounts (user_id, id, name, currency) VALUES ($1,'usd','БанкА','USD'),($1,'eur','БанкЕ','EUR') ON CONFLICT DO NOTHING", [U]);
   await pool.query("INSERT INTO own_categories (user_id, id, name, type) VALUES ($1,'inv','Інвестиції','expense') ON CONFLICT DO NOTHING", [U]);
   await pool.query("INSERT INTO own_categories (user_id, id, name, type, parent_id) VALUES ($1,'inv2','Інвестиції інші','expense','inv') ON CONFLICT DO NOTHING", [U]);
+  // his exchanges in 2025: sold 1000 $ for 42 000 ₴ and 1000 $ for 44 000 ₴ → 43; an absurd pair is ignored
+  await pool.query(`INSERT INTO own_transfers (user_id, id, from_account_id, to_account_id, amount, amount_to, op_date) VALUES
+    ($1,'x1','usd','mono',1000,42000,'2025-03-01'), ($1,'x2','usd','mono',1000,44000,'2025-09-01'), ($1,'x3','usd','mono',1000,1000,'2025-10-01')`, [U]);
   await pool.query(`INSERT INTO own_tx (user_id, id, type, amount, currency, amount_base, account_id, category_id, op_date) VALUES
     ($1,'s1','expense',10600,'USD',NULL,'usd','inv2','2025-02-05'),
     ($1,'s2','expense',15000,'USD',678618,'usd','inv2','2025-12-14'),
     ($1,'s3','expense',1130,'EUR',NULL,'eur','inv','2025-04-19'),
     ($1,'s4','expense',100.5,'UAH',NULL,'mono','inv2','2025-04-20')`, [U]);
   const r = await OWN.stats(U, { from: '2025-01-01', to: '2025-12-31', type: 'expense', unit: 'month' });
-  // 10600×43.9 = 465 340; 15000×43.9 = 658 500 (today's rate, like «Деньги ОК»); 1130×49.25 = 55 652.5 → 55 653; 100.5 → 101
-  assert.equal(r.total, (465340 + 658500 + 55653 + 101).toFixed(2));
+  // $ at 43 (his exchanges): 455 800 + 645 000; € at NBU 49: 55 370; 100.5 → 101
+  assert.equal(r.total, (455800 + 645000 + 55370 + 101).toFixed(2));
+  assert.equal((r.yearRates[0] as any).USD.source, 'app');
+  assert.equal((r.yearRates[0] as any).EUR.source, 'nbu');
+  const before = calls;
   const f = await OWN.stats(U, { from: '2025-01-01', to: '2025-12-31', type: 'expense', unit: 'year', cats: ['inv'] });
   assert.equal(f.total, r.total);
-  const acc = await OWN.stats(U, { from: '2025-01-01', to: '2025-12-31', type: 'expense', unit: 'year', accounts: ['eur'] });
-  assert.equal(acc.total, '55653.00');
-  assert.equal(r.rates.USD, 43.9);
+  assert.equal(calls, before, 'a past year rate is kept, not fetched again');
+  // in dollars: dollar operations as they are, € → ₴ → $, ₴ → $
+  const d = await OWN.stats(U, { from: '2025-01-01', to: '2025-12-31', type: 'expense', unit: 'year', cur: 'USD' });
+  assert.equal(d.total, (10600 + 15000 + Math.round(1130 * 49 / 43) + Math.round(100.5 / 43)).toFixed(2));
+  const acc = await OWN.stats(U, { from: '2025-01-01', to: '2025-12-31', type: 'expense', unit: 'year', accounts: ['eur'], cur: 'EUR' });
+  assert.equal(acc.total, '1130.00');
 });
