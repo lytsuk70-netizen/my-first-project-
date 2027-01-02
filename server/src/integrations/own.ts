@@ -271,14 +271,14 @@ export async function listTransfers(userId: string, q: { from?: string; to?: str
  * accounts and chosen categories (a folder counts with everything inside it). Whole hryvnias per operation (rounded:
  * <50 kopecks down, ≥50 up — Юрій 19.12), like every other total in the app; other currencies by their hryvnia value.
  */
-export async function stats(userId: string, q: { from: string; to: string; type: 'income' | 'expense'; unit: 'day' | 'month' | 'year'; accounts?: string[]; cats?: string[]; cur?: 'UAH' | 'USD' | 'EUR' }) {
+export async function stats(userId: string, q: { from: string; to: string; type: 'income' | 'expense'; unit: 'day' | 'month' | 'year'; accounts?: string[]; cats?: string[]; cur?: 'UAH' | 'USD' | 'EUR'; ranges?: [string, string][] }) {
   const fmtKey = q.unit === 'day' ? 'YYYY-MM-DD' : q.unit === 'month' ? 'YYYY-MM' : 'YYYY';
   const cur = q.cur ?? 'UAH';
   const y1 = Number(q.from.slice(0, 4)), y2 = Number(q.to.slice(0, 4));
   const yr = await yearRates(userId, y1, y2, [cur]);
   const flat: Record<string, Record<string, number>> = {};
   for (const [y, m] of Object.entries(yr)) { flat[y] = { UAH: 1 }; for (const [cc, r] of Object.entries(m)) flat[y][cc] = r.rate; }
-  const params = [userId, q.from, q.to, q.type, q.accounts?.length ? q.accounts : null, q.cats?.length ? q.cats : null, JSON.stringify(flat), cur];
+  const params = [userId, q.from, q.to, q.type, q.accounts?.length ? q.accounts : null, q.cats?.length ? q.cats : null, JSON.stringify(flat), cur, q.ranges?.length ? q.ranges.map((r) => r[0]) : null, q.ranges?.length ? q.ranges.map((r) => r[1]) : null];
   // each operation: its own currency → hryvnias at its year's average rate → the chosen currency; whole units per operation
   const base = `WITH RECURSIVE k(id) AS (SELECT unnest($6::text[]) UNION SELECT c2.id FROM own_categories c2 JOIN k ON c2.parent_id = k.id WHERE c2.user_id = $1),
     raw AS (SELECT t.op_date, t.category_id,
@@ -288,7 +288,8 @@ export async function stats(userId: string, q: { from: string; to: string; type:
         CASE WHEN $8 = 'UAH' AND t.currency <> 'UAH' THEN t.amount_base END AS fb
       FROM own_tx t JOIN own_accounts a ON a.user_id = t.user_id AND a.id = t.account_id AND NOT a.hidden
       WHERE t.user_id = $1 AND t.deleted_at IS NULL AND NOT t.no_cash AND t.type = $4 AND t.op_date BETWEEN $2::date AND $3::date
-        AND ($5::text[] IS NULL OR t.account_id = ANY($5)) AND ($6::text[] IS NULL OR t.category_id IN (SELECT id FROM k))),
+        AND ($5::text[] IS NULL OR t.account_id = ANY($5)) AND ($6::text[] IS NULL OR t.category_id IN (SELECT id FROM k))
+        AND ($9::date[] IS NULL OR EXISTS (SELECT 1 FROM unnest($9::date[], $10::date[]) AS r(a, b) WHERE t.op_date BETWEEN r.a AND r.b))),
     rows AS (SELECT op_date, category_id, round(coalesce(v0, fb)) AS v FROM raw)`;
   const [b, c, m] = await Promise.all([
     pool.query(`${base} SELECT to_char(op_date, '${fmtKey}') AS key, sum(v)::text AS total, count(*)::int AS n FROM rows WHERE v IS NOT NULL GROUP BY 1 ORDER BY 1`, params),

@@ -176,3 +176,10 @@ test('reports: each currency at its year average — his own exchanges first, el
   const acc = await OWN.stats(U, { from: '2025-01-01', to: '2025-12-31', type: 'expense', unit: 'year', accounts: ['eur'], cur: 'EUR' });
   assert.equal(acc.total, '1130.00');
 });
+
+test('reports: several periods at once count only the chosen ones', async () => {
+  await pool.query(`INSERT INTO own_tx (user_id, id, type, amount, account_id, category_id, op_date) VALUES
+    ($1,'p1','expense',100,'mono','k','2021-05-01'), ($1,'p2','expense',200,'mono','k','2022-05-01'), ($1,'p3','expense',400,'mono','k','2023-05-01')`, [U]);
+  const r = await OWN.stats(U, { from: '2021-01-01', to: '2023-12-31', type: 'expense', unit: 'year', cats: ['k'], ranges: [['2021-01-01', '2021-12-31'], ['2023-01-01', '2023-12-31']] });
+  assert.equal(r.total, '500.00');
+});

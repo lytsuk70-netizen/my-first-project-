@@ -530,9 +530,11 @@ export function createApp() {
   // 02.01.2027: «Звіт» and «Графік» like «Деньги ОК» — any period, chosen accounts and categories
   api.get('/talko/stats', h(async (req, res) => {
     const q = z.object({ from: isoDate, to: isoDate, type: z.enum(['income', 'expense']).default('expense'), unit: z.enum(['day', 'month', 'year']).default('day'),
-      accounts: text(4000).optional(), cats: text(8000).optional(), cur: z.enum(['UAH', 'USD', 'EUR']).default('UAH') }).parse(req.query);
+      accounts: text(4000).optional(), cats: text(8000).optional(), cur: z.enum(['UAH', 'USD', 'EUR']).default('UAH'), ranges: text(20000).optional() }).parse(req.query);
     const list = (s?: string) => (s ? s.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
-    res.json(await OWN.stats(uid(req), { ...q, accounts: list(q.accounts), cats: list(q.cats) }));
+    // 02.01.2027 several periods at once: ranges=2023-01-01:2023-12-31,2025-01-01:2025-12-31
+    const ranges = list(q.ranges)?.map((r) => r.split(':')).filter((r) => r.length === 2 && r.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))) as [string, string][] | undefined;
+    res.json(await OWN.stats(uid(req), { ...q, accounts: list(q.accounts), cats: list(q.cats), ranges }));
   }));
   api.get('/talko/report', h(async (req, res) => { const q = z.object({ from: isoDate, to: isoDate }).parse(req.query); res.json(await TK.report(uid(req), q.from, q.to)); }));
   api.post('/talko/transactions', h(async (req, res) => {

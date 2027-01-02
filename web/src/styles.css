@@ -582,3 +582,8 @@ input, select, textarea, button { font-family: inherit; }
 .rep-sliders { display: flex; flex-direction: column; gap: 6px; margin: 10px 4px 0; font-size: 14px; }
 .rep-sliders label { display: flex; flex-direction: column; gap: 2px; }
 .rep-sliders input[type=range] { width: 100%; }
+.rep-period-lbl { text-align: center; flex: 1; min-width: 0; padding: 0 6px; }
+.rep-range { padding: 4px 4px 10px; border-bottom: 1px solid var(--border, #333); }
+.rep-range-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.rep-inp { flex: 1; min-width: 0; font-size: 17px; padding: 10px; border-radius: 10px; border: 1px solid var(--border, #444); background: var(--surface-2, #2c2c2e); color: var(--text); }
+.rep-range-go { width: 100%; border: 0; border-radius: 12px; padding: 12px; font-size: 17px; background: var(--surface-2, #2c2c2e); color: var(--accent); }

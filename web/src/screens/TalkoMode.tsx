@@ -2176,28 +2176,91 @@ function TReports() {
   );
 }
 
+/** 02.01.2027 Юрій: several years / months / days ticked at once, or a period «від — до». */
+type RepMulti = { unit: RepUnit; keys?: string[]; from?: string; to?: string } | null;
+const keyDate = (unit: RepUnit, k: string) => (unit === 'year' ? `${k}-01-01` : unit === 'month' ? `${k}-01` : k);
+const keyOf = (unit: RepUnit, d: string) => (unit === 'year' ? d.slice(0, 4) : unit === 'month' ? d.slice(0, 7) : d);
+function keyLabel(unit: RepUnit, k: string, short = false) {
+  if (unit === 'year') return k;
+  if (unit === 'month') { const m = Number(k.slice(5, 7)); return `${short ? UK_MONTHS_SHORT[m - 1] : UK_MONTHS[m - 1]} ${k.slice(0, 4)}`; }
+  return `${k.slice(8, 10)}.${k.slice(5, 7)}.${k.slice(0, 4)}`;
+}
+function multiRanges(m: NonNullable<RepMulti>): [string, string][] {
+  if (m.keys?.length) return [...m.keys].sort().map((k) => periodOf(m.unit, keyDate(m.unit, k)));
+  if (m.from && m.to) { const a = m.from <= m.to ? m.from : m.to, b = m.from <= m.to ? m.to : m.from; return [[periodOf(m.unit, keyDate(m.unit, a))[0], periodOf(m.unit, keyDate(m.unit, b))[1]]]; }
+  return [];
+}
+function multiLabel(m: NonNullable<RepMulti>) {
+  if (m.keys?.length) { const k = [...m.keys].sort(); return k.length <= 3 ? k.map((x) => keyLabel(m.unit, x, true)).join(', ') : `Вибрано: ${k.length} (${keyLabel(m.unit, k[0], true)} … ${keyLabel(m.unit, k[k.length - 1], true)})`; }
+  const a = m.from! <= m.to! ? m.from! : m.to!, b = m.from! <= m.to! ? m.to! : m.from!;
+  return `${keyLabel(m.unit, a, true)} — ${keyLabel(m.unit, b, true)}`;
+}
+
+function PeriodsPicker({ unit, firstDay, value, current, onDone, onClose }: { unit: RepUnit; firstDay: string | null | undefined; value: RepMulti; current: string; onDone: (m: RepMulti | string) => void; onClose: () => void }) {
+  const today = todayISO();
+  const first = firstDay && firstDay < today ? firstDay : dayAdd(today, -365);
+  const all = useMemo(() => {
+    const out: string[] = [];
+    if (unit === 'year') for (let y = Number(today.slice(0, 4)); y >= Number(first.slice(0, 4)); y--) out.push(String(y));
+    else if (unit === 'month') for (let d = `${today.slice(0, 7)}-01`; d.slice(0, 7) >= first.slice(0, 7); d = shiftDate('month', d, -1)) out.push(d.slice(0, 7));
+    else for (let i = 0; i < 92; i++) out.push(dayAdd(today, -i));
+    return out;
+  }, [unit, first, today]);
+  const [sel, setSel] = useState<Set<string>>(() => new Set(value?.unit === unit && value.keys ? value.keys : [keyOf(unit, current)]));
+  const [from, setFrom] = useState(value?.unit === unit && value.from ? value.from : keyOf(unit, current));
+  const [to, setTo] = useState(value?.unit === unit && value.to ? value.to : keyOf(unit, current));
+  const flip = (k: string) => setSel((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const inp = (v: string, set: (x: string) => void) => unit === 'year'
+    ? <select className="rep-inp" value={v} onChange={(e) => set(e.target.value)}>{all.map((y) => <option key={y} value={y}>{y}</option>)}</select>
+    : <input className="rep-inp" type={unit === 'month' ? 'month' : 'date'} value={v} min={unit === 'month' ? first.slice(0, 7) : first} max={unit === 'month' ? today.slice(0, 7) : today} onChange={(e) => e.target.value && set(e.target.value)} />;
+  const okTicks = () => { const k = [...sel]; if (!k.length) return; onDone(k.length === 1 ? keyDate(unit, k[0]) : { unit, keys: k }); onClose(); };
+  return (
+    <div className="m-hist">
+      <div className="m-multi-top"><button onClick={onClose}>Скасувати</button><b>{unit === 'year' ? 'Роки' : unit === 'month' ? 'Місяці' : 'Дні'}</b><button onClick={okTicks}>OK</button></div>
+      <div className="m-histbody">
+        <div className="rep-range">
+          <div className="faint" style={{ fontSize: 14 }}>Період від — до</div>
+          <div className="rep-range-row">{inp(from, setFrom)}<span>—</span>{inp(to, setTo)}</div>
+          <button className="rep-range-go" onClick={() => { onDone(from === to ? keyDate(unit, from) : { unit, from, to }); onClose(); }}>Показати цей період</button>
+        </div>
+        <div className="faint" style={{ fontSize: 14, margin: '14px 4px 6px' }}>Або позначте галочками{unit === 'day' ? ' (останні 3 місяці)' : ''} і натисніть OK</div>
+        <div className="m-multi-all"><button onClick={() => setSel(new Set(all))}>Вибрати всі</button><button onClick={() => setSel(new Set())}>Зняти позначки</button></div>
+        <div className="list acc-list">
+          {all.map((k) => (
+            <div key={k} className="item" onClick={() => flip(k)}>
+              <div className="main"><div className="t1">{unit === 'month' ? keyLabel('month', k).replace(/^./, (c) => c.toUpperCase()) : unit === 'day' ? periodLabel('day', k) : k}</div></div>
+              <div className="amt"><span className="m-check" style={{ opacity: sel.has(k) ? 1 : 0 }}>✓</span></div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function RepReport({ kind, cur, accs, cats, accBtn, catBtn, version, firstDay }: { kind: 'expense' | 'income'; cur: string; accs: string[]; cats: string[]; accBtn: React.ReactNode; catBtn: React.ReactNode; version: number; firstDay: string | null | undefined }) {
   const [unit, setUnit] = useSticky<RepUnit>('rep.unit2', 'month');
   const [date, setDate] = useSticky('rep.date', todayISO());
-  const [pickY, setPickY] = useState(false);
-  const [from, to] = periodOf(unit, date);
-  const r = useAsyncT(() => get('/talko/stats' + qs({ from, to, type: kind, unit: 'day', accounts: accs.join(','), cats: cats.join(','), cur })), [from, to, kind, accs.join(','), cats.join(','), cur, version], `gok.stats.${from}.${to}.${kind}.${accs.join(',')}.${cats.join(',')}.${cur}`);
-  const thisYear = new Date().getFullYear(); const firstYear = Number((firstDay ?? '').slice(0, 4)) || thisYear - 1;
-  if (pickY) return <ListPicker title="Рік" value={date.slice(0, 4)} onClose={() => setPickY(false)}
-    items={Array.from({ length: thisYear - firstYear + 1 }, (_, i) => String(thisYear - i)).map((x) => ({ id: x, label: x }))}
-    onPick={(x) => setDate(`${x}-${date.slice(5, 7)}-01`)} />;
+  const [multi, setMulti] = useSticky<RepMulti>('rep.multi', null);
+  const [pick, setPick] = useState(false);
+  const m = multi && multi.unit === unit ? multi : null;
+  const ranges = m ? multiRanges(m) : [];
+  const [from, to] = ranges.length ? [ranges[0][0], ranges[ranges.length - 1][1]] : periodOf(unit, date);
+  const rq = m?.keys?.length ? ranges.map((x) => x.join(':')).join(',') : '';
+  const r = useAsyncT(() => get('/talko/stats' + qs({ from, to, type: kind, unit: 'day', accounts: accs.join(','), cats: cats.join(','), cur, ranges: rq })),
+    [from, to, rq, kind, accs.join(','), cats.join(','), cur, version], `gok.stats.${from}.${to}.${rq}.${kind}.${accs.join(',')}.${cats.join(',')}.${cur}`);
+  if (pick) return <PeriodsPicker unit={unit} firstDay={firstDay} value={m} current={date} onClose={() => setPick(false)}
+    onDone={(v) => { if (typeof v === 'string') { setDate(v); setMulti(null); } else setMulti(v); }} />;
   return (
     <>
       <div className="seg" style={{ marginBottom: 10 }}>
         {(['day', 'month', 'year'] as RepUnit[]).map((u) => <button key={u} className={unit === u ? 'on' : ''} onClick={() => setUnit(u)}>{u === 'day' ? 'День' : u === 'month' ? 'Місяць' : 'Рік'}</button>)}
       </div>
       <div className="rep-period">
-        <button className="icon-btn" onClick={() => setDate(shiftDate(unit, date, -1))}>{Icons.chevL}</button>
-        <span style={{ position: 'relative' }} onClick={unit === 'day' ? undefined : () => setPickY(true)}>
-          {periodLabel(unit, date)}
-          {unit === 'day' && <input type="date" value={date} max={todayISO()} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%' }} />}
-        </span>
-        <button className="icon-btn" onClick={() => setDate(shiftDate(unit, date, 1))}>{Icons.chevR}</button>
+        {m ? <button className="icon-btn" aria-label="Скинути" onClick={() => setMulti(null)}>✕</button>
+          : <button className="icon-btn" onClick={() => setDate(shiftDate(unit, date, -1))}>{Icons.chevL}</button>}
+        <span className="rep-period-lbl" onClick={() => setPick(true)}>{m ? multiLabel(m) : periodLabel(unit, date)} <span className="faint">⌄</span></span>
+        {m ? <span style={{ width: 44 }} /> : <button className="icon-btn" onClick={() => setDate(shiftDate(unit, date, 1))}>{Icons.chevR}</button>}
       </div>
       <div className="rep-filters">{accBtn}{catBtn}</div>
       {r.error && <div className="error">{r.error}</div>}
