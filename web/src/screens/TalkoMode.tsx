@@ -2107,7 +2107,7 @@ function StatsBody({ data, kind }: { data: any; kind: 'expense' | 'income' }) {
   return (
     <>
       <div className="rep-total" style={{ color }}>{kind === 'expense' ? 'Всього витрачено' : 'Всього отримано'}: <span className="num">{money(sum.toFixed(2), 'UAH')}</span></div>
-      {data.rates?.USD && <div className="faint" style={{ textAlign: 'center', fontSize: 13, margin: '-8px 0 12px' }}>Долари й євро пораховано за курсом НБУ{data.rates.date ? ` на ${data.rates.date}` : ''}: $ {String(data.rates.USD).replace('.', ',')}{data.rates.EUR ? ` · € ${String(data.rates.EUR).replace('.', ',')}` : ''}</div>}
+      {data.rates?.USD && <div className="faint" style={{ textAlign: 'center', fontSize: 13, margin: '-8px 0 12px' }}>Долари й євро пораховано за курсом НБУ{data.rates.date ? ` на ${data.rates.date}` : ''}: $ {Number(data.rates.USD).toFixed(2).replace('.', ',')}{data.rates.EUR ? ` · € ${Number(data.rates.EUR).toFixed(2).replace('.', ',')}` : ''}</div>}
       {insideCat && <button className="rep-back" onClick={() => setInside(upTo)}>‹ {insideCat.name}</button>}
       <PieChart slices={slices.map((s, i) => ({ key: s.id, label: s.name.replace(/^Витрати\s+/i, ''), value: Number(s.total), color: PIE_COLORS[i % PIE_COLORS.length] }))} />
       <div className="rep-list">
@@ -2133,6 +2133,9 @@ function TReports() {
   const [accs, setAccs] = useSticky<string[]>('rep.accs', []);
   const [cats, setCats] = useSticky<string[]>('rep.cats', []);
   const [pick, setPick] = useState<null | 'accs' | 'cats' | 'year'>(null);
+  // categories belong to one kind: switching Витрати ↔ Доходи starts from «Усі статті»
+  const kindSeen = useRef(kind);
+  useEffect(() => { if (kindSeen.current !== kind) { kindSeen.current = kind; setCats([]); } }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
   const accLabel = !accs.length ? 'Усі рахунки' : accs.length <= 2 ? accs.map((id) => allAccounts.find((a) => a.id === id)?.name ?? '?').join(', ') : `Рахунків: ${accs.length}`;
   const accBtn = <button className="rep-filter" onClick={() => setPick('accs')}><span className="ellipsis">{accLabel}</span><span className="faint">›</span></button>;
   const kindSeg = (
@@ -2143,6 +2146,7 @@ function TReports() {
   );
   const pickers = pick === 'accs' ? <AccountsMulti value={accs} onDone={setAccs} onClose={() => setPick(null)} />
     : pick === 'cats' ? <CatsMulti type={kind} value={cats} onDone={setCats} onClose={() => setPick(null)} /> : null;
+  const catBtn = <button className="rep-filter" onClick={() => setPick('cats')}><span className="ellipsis">{!cats.length ? 'Усі статті' : cats.length === 1 ? '1 стаття' : `Статей: ${cats.length}`}</span><span className="faint">›</span></button>;
   const switcher = (
     <div className="seg" style={{ marginBottom: 10 }}>
       <button className={view === 'report' ? 'on' : ''} onClick={() => setView('report')}>Звіт</button>
@@ -2155,18 +2159,18 @@ function TReports() {
       {switcher}
       {kindSeg}
       {view === 'report'
-        ? <RepReport kind={kind} accs={accs} accBtn={accBtn} version={version} firstDay={firstDay} />
-        : <RepChart kind={kind} accs={accs} cats={cats} accBtn={accBtn} catBtn={<button className="rep-filter" onClick={() => setPick('cats')}><span className="ellipsis">{!cats.length ? 'Усі статті' : cats.length === 1 ? '1 стаття' : `Статей: ${cats.length}`}</span><span className="faint">›</span></button>} version={version} firstDay={firstDay} />}
+        ? <RepReport kind={kind} accs={accs} cats={cats} accBtn={accBtn} catBtn={catBtn} version={version} firstDay={firstDay} />
+        : <RepChart kind={kind} accs={accs} cats={cats} accBtn={accBtn} catBtn={catBtn} version={version} firstDay={firstDay} />}
     </>
   );
 }
 
-function RepReport({ kind, accs, accBtn, version, firstDay }: { kind: 'expense' | 'income'; accs: string[]; accBtn: React.ReactNode; version: number; firstDay: string | null | undefined }) {
+function RepReport({ kind, accs, cats, accBtn, catBtn, version, firstDay }: { kind: 'expense' | 'income'; accs: string[]; cats: string[]; accBtn: React.ReactNode; catBtn: React.ReactNode; version: number; firstDay: string | null | undefined }) {
   const [unit, setUnit] = useSticky<RepUnit>('rep.unit2', 'month');
   const [date, setDate] = useSticky('rep.date', todayISO());
   const [pickY, setPickY] = useState(false);
   const [from, to] = periodOf(unit, date);
-  const r = useAsyncT(() => get('/talko/stats' + qs({ from, to, type: kind, unit: 'day', accounts: accs.join(',') })), [from, to, kind, accs.join(','), version], `gok.stats.${from}.${to}.${kind}.${accs.join(',')}`);
+  const r = useAsyncT(() => get('/talko/stats' + qs({ from, to, type: kind, unit: 'day', accounts: accs.join(','), cats: cats.join(',') })), [from, to, kind, accs.join(','), cats.join(','), version], `gok.stats.${from}.${to}.${kind}.${accs.join(',')}.${cats.join(',')}`);
   const thisYear = new Date().getFullYear(); const firstYear = Number((firstDay ?? '').slice(0, 4)) || thisYear - 1;
   if (pickY) return <ListPicker title="Рік" value={date.slice(0, 4)} onClose={() => setPickY(false)}
     items={Array.from({ length: thisYear - firstYear + 1 }, (_, i) => String(thisYear - i)).map((x) => ({ id: x, label: x }))}
@@ -2184,7 +2188,7 @@ function RepReport({ kind, accs, accBtn, version, firstDay }: { kind: 'expense' 
         </span>
         <button className="icon-btn" onClick={() => setDate(shiftDate(unit, date, 1))}>{Icons.chevR}</button>
       </div>
-      {accBtn}
+      <div className="rep-filters">{accBtn}{catBtn}</div>
       {r.error && <div className="error">{r.error}</div>}
       <StatsBody data={r.data} kind={kind} />
     </>
