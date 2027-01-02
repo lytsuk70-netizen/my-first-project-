@@ -527,6 +527,13 @@ export function createApp() {
     }
     res.json(r);
   }));
+  // 02.01.2027: «Звіт» and «Графік» like «Деньги ОК» — any period, chosen accounts and categories
+  api.get('/talko/stats', h(async (req, res) => {
+    const q = z.object({ from: isoDate, to: isoDate, type: z.enum(['income', 'expense']).default('expense'), unit: z.enum(['day', 'month', 'year']).default('day'),
+      accounts: text(4000).optional(), cats: text(8000).optional() }).parse(req.query);
+    const list = (s?: string) => (s ? s.split(',').map((x) => x.trim()).filter(Boolean) : undefined);
+    res.json(await OWN.stats(uid(req), { ...q, accounts: list(q.accounts), cats: list(q.cats) }));
+  }));
   api.get('/talko/report', h(async (req, res) => { const q = z.object({ from: isoDate, to: isoDate }).parse(req.query); res.json(await TK.report(uid(req), q.from, q.to)); }));
   api.post('/talko/transactions', h(async (req, res) => {
     const b = z.object({ type: z.enum(['income', 'expense']), amount: amount, accountId: text(200).min(1), categoryId: text(200).min(1), projectId: text(200).nullable().optional(),

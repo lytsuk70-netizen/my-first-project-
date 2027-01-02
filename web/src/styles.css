@@ -556,3 +556,29 @@ html, body, .app { overflow-x: clip; overscroll-behavior-x: none; }
 input, select, textarea, button { font-family: inherit; }
 .topbar h1, .m-title { font-weight: 600 !important; }
 .nav button { font-weight: 500 !important; }
+
+/* 02.01.2027 «Звіт» / «Графік» like «Деньги ОК» */
+.m-multi-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 6px 4px 10px; }
+.m-multi-top button { border: 0; background: var(--surface-2, #2c2c2e); color: var(--text); font-size: 17px; padding: 8px 16px; border-radius: 20px; justify-self: start; }
+.m-multi-top button:last-child { justify-self: end; }
+.m-multi-all { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border, #333); border-bottom: 1px solid var(--border, #333); margin-bottom: 8px; }
+.m-multi-all button { border: 0; background: none; color: var(--text); font-size: 17px; padding: 14px 4px; }
+.m-multi-all button + button { border-left: 1px solid var(--border, #333); }
+.m-tick { position: absolute; top: 34px; right: 14px; width: 22px; height: 22px; border-radius: 50%; background: #1c1c1e; border: 1px solid #555; color: #30d158; font-size: 14px; line-height: 20px; text-align: center; }
+.rep-period { display: flex; align-items: center; justify-content: space-between; font-size: 20px; padding: 4px 0 10px; }
+.rep-filter { display: flex; width: 100%; justify-content: center; gap: 8px; align-items: center; border: 0; border-top: 1px solid var(--border, #333); border-bottom: 1px solid var(--border, #333); background: none; color: var(--text); font-size: 17px; padding: 12px 8px; margin-bottom: 12px; min-width: 0; }
+.rep-filters { display: grid; grid-template-columns: 1fr 1fr; }
+.rep-filters .rep-filter + .rep-filter { border-left: 1px solid var(--border, #333); }
+.rep-total { text-align: center; font-size: 20px; margin: 6px 0 14px; }
+.rep-back { border: 0; background: none; color: var(--accent); font-size: 16px; padding: 0 0 8px; }
+.rep-list { margin-top: 14px; }
+.rep-row { padding: 8px 4px; border-bottom: 1px solid var(--border, #2a2a2a); }
+.rep-bar { display: flex; align-items: center; gap: 8px; }
+.rep-bar span { height: 12px; display: block; }
+.rep-bar b { margin-left: auto; font-size: 15px; }
+.rep-name { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 17px; min-width: 0; }
+.rep-name .ic { flex: none; width: 28px; display: flex; justify-content: center; }
+.rep-name .num { white-space: nowrap; }
+.rep-sliders { display: flex; flex-direction: column; gap: 6px; margin: 10px 4px 0; font-size: 14px; }
+.rep-sliders label { display: flex; flex-direction: column; gap: 2px; }
+.rep-sliders input[type=range] { width: 100%; }

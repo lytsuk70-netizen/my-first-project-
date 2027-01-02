@@ -263,3 +263,32 @@ export async function listTransfers(userId: string, q: { from?: string; to?: str
   return rows.map((r: any) => ({ id: r.id, fromAccountId: r.from_account_id, toAccountId: r.to_account_id, amount: Number(r.amount), amountTo: r.amount_to === null ? Number(r.amount) : Number(r.amount_to),
     currency: r.cur, currencyTo: r.cur_to, description: r.description, date: r.d + 'T10:00:00Z' }));
 }
+
+/**
+ * 02.01.2027 Юрій «щоб можна було зайти, подивитися витрати за роки, місяці по статтям або по рахункам … в діаграмі»:
+ * sums of one kind (expenses or income) per day / month / year, and per category, for any period since 2015, chosen
+ * accounts and chosen categories (a folder counts with everything inside it). Whole hryvnias per operation (rounded:
+ * <50 kopecks down, ≥50 up — Юрій 19.12), like every other total in the app; other currencies by their hryvnia value.
+ */
+export async function stats(userId: string, q: { from: string; to: string; type: 'income' | 'expense'; unit: 'day' | 'month' | 'year'; accounts?: string[]; cats?: string[] }) {
+  const fmtKey = q.unit === 'day' ? 'YYYY-MM-DD' : q.unit === 'month' ? 'YYYY-MM' : 'YYYY';
+  const params = [userId, q.from, q.to, q.type, q.accounts?.length ? q.accounts : null, q.cats?.length ? q.cats : null];
+  const base = `WITH RECURSIVE k(id) AS (SELECT unnest($6::text[]) UNION SELECT c2.id FROM own_categories c2 JOIN k ON c2.parent_id = k.id WHERE c2.user_id = $1),
+    rows AS (SELECT t.op_date, t.category_id, round(CASE WHEN t.currency = 'UAH' THEN t.amount ELSE t.amount_base END) AS v
+      FROM own_tx t JOIN own_accounts a ON a.user_id = t.user_id AND a.id = t.account_id AND NOT a.hidden
+      WHERE t.user_id = $1 AND t.deleted_at IS NULL AND NOT t.no_cash AND t.type = $4 AND t.op_date BETWEEN $2::date AND $3::date
+        AND ($5::text[] IS NULL OR t.account_id = ANY($5)) AND ($6::text[] IS NULL OR t.category_id IN (SELECT id FROM k))
+        AND (t.currency = 'UAH' OR t.amount_base IS NOT NULL))`;
+  const [b, c] = await Promise.all([
+    pool.query(`${base} SELECT to_char(op_date, '${fmtKey}') AS key, sum(v)::text AS total, count(*)::int AS n FROM rows GROUP BY 1 ORDER BY 1`, params),
+    pool.query(`${base} SELECT r.category_id AS id, coalesce(c.name, '—') AS name, sum(r.v)::text AS total, count(*)::int AS n FROM rows r
+      LEFT JOIN own_categories c ON c.user_id = $1 AND c.id = r.category_id GROUP BY 1, 2 ORDER BY sum(r.v) DESC`, params),
+  ]);
+  const total = b.rows.reduce((s: number, r: any) => s + Number(r.total), 0);
+  return {
+    from: q.from, to: q.to, unit: q.unit, type: q.type, baseCurrency: 'UAH',
+    total: total.toFixed(2), count: b.rows.reduce((s: number, r: any) => s + r.n, 0),
+    buckets: b.rows.map((r: any) => ({ key: r.key, total: Number(r.total).toFixed(2), count: r.n })),
+    byCategory: c.rows.map((r: any) => ({ id: r.id ?? '—', name: r.name, total: Number(r.total).toFixed(2), count: r.n, percent: total ? Math.round(Number(r.total) * 10000 / total) / 100 : 0 })),
+  };
+}

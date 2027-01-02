@@ -6,6 +6,7 @@ import type React from 'react';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, del, get, post, put, qs } from '../api';
 import { Bars, Donut } from '../components/Charts';
+import { PieChart, PIE_COLORS, TimeChart, type TimePoint } from '../components/StatsCharts';
 import { ErrorBox, Field, Icons, Sheet, fmtDay } from '../components/ui';
 import { useT } from '../i18n';
 import { money, normalizeAmountInput, todayISO, wholeUnits } from '../money';
@@ -2017,65 +2018,225 @@ function CatGridPicker({ type, value, onPick, onClose, filter }: { type: 'income
   );
 }
 
-function TReports() {
-  const { t, lang } = useT();
-  const { version, categories, firstDay } = useTalko();
-  // 24.12 Юрій: the reports of past years — a whole year at once, any year since the first entry
-  const [mode, setMode] = useSticky<'month' | 'year'>('rep.mode', 'month');
-  const [pickY, setPickY] = useState(false);
-  const [inside, setInside] = useSticky<string | null>('rep.inside', null);
-  const [month, setMonth] = useSticky('rep.month', todayISO().slice(0, 7));
-  const [kind, setKind] = useSticky<'expense' | 'income'>('rep.kind', 'expense');
-  const [y, m] = month.split('-').map(Number);
-  const from = mode === 'year' ? `${y}-01-01` : `${month}-01`; const to = mode === 'year' ? `${y}-12-31` : new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const r = useAsyncT(() => get('/talko/report' + qs({ from, to })), [from, to, version], `gok.report.${from}.${to}`);
-  const shift = (d: number) => { const dt = new Date(Date.UTC(mode === 'year' ? y + d : y, mode === 'year' ? m - 1 : m - 1 + d, 1)); setMonth(dt.toISOString().slice(0, 7)); };
-  const sec = r.data?.[kind];
-  const slices = sec ? groupReport(sec.byCategory, categories, inside) : [];
+/** 02.01.2027 Юрій: «Звіт» and «Графік» like «Деньги ОК» — any period since the first entry, chosen accounts and categories. */
+type RepUnit = 'day' | 'month' | 'year';
+const UK_MONTHS = ['січень', 'лютий', 'березень', 'квітень', 'травень', 'червень', 'липень', 'серпень', 'вересень', 'жовтень', 'листопад', 'грудень'];
+const UK_MONTHS_SHORT = ['січ', 'лют', 'бер', 'кві', 'тра', 'чер', 'лип', 'сер', 'вер', 'жов', 'лис', 'гру'];
+const isoOf = (d: Date) => d.toISOString().slice(0, 10);
+const dayAdd = (iso: string, n: number) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return isoOf(d); };
+function periodOf(unit: RepUnit, date: string): [string, string] {
+  const [y, m] = date.split('-').map(Number);
+  if (unit === 'day') return [date, date];
+  if (unit === 'month') return [`${date.slice(0, 7)}-01`, isoOf(new Date(Date.UTC(y, m, 0)))];
+  return [`${y}-01-01`, `${y}-12-31`];
+}
+function shiftDate(unit: RepUnit, date: string, n: number) {
+  if (unit === 'day') return dayAdd(date, n);
+  const [y, m] = date.split('-').map(Number);
+  return unit === 'month' ? isoOf(new Date(Date.UTC(y, m - 1 + n, 1))) : `${y + n}-01-01`;
+}
+function periodLabel(unit: RepUnit, date: string) {
+  const [y, m, d] = date.split('-').map(Number);
+  if (unit === 'year') return String(y);
+  if (unit === 'month') return `${UK_MONTHS[m - 1][0].toUpperCase()}${UK_MONTHS[m - 1].slice(1)} ${y}`;
+  return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('uk-UA', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+/** Several accounts at once (none ticked = all), like «Деньги ОК»: «Вибрати всі» / «Зняти позначки», then OK. */
+function AccountsMulti({ value, onDone, onClose }: { value: string[]; onDone: (ids: string[]) => void; onClose: () => void }) {
+  const { allAccounts } = useTalko();
+  const [sel, setSel] = useState<Set<string>>(() => new Set(value.length ? value : allAccounts.map((a) => a.id)));
+  const flip = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  return (
+    <div className="m-hist">
+      <div className="m-multi-top"><button onClick={onClose}>Скасувати</button><b>Рахунки</b><button onClick={() => { const all = allAccounts.every((a) => sel.has(a.id)); onDone(all || !sel.size ? [] : [...sel]); onClose(); }}>OK</button></div>
+      <div className="m-multi-all"><button onClick={() => setSel(new Set(allAccounts.map((a) => a.id)))}>Вибрати всі</button><button onClick={() => setSel(new Set())}>Зняти позначки</button></div>
+      <div className="list acc-list m-histbody">
+        {allAccounts.map((a) => (
+          <div key={a.id} className="item" onClick={() => flip(a.id)}>
+            <div className="main"><div className="t1">{a.name}{a.archived ? ' (архів)' : ''}</div></div>
+            <div className="amt num c-balance">{money(a.balance, a.currency)}{sel.has(a.id) ? <span className="m-check"> ✓</span> : <span className="m-check" style={{ opacity: 0 }}> ✓</span>}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Several categories at once as the icon grid (a folder counts with everything inside it); none ticked = all. */
+function CatsMulti({ type, value, onDone, onClose }: { type: 'income' | 'expense'; value: string[]; onDone: (ids: string[]) => void; onClose: () => void }) {
+  const { categories } = useTalko();
+  const own = categories.filter((c) => c.type === type && shownCat(c));
+  const isRoot = (c: TCategory) => !c.parentId && /особист/i.test(c.name);
+  const roots = new Set(own.filter(isRoot).map((c) => c.id));
+  const top = own.filter((c) => !isRoot(c) && (!c.parentId || roots.has(c.parentId) || !own.some((k) => k.id === c.parentId)));
+  const [sel, setSel] = useState<Set<string>>(() => new Set(value));
+  const flip = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  return (
+    <div className="m-hist">
+      <div className="m-multi-top"><button onClick={onClose}>Скасувати</button><b>Статті</b><button onClick={() => { onDone(sel.size === top.length ? [] : [...sel]); onClose(); }}>OK</button></div>
+      <div className="m-multi-all"><button onClick={() => setSel(new Set(top.map((c) => c.id)))}>Вибрати всі</button><button onClick={() => setSel(new Set())}>Зняти позначки</button></div>
+      <div className="m-histbody">
+        <div className="m-cats">
+          {top.map((c) => (
+            <button key={c.id} className="m-cat" onClick={() => flip(c.id)} style={{ position: 'relative' }}>
+              <span className="ic"><CatEmoji name={c.name} type={type} folder={own.some((k) => k.parentId === c.id)} size={44} /></span>
+              {sel.has(c.id) && <span className="m-tick">✓</span>}
+              <span className="lbl">{c.name.replace(/^Витрати\s+/i, '')}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** «Всього витрачено», the pie and the list of categories with their share, like «Деньги ОК». Folders open inside. */
+function StatsBody({ data, kind }: { data: any; kind: 'expense' | 'income' }) {
+  const { categories } = useTalko();
+  const [inside, setInside] = useState<string | null>(null);
+  useEffect(() => setInside(null), [data?.from, data?.to, kind]);
+  if (!data) return <div className="empty">…</div>;
+  const slices = groupReport(data.byCategory, categories, inside);
   const insideCat = inside ? categories.find((c) => c.id === inside) : null;
   const upTo = insideCat?.parentId && !/особист/i.test(categories.find((c) => c.id === insideCat.parentId)?.name ?? 'особист') ? insideCat.parentId : null;
-  const insideTotal = slices.reduce((s, x) => s + Math.round(Number(x.total) * 100), 0) / 100;
-  const fmt = (v: string) => money(v, r.data?.baseCurrency);
+  const sum = slices.reduce((s, x) => s + Math.round(Number(x.total) * 100), 0) / 100;
+  if (!slices.length) return <div className="empty" style={{ padding: '60px 0' }}>Для вибраних рахунків операцій немає</div>;
+  const maxPct = Math.max(...slices.map((s) => s.percent), 1);
+  const color = kind === 'expense' ? 'var(--expense)' : 'var(--income)';
+  return (
+    <>
+      <div className="rep-total" style={{ color }}>{kind === 'expense' ? 'Всього витрачено' : 'Всього отримано'}: <span className="num">{money(sum.toFixed(2), 'UAH')}</span></div>
+      {insideCat && <button className="rep-back" onClick={() => setInside(upTo)}>‹ {insideCat.name}</button>}
+      <PieChart slices={slices.map((s, i) => ({ key: s.id, label: s.name.replace(/^Витрати\s+/i, ''), value: Number(s.total), color: PIE_COLORS[i % PIE_COLORS.length] }))} />
+      <div className="rep-list">
+        {slices.map((s, i) => (
+          <div key={s.id} className="rep-row" onClick={s.folder ? () => setInside(s.id) : undefined}>
+            <div className="rep-bar"><span style={{ width: `${Math.max(1, (s.percent / maxPct) * 82)}%`, background: PIE_COLORS[i % PIE_COLORS.length] }} /><b>{Math.round(s.percent)}%</b></div>
+            <div className="rep-name">
+              <span className="ic"><CatEmoji name={s.name} type={kind} folder={s.folder} size={26} /></span>
+              <span className="grow ellipsis">{s.name.replace(/^Витрати\s+/i, '')}{s.folder ? ' ›' : ''}</span>
+              <span className="num" style={{ color }}>{money(s.total, 'UAH')}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function TReports() {
+  const { version, firstDay, allAccounts } = useTalko();
+  const [view, setView] = useSticky<'report' | 'chart'>('rep.view', 'report');
+  const [kind, setKind] = useSticky<'expense' | 'income'>('rep.kind', 'expense');
+  const [accs, setAccs] = useSticky<string[]>('rep.accs', []);
+  const [cats, setCats] = useSticky<string[]>('rep.cats', []);
+  const [pick, setPick] = useState<null | 'accs' | 'cats' | 'year'>(null);
+  const accLabel = !accs.length ? 'Усі рахунки' : accs.length <= 2 ? accs.map((id) => allAccounts.find((a) => a.id === id)?.name ?? '?').join(', ') : `Рахунків: ${accs.length}`;
+  const accBtn = <button className="rep-filter" onClick={() => setPick('accs')}><span className="ellipsis">{accLabel}</span><span className="faint">›</span></button>;
+  const kindSeg = (
+    <div className="seg" style={{ marginBottom: 10 }}>
+      <button className={kind === 'expense' ? 'on c-expense' : ''} onClick={() => setKind('expense')}>Витрати</button>
+      <button className={kind === 'income' ? 'on c-income' : ''} onClick={() => setKind('income')}>Доходи</button>
+    </div>
+  );
+  const pickers = pick === 'accs' ? <AccountsMulti value={accs} onDone={setAccs} onClose={() => setPick(null)} />
+    : pick === 'cats' ? <CatsMulti type={kind} value={cats} onDone={setCats} onClose={() => setPick(null)} /> : null;
+  const switcher = (
+    <div className="seg" style={{ marginBottom: 10 }}>
+      <button className={view === 'report' ? 'on' : ''} onClick={() => setView('report')}>Звіт</button>
+      <button className={view === 'chart' ? 'on' : ''} onClick={() => setView('chart')}>Графік</button>
+    </div>
+  );
+  return (
+    <>
+      {pickers}
+      {switcher}
+      {kindSeg}
+      {view === 'report'
+        ? <RepReport kind={kind} accs={accs} accBtn={accBtn} version={version} firstDay={firstDay} />
+        : <RepChart kind={kind} accs={accs} cats={cats} accBtn={accBtn} catBtn={<button className="rep-filter" onClick={() => setPick('cats')}><span className="ellipsis">{!cats.length ? 'Усі статті' : cats.length === 1 ? '1 стаття' : `Статей: ${cats.length}`}</span><span className="faint">›</span></button>} version={version} firstDay={firstDay} />}
+    </>
+  );
+}
+
+function RepReport({ kind, accs, accBtn, version, firstDay }: { kind: 'expense' | 'income'; accs: string[]; accBtn: React.ReactNode; version: number; firstDay: string | null | undefined }) {
+  const [unit, setUnit] = useSticky<RepUnit>('rep.unit2', 'month');
+  const [date, setDate] = useSticky('rep.date', todayISO());
+  const [pickY, setPickY] = useState(false);
+  const [from, to] = periodOf(unit, date);
+  const r = useAsyncT(() => get('/talko/stats' + qs({ from, to, type: kind, unit: 'day', accounts: accs.join(',') })), [from, to, kind, accs.join(','), version], `gok.stats.${from}.${to}.${kind}.${accs.join(',')}`);
   const thisYear = new Date().getFullYear(); const firstYear = Number((firstDay ?? '').slice(0, 4)) || thisYear - 1;
-  const trend: Array<{ day: string; total: string }> = !sec ? [] : mode === 'month' ? sec.byDay
-    : Array.from({ length: 12 }, (_, i) => { const mm = `${y}-${String(i + 1).padStart(2, '0')}`; return { day: `${y}-${mm.slice(5)}-${String(i + 1).padStart(2, '0')}`, total: String(sec.byDay.filter((d: any) => d.day.startsWith(mm)).reduce((a: number, d: any) => a + Number(d.total), 0)) }; });
-  if (pickY) return <ListPicker title="Рік" value={mode === 'year' ? String(y) : ''} onClose={() => setPickY(false)}
-    items={Array.from({ length: thisYear - firstYear + 1 }, (_, i) => String(thisYear - i)).map((x) => ({ id: x, label: x + ' рік' }))}
-    onPick={(x) => { setMode('year'); setMonth(x + '-' + month.slice(5)); setInside(null); }} />;
+  if (pickY) return <ListPicker title="Рік" value={date.slice(0, 4)} onClose={() => setPickY(false)}
+    items={Array.from({ length: thisYear - firstYear + 1 }, (_, i) => String(thisYear - i)).map((x) => ({ id: x, label: x }))}
+    onPick={(x) => setDate(`${x}-${date.slice(5, 7)}-01`)} />;
   return (
     <>
       <div className="seg" style={{ marginBottom: 10 }}>
-        <button className={mode === 'month' ? 'on' : ''} onClick={() => setMode('month')}>Місяць</button>
-        <button className={mode === 'year' ? 'on' : ''} onClick={() => setMode('year')}>Рік</button>
+        {(['day', 'month', 'year'] as RepUnit[]).map((u) => <button key={u} className={unit === u ? 'on' : ''} onClick={() => setUnit(u)}>{u === 'day' ? 'День' : u === 'month' ? 'Місяць' : 'Рік'}</button>)}
       </div>
-      <div className="row between" style={{ marginBottom: 10 }}>
-        <button className="icon-btn" onClick={() => shift(-1)}>{Icons.chevL}</button>
-        <b style={{ textTransform: mode === 'year' ? 'none' : 'capitalize' }} onClick={() => setPickY(true)}>{mode === 'year' ? `${y} рік` : new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString(lang === 'en' ? 'en-GB' : 'uk-UA', { month: 'long', year: 'numeric' })} ▾</b>
-        <button className="icon-btn" onClick={() => shift(1)}>{Icons.chevR}</button>
+      <div className="rep-period">
+        <button className="icon-btn" onClick={() => setDate(shiftDate(unit, date, -1))}>{Icons.chevL}</button>
+        <span style={{ position: 'relative' }} onClick={unit === 'day' ? undefined : () => setPickY(true)}>
+          {periodLabel(unit, date)}
+          {unit === 'day' && <input type="date" value={date} max={todayISO()} onChange={(e) => e.target.value && setDate(e.target.value)} style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%' }} />}
+        </span>
+        <button className="icon-btn" onClick={() => setDate(shiftDate(unit, date, 1))}>{Icons.chevR}</button>
       </div>
-      <div className="seg" style={{ marginBottom: 12 }}>
-        <button className={kind === 'expense' ? 'on c-expense' : ''} onClick={() => { setKind('expense'); setInside(null); }}>{t.expenses}</button>
-        <button className={kind === 'income' ? 'on c-income' : ''} onClick={() => { setKind('income'); setInside(null); }}>{t.income}</button>
-      </div>
+      {accBtn}
       {r.error && <div className="error">{r.error}</div>}
-      {r.loading && !r.data && <div className="empty">…</div>}
-      {sec && (
-        <>
-          {!r.data.complete && <div className="warn" style={{ marginBottom: 8 }}>Показано не всі операції періоду (дуже багато записів).</div>}
-          <div className="stats" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
-            <div className="stat"><div className="l">{t.total}</div><div className="v num" style={{ color: kind === 'expense' ? 'var(--expense)' : 'var(--income)', fontSize: 20 }}>{fmt(sec.total)}</div><div className="l">{sec.count} {t.count}</div></div>
-            <div className="stat"><div className="l">{t.net}</div><div className={'v num ' + (r.data.net.startsWith('-') ? 'c-expense' : 'c-income')}>{fmt(r.data.net)}</div></div>
-          </div>
-          <div className="section-title">{insideCat ? <button style={{ background: "none", border: 0, padding: 0, color: "var(--accent, #0a84ff)", font: "inherit" }} onClick={() => setInside(upTo)}>‹ {t.byCategory}</button> : t.byCategory}{insideCat ? ` · 📁 ${insideCat.name}` : ''}</div>
-          <div className="card">
-            {slices.length ? <Donut otherLabel={t.other} centerTop={fmt(insideCat ? insideTotal.toFixed(2) : sec.total)} slices={slices.map((c, i) => ({ key: c.id, label: (c.folder ? '📁 ' : '') + c.name, value: c.total, display: fmt(c.total), percent: c.percent, color: i < 8 ? PALETTE[i] : '#8e8e93', sub: `${c.count} ${t.count}`, onClick: c.folder ? () => setInside(c.id) : undefined }))} /> : <div className="empty">{t.nothing}</div>}
-          </div>
-          <div className="section-title">{t.trend}</div>
-          <div className="card">
-            <Bars labels={trend.map((d) => String(Number(d.day.slice(8))))} series={[{ key: kind, label: kind, color: kind === 'expense' ? '#ff9f0a' : '#30d158', values: trend.map((d) => d.total) }]} format={fmt} />
-          </div>
-        </>
-      )}
+      <StatsBody data={r.data} kind={kind} />
+    </>
+  );
+}
+
+function RepChart({ kind, accs, cats, accBtn, catBtn, version, firstDay }: { kind: 'expense' | 'income'; accs: string[]; cats: string[]; accBtn: React.ReactNode; catBtn: React.ReactNode; version: number; firstDay: string | null | undefined }) {
+  const [unit, setUnit] = useSticky<RepUnit>('rep.cunit', 'day');
+  const today = todayISO();
+  const start = unit === 'day' ? dayAdd(today, -364) : unit === 'month' ? `${(firstDay ?? today).slice(0, 7)}-01` : `${(firstDay ?? today).slice(0, 4)}-01-01`;
+  const filt = { accounts: accs.join(','), cats: cats.join(',') };
+  const r = useAsyncT(() => get('/talko/stats' + qs({ from: start, to: today, type: kind, unit, ...filt })), [start, today, kind, unit, filt.accounts, filt.cats, version], `gok.chart.${unit}.${kind}.${filt.accounts}.${filt.cats}`);
+  // every day / month / year of the range, the empty ones as 0
+  const points = useMemo(() => {
+    const by = new Map<string, number>((r.data?.buckets ?? []).map((b: any) => [b.key, Number(b.total)]));
+    const out: TimePoint[] = [];
+    if (unit === 'day') for (let d = start; d <= today; d = dayAdd(d, 1)) {
+      const day = Number(d.slice(8)), m = Number(d.slice(5, 7));
+      out.push({ key: d, value: by.get(d) ?? 0, tick: day === 1 || day % 5 === 0 ? String(day) : undefined, group: day === 1 ? `${UK_MONTHS[m - 1]} ${d.slice(0, 4)}` : undefined });
+    } else if (unit === 'month') for (let d = start; d.slice(0, 7) <= today.slice(0, 7); d = shiftDate('month', d, 1)) {
+      const m = Number(d.slice(5, 7));
+      out.push({ key: d.slice(0, 7), value: by.get(d.slice(0, 7)) ?? 0, tick: UK_MONTHS_SHORT[m - 1], group: m === 1 ? d.slice(0, 4) : undefined });
+    } else for (let y = Number(start.slice(0, 4)); y <= Number(today.slice(0, 4)); y++) out.push({ key: String(y), value: by.get(String(y)) ?? 0, tick: String(y) });
+    return out;
+  }, [r.data, unit, start, today]);
+  const n = points.length;
+  const defSel = (): [number, number] => [Math.max(0, n - (unit === 'day' ? 31 : unit === 'month' ? 12 : n)), n - 1];
+  const [sel, setSel] = useState<[number, number]>(defSel);
+  useEffect(() => { setSel(defSel()); }, [unit, n]); // eslint-disable-line react-hooks/exhaustive-deps
+  const a = Math.min(Math.max(0, sel[0]), n - 1), b = Math.min(Math.max(a, sel[1]), n - 1);
+  const keyFrom = (k: string) => (unit === 'day' ? k : unit === 'month' ? `${k}-01` : `${k}-01-01`);
+  const keyTo = (k: string) => (unit === 'day' ? k : unit === 'month' ? periodOf('month', `${k}-01`)[1] : `${k}-12-31`);
+  const iFrom = n ? keyFrom(points[a].key) : today, iTo = n ? keyTo(points[b].key) : today;
+  const pie = useAsyncT(() => get('/talko/stats' + qs({ from: iFrom, to: iTo, type: kind, unit: 'year', ...filt })), [iFrom, iTo, kind, filt.accounts, filt.cats, version], `gok.chartpie.${iFrom}.${iTo}.${kind}.${filt.accounts}.${filt.cats}`);
+  const lbl = (k: string) => (unit === 'day' ? periodLabel('day', k) : unit === 'month' ? periodLabel('month', `${k}-01`) : k);
+  return (
+    <>
+      <div className="seg" style={{ marginBottom: 10 }}>
+        {(['day', 'month', 'year'] as RepUnit[]).map((u) => <button key={u} className={unit === u ? 'on' : ''} onClick={() => setUnit(u)}>{u === 'day' ? 'Дні' : u === 'month' ? 'Місяці' : 'Роки'}</button>)}
+      </div>
+      <div className="rep-filters">{accBtn}{catBtn}</div>
+      {r.error && <div className="error">{r.error}</div>}
+      {n > 0 && <>
+        <TimeChart points={points} kind={unit === 'day' ? 'line' : 'bars'} sel={[a, b]} slot={unit === 'day' ? 14 : unit === 'month' ? 30 : 48} />
+        <div className="rep-sliders">
+          <label><span style={{ color: '#efa85a' }}>▍</span> Від: {lbl(points[a].key)}
+            <input type="range" min={0} max={n - 1} value={a} onChange={(e) => { const v = Number(e.target.value); setSel([v, Math.max(v, b)]); }} style={{ accentColor: '#efa85a' }} /></label>
+          <label><span style={{ color: '#5b5be8' }}>▍</span> До: {lbl(points[b].key)}
+            <input type="range" min={0} max={n - 1} value={b} onChange={(e) => { const v = Number(e.target.value); setSel([Math.min(a, v), v]); }} style={{ accentColor: '#5b5be8' }} /></label>
+        </div>
+        <div className="faint" style={{ fontSize: 13, margin: '4px 4px 12px' }}>Графік гортається пальцем вліво-вправо. Повзунки задають період для кругової діаграми нижче.</div>
+      </>}
+      <StatsBody data={pie.data} kind={kind} />
     </>
   );
 }
