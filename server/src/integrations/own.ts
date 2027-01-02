@@ -3,6 +3,7 @@
  * Same functions and answer shapes as talko.ts, so the app, the bot and the Drive backup work unchanged.
  * Ids of rows imported from TALKO are kept; new rows get their own ids.
  */
+import { currentRates } from './fx.js';
 import { randomBytes } from 'node:crypto';
 import { pool } from '../db.js';
 import { IntegrationError } from './http.js';
@@ -272,13 +273,15 @@ export async function listTransfers(userId: string, q: { from?: string; to?: str
  */
 export async function stats(userId: string, q: { from: string; to: string; type: 'income' | 'expense'; unit: 'day' | 'month' | 'year'; accounts?: string[]; cats?: string[] }) {
   const fmtKey = q.unit === 'day' ? 'YYYY-MM-DD' : q.unit === 'month' ? 'YYYY-MM' : 'YYYY';
-  const params = [userId, q.from, q.to, q.type, q.accounts?.length ? q.accounts : null, q.cats?.length ? q.cats : null];
+  const fx = await currentRates();
+  const params = [userId, q.from, q.to, q.type, q.accounts?.length ? q.accounts : null, q.cats?.length ? q.cats : null, JSON.stringify(fx.rates)];
   const base = `WITH RECURSIVE k(id) AS (SELECT unnest($6::text[]) UNION SELECT c2.id FROM own_categories c2 JOIN k ON c2.parent_id = k.id WHERE c2.user_id = $1),
-    rows AS (SELECT t.op_date, t.category_id, round(CASE WHEN t.currency = 'UAH' THEN t.amount ELSE t.amount_base END) AS v
+    rows AS (SELECT t.op_date, t.category_id, round(CASE WHEN t.currency = 'UAH' THEN t.amount
+        WHEN ($7::jsonb ->> t.currency) IS NOT NULL THEN t.amount * ($7::jsonb ->> t.currency)::numeric ELSE t.amount_base END) AS v
       FROM own_tx t JOIN own_accounts a ON a.user_id = t.user_id AND a.id = t.account_id AND NOT a.hidden
       WHERE t.user_id = $1 AND t.deleted_at IS NULL AND NOT t.no_cash AND t.type = $4 AND t.op_date BETWEEN $2::date AND $3::date
         AND ($5::text[] IS NULL OR t.account_id = ANY($5)) AND ($6::text[] IS NULL OR t.category_id IN (SELECT id FROM k))
-        AND (t.currency = 'UAH' OR t.amount_base IS NOT NULL))`;
+        AND (t.currency = 'UAH' OR t.amount_base IS NOT NULL OR ($7::jsonb ->> t.currency) IS NOT NULL))`;
   const [b, c] = await Promise.all([
     pool.query(`${base} SELECT to_char(op_date, '${fmtKey}') AS key, sum(v)::text AS total, count(*)::int AS n FROM rows GROUP BY 1 ORDER BY 1`, params),
     pool.query(`${base} SELECT r.category_id AS id, coalesce(c.name, '—') AS name, sum(r.v)::text AS total, count(*)::int AS n FROM rows r
@@ -286,7 +289,7 @@ export async function stats(userId: string, q: { from: string; to: string; type:
   ]);
   const total = b.rows.reduce((s: number, r: any) => s + Number(r.total), 0);
   return {
-    from: q.from, to: q.to, unit: q.unit, type: q.type, baseCurrency: 'UAH',
+    from: q.from, to: q.to, unit: q.unit, type: q.type, baseCurrency: 'UAH', rates: { USD: fx.rates.USD ?? null, EUR: fx.rates.EUR ?? null, date: fx.date },
     total: total.toFixed(2), count: b.rows.reduce((s: number, r: any) => s + r.n, 0),
     buckets: b.rows.map((r: any) => ({ key: r.key, total: Number(r.total).toFixed(2), count: r.n })),
     byCategory: c.rows.map((r: any) => ({ id: r.id ?? '—', name: r.name, total: Number(r.total).toFixed(2), count: r.n, percent: total ? Math.round(Number(r.total) * 10000 / total) / 100 : 0 })),

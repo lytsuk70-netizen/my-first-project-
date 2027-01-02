@@ -144,3 +144,24 @@ test('01.01: «Кишеня» interest 4 ₴ is written once on Кредо as «
   const { rows } = await q();
   assert.equal(rows.length, 1); assert.equal(Number(rows[0].amount), 4); assert.equal(rows[0].category_id, 'div');
 });
+
+test('reports: dollar and euro operations count at the NBU rate, kopecks rounded per operation, folders include their insides', async () => {
+  const FX = await import('../src/integrations/fx.ts');
+  FX._setRates({ rates: { USD: 43.9, EUR: 49.25 }, date: '02.01.2027' });
+  await pool.query("INSERT INTO own_accounts (user_id, id, name, currency) VALUES ($1,'usd','БанкА','USD'),($1,'eur','БанкЕ','EUR') ON CONFLICT DO NOTHING", [U]);
+  await pool.query("INSERT INTO own_categories (user_id, id, name, type) VALUES ($1,'inv','Інвестиції','expense') ON CONFLICT DO NOTHING", [U]);
+  await pool.query("INSERT INTO own_categories (user_id, id, name, type, parent_id) VALUES ($1,'inv2','Інвестиції інші','expense','inv') ON CONFLICT DO NOTHING", [U]);
+  await pool.query(`INSERT INTO own_tx (user_id, id, type, amount, currency, amount_base, account_id, category_id, op_date) VALUES
+    ($1,'s1','expense',10600,'USD',NULL,'usd','inv2','2025-02-05'),
+    ($1,'s2','expense',15000,'USD',678618,'usd','inv2','2025-12-14'),
+    ($1,'s3','expense',1130,'EUR',NULL,'eur','inv','2025-04-19'),
+    ($1,'s4','expense',100.5,'UAH',NULL,'mono','inv2','2025-04-20')`, [U]);
+  const r = await OWN.stats(U, { from: '2025-01-01', to: '2025-12-31', type: 'expense', unit: 'month' });
+  // 10600×43.9 = 465 340; 15000×43.9 = 658 500 (today's rate, like «Деньги ОК»); 1130×49.25 = 55 652.5 → 55 653; 100.5 → 101
+  assert.equal(r.total, (465340 + 658500 + 55653 + 101).toFixed(2));
+  const f = await OWN.stats(U, { from: '2025-01-01', to: '2025-12-31', type: 'expense', unit: 'year', cats: ['inv'] });
+  assert.equal(f.total, r.total);
+  const acc = await OWN.stats(U, { from: '2025-01-01', to: '2025-12-31', type: 'expense', unit: 'year', accounts: ['eur'] });
+  assert.equal(acc.total, '55653.00');
+  assert.equal(r.rates.USD, 43.9);
+});

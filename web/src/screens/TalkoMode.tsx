@@ -2107,6 +2107,7 @@ function StatsBody({ data, kind }: { data: any; kind: 'expense' | 'income' }) {
   return (
     <>
       <div className="rep-total" style={{ color }}>{kind === 'expense' ? 'Всього витрачено' : 'Всього отримано'}: <span className="num">{money(sum.toFixed(2), 'UAH')}</span></div>
+      {data.rates?.USD && <div className="faint" style={{ textAlign: 'center', fontSize: 13, margin: '-8px 0 12px' }}>Долари й євро пораховано за курсом НБУ{data.rates.date ? ` на ${data.rates.date}` : ''}: $ {String(data.rates.USD).replace('.', ',')}{data.rates.EUR ? ` · € ${String(data.rates.EUR).replace('.', ',')}` : ''}</div>}
       {insideCat && <button className="rep-back" onClick={() => setInside(upTo)}>‹ {insideCat.name}</button>}
       <PieChart slices={slices.map((s, i) => ({ key: s.id, label: s.name.replace(/^Витрати\s+/i, ''), value: Number(s.total), color: PIE_COLORS[i % PIE_COLORS.length] }))} />
       <div className="rep-list">
